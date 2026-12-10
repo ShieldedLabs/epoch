@@ -548,4 +548,60 @@ theorem ChipSystem.evalPort_eq_public (C : ChipSystem)
   rw [hFold, BitVec.xor_comm] at h
   exact BitVec.xor_eq_zero_iff.mp h
 
+/-! ## 4. Proof-System Extraction ↔ Circuit Soundness Composition -/
+
+/-- Prove `Reduction.Sound` for a `ChipSystem` directly from encapsulated per-chip gate
+satisfaction and `IOCheck` port equations, without unfolding `ChipSystem.toSystem`. -/
+theorem ChipSystem.reductionSound_of_chips (C : ChipSystem) {Stmt SemWit : Type}
+    (R : Reduction C.toSystem Stmt SemWit) (Spec : Stmt → SemWit → Prop)
+    (hSound : ∀ (stmt : Stmt) (W : Witness C.wordLog),
+      (∀ (r : Fin C.regions.size) (i : Fin C.regions[r].invocations),
+        C.regions[r].chip.GatesHold (C.sliceWitness W r i)) →
+      (∀ check ∈ C.ioChecks.toList, C.evalIOCheck (R.encodePublic stmt) W check = 0#64) →
+      ∃ w : SemWit, R.decodeWitness stmt W = some w ∧ Spec stmt w) :
+    R.Sound Spec := by
+  intro stmt W hSat
+  obtain ⟨hChips, hIO⟩ := (C.satisfies_iff (R.encodePublic stmt) W).mp hSat
+  exact hSound stmt W hChips hIO
+
+/-- Prove `Reduction.Complete` for a `ChipSystem` directly by establishing per-chip gate
+satisfaction and `IOCheck` port equations on `R.encodeWitness stmt w`. -/
+theorem ChipSystem.reductionComplete_of_chips (C : ChipSystem) {Stmt SemWit : Type}
+    (R : Reduction C.toSystem Stmt SemWit) (Spec : Stmt → SemWit → Prop)
+    (hComplete : ∀ (stmt : Stmt) (w : SemWit),
+      Spec stmt w →
+      (∀ (r : Fin C.regions.size) (i : Fin C.regions[r].invocations),
+        C.regions[r].chip.GatesHold (C.sliceWitness (R.encodeWitness stmt w) r i)) ∧
+      (∀ check ∈ C.ioChecks.toList,
+        C.evalIOCheck (R.encodePublic stmt) (R.encodeWitness stmt w) check = 0#64)) :
+    R.Complete Spec := by
+  intro stmt w hSpec
+  exact (C.satisfies_iff (R.encodePublic stmt) (R.encodeWitness stmt w)).mpr (hComplete stmt w hSpec)
+
+/-- Whenever an extracted `Option (Witness S.wordLog)` contains a witness satisfying `S`,
+`extracted.bind (R.decodeWitness stmt)` produces a semantic witness meeting `Spec`. -/
+theorem Reduction.Sound.decode_extracted
+    {S : System} {Stmt SemWit : Type}
+    {R : Reduction S Stmt SemWit} {Spec : Stmt → SemWit → Prop}
+    (hSound : R.Sound Spec)
+    {stmt : Stmt} {extracted : Option (Witness S.wordLog)}
+    (hExt : ∃ W, extracted = some W ∧ S.Satisfies (R.encodePublic stmt) W) :
+    ∃ w, extracted.bind (R.decodeWitness stmt) = some w ∧ Spec stmt w := by
+  obtain ⟨W, rfl, hSat⟩ := hExt
+  obtain ⟨w, hDec, hSpec⟩ := hSound stmt W hSat
+  exact ⟨w, hDec, hSpec⟩
+
+/-- Contrapositive form for knowledge-soundness bounds (e.g. Drift's `evalProb_mono`):
+verifier acceptance without valid `Spec` extraction implies verifier acceptance without
+valid R1CS witness extraction. -/
+theorem Reduction.Sound.badEvent_imp
+    {S : System} {Stmt SemWit : Type}
+    {R : Reduction S Stmt SemWit} {Spec : Stmt → SemWit → Prop}
+    (hSound : R.Sound Spec)
+    (accepted : Prop) (stmt : Stmt) (extracted : Option (Witness S.wordLog)) :
+    (accepted ∧ ¬ ∃ w, extracted.bind (R.decodeWitness stmt) = some w ∧ Spec stmt w) →
+    (accepted ∧ ¬ ∃ W, extracted = some W ∧ S.Satisfies (R.encodePublic stmt) W) := by
+  rintro ⟨hAcc, hNoSpec⟩
+  exact ⟨hAcc, fun hWit => hNoSpec (hSound.decode_extracted hWit)⟩
+
 end R1CS
