@@ -38,10 +38,15 @@ jobs:
             exit 1
           fi
 
+      # Both checks below take this list, so a module the root does not import
+      # is still checked.
+      - name: List modules
+        run: |
+          { echo Epoch; find lean/Epoch -name '*.lean' | sed 's|^lean/||; s|\.lean$||; s|/|.|g'; } | sort > "$RUNNER_TEMP/modules"
+          cat "$RUNNER_TEMP/modules"
+
       # Fails if any declaration depends on an axiom outside the allowlist,
-      # which catches `sorry`, `native_decide` and declared axioms. It loads
-      # every file under lean/Epoch/, so a module the root does not import is
-      # still audited.
+      # which catches `sorry`, `native_decide` and declared axioms.
       - name: Audit axioms
         env:
           AXIOM_AUDIT_TAG: v0.1.2
@@ -54,12 +59,10 @@ jobs:
           (cd "$tool" && lake build)
           lake env "$tool/.lake/build/bin/axiom-audit" \
             --allow propext,Classical.choice,Quot.sound \
-            --root Epoch --modules-from lean/Epoch
+            --root Epoch --modules "$(paste -sd, "$RUNNER_TEMP/modules")"
 
       # Re-checks every module's compiled output with a fresh kernel, catching
       # declarations that skipped kernel checking during the build. It takes
       # seconds today; move it to a weekly scheduled job once it slows PRs.
       - name: Re-check with leanchecker
-        run: |
-          modules=$(find lean/Epoch -name '*.lean' | sed 's|^lean/||; s|\.lean$||; s|/|.|g')
-          lake env leanchecker Epoch $modules
+        run: lake env leanchecker $(cat "$RUNNER_TEMP/modules")
