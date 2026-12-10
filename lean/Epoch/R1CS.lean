@@ -2,7 +2,7 @@
 # 64-Bit R1CS
 
 Spec separating **proof systems** from **circuit definitions** via R1CS.
-Proofs about circuit satisfaction live in `Proofs/R1CS.lean`.
+Proofs about circuit satisfaction live in `Epoch/Proofs/R1CS.lean`.
 -/
 
 namespace R1CS

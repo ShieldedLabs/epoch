@@ -1,11 +1,8 @@
 name = "epoch"
 version = "0.1.0"
-defaultTargets = ["R1CS", "Proofs"]
+defaultTargets = ["Epoch"]
 srcDir = "lean"
 
 [[lean_lib]]
-name = "R1CS"
-
-[[lean_lib]]
-name = "Proofs"
-globs = ["Proofs.+"]
+name = "Epoch"
+globs = ["Epoch.*"]

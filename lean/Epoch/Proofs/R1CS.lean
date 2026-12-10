@@ -1,4 +1,4 @@
-import R1CS
+import Epoch.R1CS
 
 /-!
 # Proofs, Decidability, & Invariance Lemmas for `R1CS`
