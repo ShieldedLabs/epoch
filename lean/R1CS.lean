@@ -302,4 +302,34 @@ def ChipSystem.toSystem (C : ChipSystem) : System where
 abbrev ChipSystem.Satisfies (C : ChipSystem) (pub : PublicInput C.publicWords) (W : Witness C.wordLog) : Prop :=
   C.toSystem.Satisfies pub W
 
+/-! ## 3. Specification Reduction Boundary
+
+A proof system for `S : System` extracts an `Option (Witness S.wordLog)` and proves it
+satisfies `S` on the public input. Circuit proofs independently establish `Reduction.Sound`
+-- that every satisfying R1CS witness decodes to a semantic witness meeting the application
+`Spec`.
+-/
+
+/-- Bridge between an application specification over `(Stmt, SemWit)` and an R1CS `System`. -/
+structure Reduction (S : System) (Stmt SemWit : Type) where
+  encodePublic  : Stmt → PublicInput S.publicWords
+  encodeWitness : Stmt → SemWit → Witness S.wordLog
+  decodeWitness : Stmt → Witness S.wordLog → Option SemWit
+
+/-- **Circuit Soundness (R1CS → Spec):**
+Every witness `W` satisfying `S` on `encodePublic stmt` decodes to a semantic witness
+meeting `Spec`. -/
+def Reduction.Sound {S : System} {Stmt SemWit : Type}
+    (R : Reduction S Stmt SemWit) (Spec : Stmt → SemWit → Prop) : Prop :=
+  ∀ (stmt : Stmt) (W : Witness S.wordLog),
+    S.Satisfies (R.encodePublic stmt) W →
+    ∃ w : SemWit, R.decodeWitness stmt W = some w ∧ Spec stmt w
+
+/-- **Circuit Completeness (Spec → R1CS):**
+Every semantic witness meeting `Spec` maps via `encodeWitness` to a satisfying R1CS witness. -/
+def Reduction.Complete {S : System} {Stmt SemWit : Type}
+    (R : Reduction S Stmt SemWit) (Spec : Stmt → SemWit → Prop) : Prop :=
+  ∀ (stmt : Stmt) (w : SemWit),
+    Spec stmt w → S.Satisfies (R.encodePublic stmt) (R.encodeWitness stmt w)
+
 end R1CS
