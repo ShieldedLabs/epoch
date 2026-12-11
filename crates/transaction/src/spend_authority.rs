@@ -1,7 +1,7 @@
 //! Spend authority: the signature by `ak` on the sighash, verified in the statement
 //! (the transaction statement and signature specifications).
 //!
-//! Every hash of `Verify` is a call to the BLAKE3 compression chiplet: 324 compressions. The
+//! Every hash of `Verify` is a call to the BLAKE3 compression region: 324 compressions. The
 //! one part the specification leaves to the circuit is chain-step selection: in each layer,
 //! chain `i` starts at position `a_i` (digit `i`) and takes `3 − a_i` steps, 61 in all, and
 //! the circuit has a fixed 61 chain-step compressions to spend on them.
@@ -11,7 +11,7 @@
 //! The 61 chain steps of a layer are slots. The prover fills them in chain-major order and
 //! declares a plan: for slot `k`, its chain `i_k`, position `j_k` and the run's start
 //! position `s_k`. A run is a maximal sequence of slots that each continue the one before.
-//! A slot ends a run when `j1_k`, bit 1 of `j_k`, is set. The control chiplet checks:
+//! A slot ends a run when `j1_k`, bit 1 of `j_k`, is set. The control region checks:
 //!
 //! - slot 0 starts a run (`j_0 = s_0`), and the last slot ends one;
 //! - a slot that does not follow an end continues the run: same chain, next position, same
@@ -23,7 +23,7 @@
 //!
 //! - `a_i0 · a_i1 = 1 ⊕ j1'`: run ends land exactly on the chains that take a step;
 //! - where `j1'` is set, `i' = i` and `s' = a_i`;
-//! - where `j1'` is set, the chain end `e_i` equals the routed slot output (lane chiplets).
+//! - where `j1'` is set, the chain end `e_i` equals the routed slot output (lane regions).
 //!
 //! The network is a permutation, so each chain with `a_i < 3` receives exactly one run end,
 //! of a run of its own chain that started at `a_i` and so has `3 − a_i` slots. These runs
@@ -31,7 +31,7 @@
 //! without a separate check. A run that started at `s = 3` would have to land on a chain with
 //! `a_i = 3`, where no run end may land.
 //!
-//! Slot inputs `X_k` and chain ends `e_i` are private inputs. A link chiplet checks that a
+//! Slot inputs `X_k` and chain ends `e_i` are private inputs. A link region checks that a
 //! slot that does not follow an end takes the previous slot's output. A chain with
 //! `a_i = 3` takes no step, and its `e_i` is the signature's `y^(i)`.
 //!
@@ -43,8 +43,8 @@
 //! `τ<<16` and `λ<<16` are private words, checked once against the digest, so that every
 //! key reads them whole.
 
-use epoch_arithmetization::ir::{Subcircuit, SubcircuitBuilder, Vector};
-use epoch_arithmetization::statement::{CallInputs, ChipletHandle, StatementBuilder, Value};
+use epoch_arithmetization::ir::{Chip, ChipBuilder, Vector};
+use epoch_arithmetization::statement::{CallInputs, RegionHandle, StatementBuilder, Value};
 use epoch_arithmetization::witness::StatementInputs;
 use epoch_arithmetization_gadgets::blake3::Blake3;
 
@@ -170,14 +170,14 @@ fn route(destination: &[usize]) -> Vec<bool> {
     bits
 }
 
-/// The control subcircuit of one layer: the plan rules, the router on tags, and the tag
+/// The control chip of one layer: the plan rules, the router on tags, and the tag
 /// checks at the chains.
 ///
 /// Inputs: `digest_0..3` (the one-time digest, whose 64 two-bit digits are the
 /// `a_i`), `plan_0..60` (address word 2 of each slot, `i_k | j_k << 16`), `start_0..60`
 /// (`s_k`, 2 bits) and `switches_0..10`. It has no outputs.
-fn control_subcircuit() -> Subcircuit {
-    let mut b = SubcircuitBuilder::new();
+fn control_chip() -> Chip {
+    let mut b = ChipBuilder::new();
     let digest: [Vector; 4] = b.inputs("digest", 32);
     let plan: [Vector; SLOTS] = b.inputs("plan", 32);
     let start: [Vector; SLOTS] = b.inputs("start", 2);
@@ -195,7 +195,7 @@ fn control_subcircuit() -> Subcircuit {
         chain.push(b.slice(word, 0, 8));
         position.push(b.slice(word, 16, 2));
     }
-    let bit = |b: &mut SubcircuitBuilder, v: Vector, i: u32| b.slice(v, i, 1);
+    let bit = |b: &mut ChipBuilder, v: Vector, i: u32| b.slice(v, i, 1);
 
     // Plan rules.
     let first = b.xor(position[0], start[0]);
@@ -255,13 +255,13 @@ fn control_subcircuit() -> Subcircuit {
     b.finish()
 }
 
-/// The lane subcircuit: one 32-bit word of every slot output, routed by the same switches,
+/// The lane chip: one 32-bit word of every slot output, routed by the same switches,
 /// and checked against the same word of every chain end.
 ///
 /// Inputs: `digest_0..3`, `output_0..60` (word `w` of each slot's output), `end_0..63`
 /// (word `w` of each chain end) and `switches_0..10`. It has no outputs.
-fn lane_subcircuit() -> Subcircuit {
-    let mut b = SubcircuitBuilder::new();
+fn lane_chip() -> Chip {
+    let mut b = ChipBuilder::new();
     let digest: [Vector; 4] = b.inputs("digest", 32);
     let outputs: [Vector; SLOTS] = b.inputs("output", 32);
     let ends: [Vector; CHAINS] = b.inputs("end", 32);
@@ -285,13 +285,13 @@ fn lane_subcircuit() -> Subcircuit {
     b.finish()
 }
 
-/// The link subcircuit: a slot that does not follow a run end takes the previous slot's
+/// The link chip: a slot that does not follow a run end takes the previous slot's
 /// output as its input.
 ///
 /// Inputs: `input_0..3` (`X_k`), `previous_0..3` (`h_{k−1}`) and `previous_plan`
 /// (the previous slot's plan word). It has no outputs.
-fn link_subcircuit() -> Subcircuit {
-    let mut b = SubcircuitBuilder::new();
+fn link_chip() -> Chip {
+    let mut b = ChipBuilder::new();
     let input: [Vector; 4] = b.inputs("input", 32);
     let previous: [Vector; 4] = b.inputs("previous", 32);
     let previous_plan = b.input("previous_plan", 32);
@@ -310,13 +310,13 @@ fn digit_location(i: usize) -> (usize, u32) {
 }
 
 /// Switch bit `s`.
-fn switch_bit(b: &mut SubcircuitBuilder, switches: &[Vector; SWITCH_WORDS], s: usize) -> Vector {
+fn switch_bit(b: &mut ChipBuilder, switches: &[Vector; SWITCH_WORDS], s: usize) -> Vector {
     b.slice(switches[s / 32], u32::try_from(s % 32).expect("small"), 1)
 }
 
 /// `(x, y)`, or `(y, x)` if `control` is set: `t = control · (x ⊕ y)`, then `(x ⊕ t, y ⊕ t)`.
 fn conditional_swap(
-    b: &mut SubcircuitBuilder,
+    b: &mut ChipBuilder,
     control: Vector,
     x: Vector,
     y: Vector,
@@ -327,12 +327,12 @@ fn conditional_swap(
     (b.xor(x, t), b.xor(y, t))
 }
 
-/// The chiplets of spend authority in a statement.
+/// The regions of spend authority in a statement.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SpendAuthority {
-    control: ChipletHandle,
-    lane: ChipletHandle,
-    link: ChipletHandle,
+    control: RegionHandle,
+    lane: RegionHandle,
+    link: RegionHandle,
 }
 
 /// The private inputs of one layer of the signature.
@@ -439,12 +439,12 @@ fn word2(builder: &mut StatementBuilder, a: u64, constant_b: u64, field: Option<
 }
 
 impl SpendAuthority {
-    /// Adds the chiplets to `builder`.
+    /// Adds the regions to `builder`.
     pub(crate) fn new(builder: &mut StatementBuilder) -> Self {
         Self {
-            control: builder.add_chiplet("control", control_subcircuit()),
-            lane: builder.add_chiplet("lane", lane_subcircuit()),
-            link: builder.add_chiplet("link", link_subcircuit()),
+            control: builder.add_region("control", control_chip()),
+            lane: builder.add_region("lane", lane_chip()),
+            link: builder.add_region("link", link_chip()),
         }
     }
 
@@ -728,8 +728,8 @@ impl SignatureInputs {
 
 #[cfg(test)]
 mod tests {
-    use epoch_arithmetization::chip_system::{Chip, slot_words};
-    use epoch_arithmetization::witness::{SlotWitness, StatementWitness};
+    use epoch_arithmetization::chip_system::{self, invocation_words};
+    use epoch_arithmetization::witness::{ChipWitness, StatementWitness};
 
     use super::*;
     use crate::signature::{SigningKey, trace};
@@ -787,7 +787,7 @@ mod tests {
     }
 
     /// Forgeries of the whole relation that only one check rejects, so each case fails if
-    /// its check is removed. The checks inside the control chiplet are covered by
+    /// its check is removed. The checks inside the control region are covered by
     /// [`each_plan_rule_rejects_a_forged_plan`].
     ///
     /// - lane: a run of one step with a forged input, its chain end left honest;
@@ -881,7 +881,7 @@ mod tests {
         }
     }
 
-    /// Whether the control chiplet holds for `digits`, a plan of 61 slots `(chain,
+    /// Whether the control region holds for `digits`, a plan of 61 slots `(chain,
     /// position, start)`, and a route that sends each run end to `end_output(slot, chain)`
     /// and every other item to the remaining outputs in order. `extra` is XORed into the
     /// plan word of each listed slot.
@@ -917,10 +917,10 @@ mod tests {
             (0..SWITCH_WORDS)
                 .map(|w| (0..32).fold(0, |word, t| word | (u64::from(bits[32 * w + t]) << t))),
         );
-        let subcircuit = control_subcircuit();
-        let witness = SlotWitness::generate(&subcircuit, &inputs);
-        Chip::new("control", subcircuit.gates())
-            .check(&slot_words(subcircuit.gates(), witness.values()))
+        let chip = control_chip();
+        let witness = ChipWitness::generate(&chip, &inputs);
+        chip_system::Chip::new("control", chip.gates())
+            .check(&invocation_words(chip.gates(), witness.values()))
             .is_ok()
     }
 
@@ -942,7 +942,7 @@ mod tests {
         (from..to).map(|chain| (chain, 2, 2)).collect()
     }
 
-    /// Forged plans and routes that break exactly one rule of the control chiplet and keep
+    /// Forged plans and routes that break exactly one rule of the control region and keep
     /// every other rule and the slot count. A digit sum other than 131 makes room for a run
     /// of the wrong length. Each case fails if its rule is removed.
     #[test]

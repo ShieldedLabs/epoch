@@ -1,14 +1,14 @@
 //! The value checks: the anchor and flag rules of each Action, and the balance across all of
 //! them.
 
-use epoch_arithmetization::ir::{Subcircuit, SubcircuitBuilder, Vector};
-use epoch_arithmetization::statement::{CallInputs, ChipletHandle, StatementBuilder, Value};
+use epoch_arithmetization::ir::{Chip, ChipBuilder, Vector};
+use epoch_arithmetization::statement::{CallInputs, RegionHandle, StatementBuilder, Value};
 
-/// The value checks in a statement: a handle to its value checks chiplet, with one slot per
+/// The value checks in a statement: a handle to its value checks region, with one invocation per
 /// Action.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ValueChecks {
-    chiplet: ChipletHandle,
+    region: RegionHandle,
 }
 
 /// The running balance, `Σ v_old − Σ v_new` over the Actions so far, as a 128-bit two's
@@ -29,14 +29,14 @@ pub(crate) struct ActionValues {
 }
 
 impl ValueChecks {
-    /// Adds the value checks chiplet to `builder`.
+    /// Adds the value checks region to `builder`.
     pub(crate) fn new(builder: &mut StatementBuilder) -> Self {
         Self {
-            chiplet: builder.add_chiplet("value checks", value_checks_subcircuit()),
+            region: builder.add_region("value checks", value_checks_chip()),
         }
     }
 
-    /// Checks one Action's values, and adds them to `balance`: a call to the chiplet.
+    /// Checks one Action's values, and adds them to `balance`: a call to the region.
     /// Returns the balance after this Action.
     pub(crate) fn check_action(
         self,
@@ -55,7 +55,7 @@ impl ValueChecks {
             .input("enable_outputs", values.enable_outputs)
             .input("balance_low", balance_low)
             .input("balance_high", balance_high);
-        let next = builder.call(self.chiplet, inputs);
+        let next = builder.call(self.region, inputs);
         Balance([
             next.output("next_balance_low"),
             next.output("next_balance_high"),
@@ -85,7 +85,7 @@ impl Balance {
     }
 }
 
-/// The value checks of one Action, as a subcircuit.
+/// The value checks of one Action, as a chip.
 ///
 /// The inputs are `value_old` and `value_new` (64 bits each), `root_xor_anchor`
 /// (8 words: the spent note's root XOR the anchor), `enable_spends` and `enable_outputs`
@@ -101,11 +101,11 @@ impl Balance {
 /// The balance has 128 bits, so no prefix of a sum of at most 16 Actions wraps: the true sum
 /// is in (−2^68, 2^68).
 ///
-/// Per slot this costs 642 R1CS rows: 126 for the two zero tests, 256 for the anchor rule,
+/// Per invocation this costs 642 R1CS rows: 126 for the two zero tests, 256 for the anchor rule,
 /// 2 for the flags and 258 for the balance. The next balance is committed by its additions,
 /// so outputting it costs nothing.
-fn value_checks_subcircuit() -> Subcircuit {
-    let mut builder = SubcircuitBuilder::new();
+fn value_checks_chip() -> Chip {
+    let mut builder = ChipBuilder::new();
     let value_old = builder.input("value_old", 64);
     let value_new = builder.input("value_new", 64);
     let root_xor_anchor: [Vector; 8] = builder.inputs("root_xor_anchor", 32);
@@ -139,7 +139,7 @@ fn value_checks_subcircuit() -> Subcircuit {
 }
 
 /// The OR of the bits of `value`, as one bit: halves are ORed until one bit is left.
-fn is_non_zero(builder: &mut SubcircuitBuilder, value: Vector) -> Vector {
+fn is_non_zero(builder: &mut ChipBuilder, value: Vector) -> Vector {
     let mut folded = value;
     while folded.width() > 1 {
         let half = folded.width() / 2;
@@ -154,12 +154,12 @@ fn is_non_zero(builder: &mut SubcircuitBuilder, value: Vector) -> Vector {
 
 #[cfg(test)]
 mod tests {
-    use epoch_arithmetization::chip_system::{Chip, slot_words};
-    use epoch_arithmetization::witness::SlotWitness;
+    use epoch_arithmetization::chip_system::{self, invocation_words};
+    use epoch_arithmetization::witness::ChipWitness;
 
     use super::*;
 
-    /// One slot's inputs: values, root XOR anchor (the last word set, the rest zero), flags
+    /// One invocation's inputs: values, root XOR anchor (the last word set, the rest zero), flags
     /// and the balance as a signed integer.
     struct Case {
         value_old: u64,
@@ -190,13 +190,13 @@ mod tests {
     /// two's complement over both limbs gets right.
     #[test]
     fn each_rule_rejects_what_it_should_and_the_balance_is_signed() {
-        let subcircuit = value_checks_subcircuit();
+        let chip = value_checks_chip();
         assert_eq!(
-            subcircuit.cost().and_rows,
+            chip.cost().and_rows,
             642,
             "the cost the documentation states"
         );
-        let chip = Chip::new("value checks", subcircuit.gates());
+        let lowered = chip_system::Chip::new("value checks", chip.gates());
         let case = |value_old, value_new, root_xor_anchor, enable_spends, enable_outputs| Case {
             value_old,
             value_new,
@@ -228,11 +228,12 @@ mod tests {
                 false,
             ),
         ];
-        let [balance_low, balance_high] = [0, 1].map(|i| subcircuit.outputs()[i].committed);
+        let [balance_low, balance_high] = [0, 1].map(|i| chip.outputs()[i].committed);
         for (name, case, satisfied) in cases {
-            let witness = SlotWitness::generate(&subcircuit, &inputs(&case));
+            let witness = ChipWitness::generate(&chip, &inputs(&case));
             assert_eq!(
-                chip.check(&slot_words(subcircuit.gates(), witness.values()))
+                lowered
+                    .check(&invocation_words(chip.gates(), witness.values()))
                     .is_ok(),
                 satisfied,
                 "{name}"

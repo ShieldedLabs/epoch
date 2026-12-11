@@ -1,4 +1,4 @@
-//! BLAKE3: the compression function as a subcircuit, and the [`Blake3`] gadget that hashes
+//! BLAKE3: the compression function as a chip, and the [`Blake3`] gadget that hashes
 //! with it.
 //!
 //! This follows Section 2 of the BLAKE3 specification. Each compression has 7 rounds of
@@ -6,8 +6,8 @@
 //! additions inside G, and from the conditional swap of the block that a Merkle node needs
 //! before it hashes.
 
-use epoch_arithmetization::ir::{Subcircuit, SubcircuitBuilder, Vector};
-use epoch_arithmetization::statement::{CallInputs, ChipletHandle, StatementBuilder, Value};
+use epoch_arithmetization::ir::{Chip, ChipBuilder, Vector};
+use epoch_arithmetization::statement::{CallInputs, RegionHandle, StatementBuilder, Value};
 
 /// The BLAKE3 initialization vector, which is also its default chaining value.
 pub const IV: [u32; 8] = [
@@ -38,21 +38,21 @@ const CHUNK_BLOCKS: usize = 16;
 const ROUNDS: usize = 7;
 const MESSAGE_PERMUTATION: [usize; 16] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
 
-/// BLAKE3 hashing in a statement: a handle to the statement's compression chiplet.
+/// BLAKE3 hashing in a statement: a handle to the statement's compression region.
 ///
 /// Make one with [`Blake3::new`] per statement, and pass it to every gadget that hashes, so
-/// all compressions share one chiplet. The handle is a plain copyable id; each method takes
+/// all compressions share one region. The handle is a plain copyable id; each method takes
 /// the builder for the duration of the call.
 #[derive(Clone, Copy, Debug)]
 pub struct Blake3 {
-    chiplet: ChipletHandle,
+    region: RegionHandle,
 }
 
 impl Blake3 {
-    /// Adds the compression chiplet to `builder`.
+    /// Adds the compression region to `builder`.
     pub fn new(builder: &mut StatementBuilder) -> Self {
         Self {
-            chiplet: builder.add_chiplet("blake3 compression", compression_subcircuit()),
+            region: builder.add_region("blake3 compression", compression_chip()),
         }
     }
 
@@ -192,7 +192,7 @@ impl Blake3 {
                 swap: if index == 0 { swap } else { Swap::None },
             };
             let call = inputs.call_inputs(builder);
-            chaining_value = builder.call(self.chiplet, call).outputs("output");
+            chaining_value = builder.call(self.region, call).outputs("output");
         }
         chaining_value
     }
@@ -220,7 +220,7 @@ struct CompressionInputs {
 }
 
 impl CompressionInputs {
-    /// The inputs of a call to [`compression_subcircuit`]. The swap bit that `swap` does not
+    /// The inputs of a call to [`compression_chip`]. The swap bit that `swap` does not
     /// use is pinned to 0.
     fn call_inputs(&self, builder: &mut StatementBuilder) -> CallInputs {
         let zero = builder.constant(1, 0);
@@ -256,13 +256,13 @@ impl CompressionInputs {
 /// The output is words 0 to 7 of the compression output, `state[i] ^ state[i + 8]`. Words
 /// 8 to 15, which only extended output reads, are not computed.
 ///
-/// Per slot this costs 11,392 R1CS rows: 336 additions of 32 rows each, 384 swap rows, and
+/// Per invocation this costs 11,392 R1CS rows: 336 additions of 32 rows each, 384 swap rows, and
 /// 256 rows that tie the output bits to their expressions. It commits 12,226 bits:
-/// 834 input bits, 384 swap bits, 10,752 sum bits and 256 output bits. A slot
+/// 834 input bits, 384 swap bits, 10,752 sum bits and 256 output bits. An invocation
 /// is 2^14 rows and columns either way, so the swap and output rows fit in what would be
 /// padding.
-pub fn compression_subcircuit() -> Subcircuit {
-    let mut builder = SubcircuitBuilder::new();
+pub fn compression_chip() -> Chip {
+    let mut builder = ChipBuilder::new();
     let chaining_value: [Vector; 8] = builder.inputs("chaining_value", 32);
     let block: [Vector; 16] = builder.inputs("block", 32);
     let block_length = builder.input("block_length", 32);
@@ -309,7 +309,7 @@ pub fn compression_subcircuit() -> Subcircuit {
 }
 
 /// Swaps the two halves of `words` if `bit` is 1.
-fn swap_halves(builder: &mut SubcircuitBuilder, words: &mut [Vector], bit: Vector) {
+fn swap_halves(builder: &mut ChipBuilder, words: &mut [Vector], bit: Vector) {
     let half = words.len() / 2;
     let mask = builder.broadcast(bit, 32);
     for i in 0..half {
@@ -321,7 +321,7 @@ fn swap_halves(builder: &mut SubcircuitBuilder, words: &mut [Vector], bit: Vecto
     }
 }
 
-fn apply_round(builder: &mut SubcircuitBuilder, state: &mut [Vector; 16], message: &[Vector; 16]) {
+fn apply_round(builder: &mut ChipBuilder, state: &mut [Vector; 16], message: &[Vector; 16]) {
     // Columns.
     quarter_round(builder, state, [0, 4, 8, 12], message[0], message[1]);
     quarter_round(builder, state, [1, 5, 9, 13], message[2], message[3]);
@@ -337,10 +337,10 @@ fn apply_round(builder: &mut SubcircuitBuilder, state: &mut [Vector; 16], messag
 /// The function G: 6 additions.
 ///
 /// Each addition whose result is XORed into `d` or `b` commits that XOR instead of the sum
-/// ([`SubcircuitBuilder::wrapping_add_xor`]), so every `d` and `b` is a rotation of one
+/// ([`ChipBuilder::wrapping_add_xor`]), so every `d` and `b` is a rotation of one
 /// committed vector, and every `a` and `c` an XOR of two.
 fn quarter_round(
-    builder: &mut SubcircuitBuilder,
+    builder: &mut ChipBuilder,
     state: &mut [Vector; 16],
     [a, b, c, d]: [usize; 4],
     message_x: Vector,

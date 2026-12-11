@@ -1,9 +1,9 @@
-//! Builds the arithmetization of a statement: chiplets over GF(2), each one subcircuit
-//! repeated in slots, joined by copy constraints, and lowered into the 64-bit chip R1CS of
-//! the Lean specification (`Epoch/R1CS.lean`).
+//! Builds the arithmetization of a statement: regions of repeated chips over GF(2), joined by
+//! copy constraints, and lowered into the 64-bit chip R1CS of the Lean specification
+//! (`Epoch/R1CS.lean`).
 //!
-//! A statement is a set of chiplets. Each chiplet stamps one [`ir::Subcircuit`] into slots,
-//! one per call. Copy constraints between slots, constants and public inputs each say that
+//! A statement is a set of regions. Each region repeats one [`ir::Chip`], one invocation per
+//! call. Copy constraints between invocations, constants and public inputs each say that
 //! an XOR of bit ranges of committed vectors equals a constant XOR bit ranges of public
 //! values.
 //!
@@ -12,7 +12,7 @@
 //! for given inputs.
 //!
 //! - [`ir`]: the circuit IR and its builder.
-//! - [`statement`]: statements, written as calls to chiplets.
+//! - [`statement`]: statements, written as calls to regions.
 //! - [`chip_system`]: a statement as the specification's `ChipSystem`, its satisfaction
 //!   check, and its JSON form.
 //! - [`witness`]: witness generation.

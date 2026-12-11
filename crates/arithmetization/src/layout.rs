@@ -1,46 +1,46 @@
 //! Layout: the column of every committed bit and the row of every R1CS row.
 //!
 //! Columns and rows are laid out alike, and an index is built from fields, lowest first:
-//! position inside a slot, slot, region.
+//! position inside an invocation, invocation, region.
 //!
-//! - Inside a slot, committed vectors, and the rows of AND constraints, are placed in order,
-//!   each at the next multiple of its width, a power of two of at most 64. So none crosses a
-//!   64-bit word, and two 32-bit vectors share a word as its low and high halves. A slot is
-//!   rounded up to a power of two, and to at least one 64-bit word.
-//! - Each chiplet is a region of its slots, one after another, aligned to one slot. Regions
-//!   are placed largest slot first, each at the next multiple of its slot, so every region
-//!   is aligned. Only the total is rounded up to a power of two.
+//! - Inside an invocation, committed vectors, and the rows of AND constraints, are placed in
+//!   order, each at the next multiple of its width, a power of two of at most 64. So none
+//!   crosses a 64-bit word, and two 32-bit vectors share a word as its low and high halves.
+//!   An invocation is rounded up to a power of two, and to at least one 64-bit word.
+//! - A region's invocations sit one after another, aligned to one invocation. Regions are
+//!   placed largest invocation first, each at the next multiple of its invocation size, so
+//!   every region is aligned. Only the total is rounded up to a power of two.
 //!
 //! A word of 64 columns is a word of the chip system's witness, and 64 rows are one of its
 //! gates.
 
-use crate::description::ChipletId;
+use crate::description::RegionId;
 use crate::ir::{CommittedId, ExpressionId, GateList};
-use crate::statement::Chiplet;
+use crate::statement::Region;
 
-const SLOT_TOO_LARGE: &str = "a slot's columns or rows do not fit in u32";
+const SLOT_TOO_LARGE: &str = "an invocation's columns or rows do not fit in u32";
 const STATEMENT_TOO_LARGE: &str = "a statement's columns or rows do not fit in u64";
 
-/// The fewest index bits a slot has: one 64-bit word.
+/// The fewest index bits an invocation has: one 64-bit word.
 pub(crate) const WORD_BITS: u32 = 6;
 
-/// Where one slot's committed vectors and rows go, relative to the start of the slot.
+/// Where one invocation's committed vectors and rows go, relative to the start of the invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct SlotLayout {
+pub(crate) struct ChipLayout {
     committed_columns: Vec<u32>,
     column_bits: u32,
     /// The first row of each AND constraint, in program order.
     pub(crate) and_rows: Vec<u32>,
-    /// log2 of the slot's rows.
+    /// log2 of the invocation's rows.
     pub(crate) and_row_bits: u32,
 }
 
-impl SlotLayout {
-    /// Lays out one slot of `gates`.
+impl ChipLayout {
+    /// Lays out one invocation of `gates`.
     ///
     /// # Panics
     ///
-    /// Panics if the slot does not fit in `u32`, which a subcircuit never does.
+    /// Panics if the invocation does not fit in `u32`, which a chip never does.
     pub(crate) fn new(gates: &GateList) -> Self {
         let width = |id: ExpressionId| gates.expressions[id.index()].width;
         let (committed_columns, column_bits) =
@@ -64,7 +64,7 @@ impl SlotLayout {
         self.committed_columns[committed.index()]
     }
 
-    /// log2 of the slot's columns.
+    /// log2 of the invocation's columns.
     pub(crate) fn column_bits(&self) -> u32 {
         self.column_bits
     }
@@ -89,83 +89,85 @@ fn place(widths: impl Iterator<Item = u32>) -> Option<(Vec<u32>, u32)> {
     Some((starts, bits))
 }
 
-/// Where one chiplet's slots go in the statement.
+/// Where one region's invocations go in the statement.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ChipletLayout {
-    /// The layout of each slot.
-    pub(crate) slot: SlotLayout,
-    /// The number of slots.
-    pub(crate) slots: u32,
-    /// The first column of the chiplet's region.
+pub(crate) struct RegionLayout {
+    /// The layout of the region's chip, the same in each invocation.
+    pub(crate) chip: ChipLayout,
+    /// The number of invocations.
+    pub(crate) invocations: u32,
+    /// The first column of the region.
     pub(crate) column_offset: u64,
-    /// The first row of the chiplet's region.
+    /// The first row of the region.
     pub(crate) and_offset: u64,
 }
 
-impl ChipletLayout {
-    /// The column of bit 0 of `committed` in slot `slot`.
+impl RegionLayout {
+    /// The column of bit 0 of `committed` in invocation `invocation`.
     ///
     /// # Panics
     ///
-    /// Panics if `committed` is not a committed vector of the chiplet's gate list.
-    pub(crate) fn column(&self, slot: u32, committed: CommittedId) -> u64 {
+    /// Panics if `committed` is not a committed vector of the region's gate list.
+    pub(crate) fn column(&self, invocation: u32, committed: CommittedId) -> u64 {
         self.column_offset
-            + (u64::from(slot) << self.slot.column_bits)
-            + u64::from(self.slot.column(committed))
+            + (u64::from(invocation) << self.chip.column_bits)
+            + u64::from(self.chip.column(committed))
     }
 }
 
-/// Where every chiplet's columns and rows go, and how many there are.
+/// Where every region's columns and rows go, and how many there are.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct StatementLayout {
-    chiplets: Vec<ChipletLayout>,
+    regions: Vec<RegionLayout>,
     column_bits: u32,
     and_row_bits: u32,
 }
 
 impl StatementLayout {
-    /// Lays out every chiplet.
+    /// Lays out every region.
     ///
     /// # Panics
     ///
-    /// Panics if the columns or rows do not fit in `u64`, or a slot's in `u32`.
-    pub(crate) fn new(statement_chiplets: &[Chiplet]) -> Self {
-        let mut chiplets = Vec::with_capacity(statement_chiplets.len());
-        let (mut column_regions, mut row_regions) = (Vec::new(), Vec::new());
-        for chiplet in statement_chiplets {
-            let slot = SlotLayout::new(chiplet.subcircuit.gates());
-            column_regions
-                .push(Region::slots(chiplet.slots, slot.column_bits).expect(STATEMENT_TOO_LARGE));
-            row_regions
-                .push(Region::slots(chiplet.slots, slot.and_row_bits).expect(STATEMENT_TOO_LARGE));
-            chiplets.push(ChipletLayout {
-                slot,
-                slots: chiplet.slots,
+    /// Panics if the columns or rows do not fit in `u64`, or an invocation's in `u32`.
+    pub(crate) fn new(statement_regions: &[Region]) -> Self {
+        let mut regions = Vec::with_capacity(statement_regions.len());
+        let (mut column_spans, mut row_spans) = (Vec::new(), Vec::new());
+        for region in statement_regions {
+            let chip = ChipLayout::new(region.chip.gates());
+            column_spans.push(
+                Span::invocations(region.invocations, chip.column_bits).expect(STATEMENT_TOO_LARGE),
+            );
+            row_spans.push(
+                Span::invocations(region.invocations, chip.and_row_bits)
+                    .expect(STATEMENT_TOO_LARGE),
+            );
+            regions.push(RegionLayout {
+                chip,
+                invocations: region.invocations,
                 column_offset: 0,
                 and_offset: 0,
             });
         }
-        let (column_offsets, column_bits) =
-            place_regions(&column_regions).expect(STATEMENT_TOO_LARGE);
-        let (row_offsets, and_row_bits) = place_regions(&row_regions).expect(STATEMENT_TOO_LARGE);
-        for ((chiplet, column), row) in chiplets.iter_mut().zip(column_offsets).zip(row_offsets) {
-            chiplet.column_offset = column;
-            chiplet.and_offset = row;
+        let (column_offsets, column_bits) = place_spans(&column_spans).expect(STATEMENT_TOO_LARGE);
+        let (row_offsets, and_row_bits) = place_spans(&row_spans).expect(STATEMENT_TOO_LARGE);
+        for ((region, column), row) in regions.iter_mut().zip(column_offsets).zip(row_offsets) {
+            region.column_offset = column;
+            region.and_offset = row;
         }
         Self {
-            chiplets,
+            regions,
             column_bits,
             and_row_bits,
         }
     }
 
-    /// The layout of one chiplet.
+    /// The layout of one region.
     ///
     /// # Panics
     ///
-    /// Panics if `chiplet` is not a chiplet of the statement.
-    pub(crate) fn chiplet(&self, chiplet: ChipletId) -> &ChipletLayout {
-        &self.chiplets[chiplet.index()]
+    /// Panics if `region` is not a region of the statement.
+    pub(crate) fn region(&self, region: RegionId) -> &RegionLayout {
+        &self.regions[region.index()]
     }
 
     /// log2 of the statement's columns.
@@ -181,45 +183,45 @@ impl StatementLayout {
 
 /// A run of indices to place: `length` of them, starting at a multiple of `2^alignment_bits`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Region {
+struct Span {
     /// log2 of the alignment.
     alignment_bits: u32,
     /// The number of indices.
     length: u64,
 }
 
-impl Region {
-    /// `slots` slots of `2^slot_bits` indices each, aligned to one slot. Returns `None` if the
-    /// length overflows `u64`.
-    fn slots(slots: u32, slot_bits: u32) -> Option<Self> {
+impl Span {
+    /// `invocations` invocations of `2^invocation_bits` indices each, aligned to one
+    /// invocation. Returns `None` if the length overflows `u64`.
+    fn invocations(invocations: u32, invocation_bits: u32) -> Option<Self> {
         Some(Self {
-            alignment_bits: slot_bits,
-            length: u64::from(slots).checked_shl(slot_bits)?,
+            alignment_bits: invocation_bits,
+            length: u64::from(invocations).checked_shl(invocation_bits)?,
         })
     }
 }
 
-/// Places `regions` in order of alignment, largest first, each at the next multiple of its
-/// alignment after the regions placed before it. Returns each region's offset, in the order
+/// Places `spans` in order of alignment, largest first, each at the next multiple of its
+/// alignment after the spans placed before it. Returns each span's offset, in the order
 /// given, and log2 of the total rounded up to a power of two and to at least every
 /// alignment. Returns `None` if the total does not fit in `u64`.
 ///
-/// Every alignment divides every larger one, so a region placed after a larger one starts
+/// Every alignment divides every larger one, so a span placed after a larger one starts
 /// where that one ends.
-fn place_regions(regions: &[Region]) -> Option<(Vec<u64>, u32)> {
-    let mut order: Vec<usize> = (0..regions.len()).collect();
-    order.sort_by_key(|&i| core::cmp::Reverse(regions[i].alignment_bits));
-    let mut offsets = vec![0; regions.len()];
+fn place_spans(spans: &[Span]) -> Option<(Vec<u64>, u32)> {
+    let mut order: Vec<usize> = (0..spans.len()).collect();
+    order.sort_by_key(|&i| core::cmp::Reverse(spans[i].alignment_bits));
+    let mut offsets = vec![0; spans.len()];
     let mut cursor: u64 = 0;
     for i in order {
         let offset =
-            cursor.checked_next_multiple_of(1_u64.checked_shl(regions[i].alignment_bits)?)?;
+            cursor.checked_next_multiple_of(1_u64.checked_shl(spans[i].alignment_bits)?)?;
         offsets[i] = offset;
-        cursor = offset.checked_add(regions[i].length)?;
+        cursor = offset.checked_add(spans[i].length)?;
     }
-    let widest = regions
+    let widest = spans
         .iter()
-        .map(|region| region.alignment_bits)
+        .map(|span| span.alignment_bits)
         .max()
         .unwrap_or(0);
     let bits = cursor
@@ -233,19 +235,19 @@ fn place_regions(regions: &[Region]) -> Option<(Vec<u64>, u32)> {
 mod tests {
     use super::*;
     use crate::description::PublicId;
-    use crate::ir::SubcircuitBuilder;
+    use crate::ir::ChipBuilder;
     use crate::statement::{CallInputs, Statement, StatementBuilder, Value};
     use crate::witness::{StatementInputs, StatementWitness};
 
     /// Vectors of 1, 8 and 64 bits, so that several share a word and one fills it: three
     /// 8-bit additions chained through a private byte, and a 64-bit doubling beside a bit.
     fn mixed_width_statement() -> (Statement, [Value; 3], Vec<PublicId>) {
-        let mut bytes = SubcircuitBuilder::new();
+        let mut bytes = ChipBuilder::new();
         let x = bytes.input("x", 8);
         let y = bytes.input("y", 8);
         let sum = bytes.wrapping_add(x, y);
         bytes.output("sum", sum);
-        let mut words = SubcircuitBuilder::new();
+        let mut words = ChipBuilder::new();
         let x = words.input("x", 64);
         let bit = words.input("bit", 1);
         let doubled = words.wrapping_add(x, x);
@@ -253,8 +255,8 @@ mod tests {
         words.output("same_bit", bit);
 
         let mut builder = StatementBuilder::new();
-        let bytes = builder.add_chiplet("bytes", bytes.finish());
-        let words = builder.add_chiplet("words", words.finish());
+        let bytes = builder.add_region("bytes", bytes.finish());
+        let words = builder.add_region("words", words.finish());
         let [byte] = builder.private_input(8);
         let [word] = builder.public_input(64);
         let [bit] = builder.private_input(1);
@@ -284,14 +286,11 @@ mod tests {
         let layout = statement.layout();
 
         let mut columns = vec![false; 1 << layout.column_bits()];
-        for (index, placed) in layout.chiplets.iter().enumerate() {
-            let gates = statement
-                .chiplet(ChipletId::from_index(index))
-                .subcircuit
-                .gates();
-            for slot in 0..placed.slots {
+        for (index, placed) in layout.regions.iter().enumerate() {
+            let gates = statement.region(RegionId::from_index(index)).chip.gates();
+            for invocation in 0..placed.invocations {
                 for (index, &width) in gates.committed_widths().iter().enumerate() {
-                    let start = placed.column(slot, CommittedId::from_index(index));
+                    let start = placed.column(invocation, CommittedId::from_index(index));
                     assert!(
                         start.is_multiple_of(u64::from(width)),
                         "a vector is not aligned"
@@ -307,8 +306,8 @@ mod tests {
     }
 
     /// The BLAKE3 tests only pack 32-bit and 1-bit vectors. Here vectors share words and fill
-    /// them, and a slot is smaller than a word, so packing, reading back and the chip system's
-    /// ports are checked at every width the layout handles.
+    /// them, and an invocation is smaller than a word, so packing, reading back and the chip
+    /// system's ports are checked at every width the layout handles.
     #[test]
     fn a_mixed_width_witness_satisfies_the_chip_system() {
         let (statement, [byte, word, bit], ids) = mixed_width_statement();

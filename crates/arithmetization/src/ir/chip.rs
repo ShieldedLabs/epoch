@@ -1,11 +1,11 @@
-//! Gate lists and subcircuits: the unit that a chiplet stamps into its slots.
+//! Gate lists and chips: the unit that a region stamps into its invocations.
 
 use super::expression::{CommittedId, Expression, ExpressionId};
 
-/// The constraints of one slot, at word level: committed vectors, linear expressions over
+/// The constraints of one invocation, at word level: committed vectors, linear expressions over
 /// them, and the rows that tie them together.
 ///
-/// [`SubcircuitBuilder`](super::SubcircuitBuilder) builds only gate lists where:
+/// [`ChipBuilder`](super::ChipBuilder) builds only gate lists where:
 ///
 /// - The `k`-th [`Expression::Committed`] reads committed vector `k`, and every committed
 ///   vector is read that way.
@@ -41,9 +41,9 @@ pub struct AndConstraint {
     pub c: ExpressionId,
 }
 
-/// The size of one slot.
+/// The size of one invocation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SubcircuitCost {
+pub struct ChipCost {
     /// Committed bits, including the inputs.
     pub committed_bits: u64,
     /// R1CS rows, one per bit of each AND constraint.
@@ -77,10 +77,10 @@ impl GateList {
         &self.and_constraints
     }
 
-    /// The size of one slot.
-    pub fn cost(&self) -> SubcircuitCost {
+    /// The size of one invocation.
+    pub fn cost(&self) -> ChipCost {
         let width = |id: ExpressionId| u64::from(self.expressions[id.index()].width);
-        SubcircuitCost {
+        ChipCost {
             committed_bits: self.committed_widths.iter().copied().map(u64::from).sum(),
             and_rows: self
                 .and_constraints
@@ -97,10 +97,10 @@ impl GateList {
 /// vector is only as constrained as they make it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WitnessSource {
-    /// Supplied from outside the subcircuit, by a copy constraint or the caller.
+    /// Supplied from outside the chip, by a copy constraint or the caller.
     Input,
     /// The bitwise AND of two expressions. See
-    /// [`SubcircuitBuilder::and`](super::SubcircuitBuilder::and).
+    /// [`ChipBuilder::and`](super::ChipBuilder::and).
     And {
         /// The first operand.
         x: ExpressionId,
@@ -109,7 +109,7 @@ pub(crate) enum WitnessSource {
     },
     /// The carry out of the top bit position when adding two expressions as integers, with a
     /// carry in: one bit. See
-    /// [`SubcircuitBuilder::wrapping_add_limbs`](super::SubcircuitBuilder::wrapping_add_limbs).
+    /// [`ChipBuilder::wrapping_add_limbs`](super::ChipBuilder::wrapping_add_limbs).
     CarryOut {
         /// The first summand.
         x: ExpressionId,
@@ -122,9 +122,9 @@ pub(crate) enum WitnessSource {
     Expression(ExpressionId),
     /// The sum of two expressions as integers, plus a carry in, modulo `2^width`, XORed
     /// with a mask if there is one. See
-    /// [`SubcircuitBuilder::wrapping_add`](super::SubcircuitBuilder::wrapping_add),
-    /// [`SubcircuitBuilder::wrapping_add_xor`](super::SubcircuitBuilder::wrapping_add_xor)
-    /// and [`SubcircuitBuilder::wrapping_add_limbs`](super::SubcircuitBuilder::wrapping_add_limbs).
+    /// [`ChipBuilder::wrapping_add`](super::ChipBuilder::wrapping_add),
+    /// [`ChipBuilder::wrapping_add_xor`](super::ChipBuilder::wrapping_add_xor)
+    /// and [`ChipBuilder::wrapping_add_limbs`](super::ChipBuilder::wrapping_add_limbs).
     Sum {
         /// The first summand.
         x: ExpressionId,
@@ -140,7 +140,7 @@ pub(crate) enum WitnessSource {
 /// A committed vector with a name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedVector {
-    /// The name, distinct among the subcircuit's inputs and outputs.
+    /// The name, distinct among the chip's inputs and outputs.
     pub name: String,
     /// The vector.
     pub committed: CommittedId,
@@ -148,19 +148,19 @@ pub struct NamedVector {
 
 /// A gate list, with what the prover and the circuit writer need besides.
 ///
-/// Built by [`SubcircuitBuilder`](super::SubcircuitBuilder). Each witness source only refers
+/// Built by [`ChipBuilder`](super::ChipBuilder). Each witness source only refers
 /// to expressions before its committed vector's own, so evaluating the expressions in order
 /// can compute each committed vector when it is reached. Input and output names are
 /// distinct.
 #[derive(Clone, Debug)]
-pub struct Subcircuit {
+pub struct Chip {
     pub(crate) gates: GateList,
     pub(crate) witness_sources: Vec<WitnessSource>,
     pub(crate) inputs: Vec<NamedVector>,
     pub(crate) outputs: Vec<NamedVector>,
 }
 
-impl Subcircuit {
+impl Chip {
     /// The gate list.
     pub fn gates(&self) -> &GateList {
         &self.gates
@@ -176,8 +176,8 @@ impl Subcircuit {
         &self.outputs
     }
 
-    /// The size of one slot.
-    pub fn cost(&self) -> SubcircuitCost {
+    /// The size of one invocation.
+    pub fn cost(&self) -> ChipCost {
         self.gates.cost()
     }
 

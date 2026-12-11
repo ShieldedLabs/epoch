@@ -1,4 +1,4 @@
-//! Witness generation: for one slot of a subcircuit, and for a whole statement.
+//! Witness generation: for one invocation of a chip, and for a whole statement.
 //!
 //! The witness contains secrets, so the types here do not implement `Debug` or `Display`,
 //! and they zero their buffers on drop. Every buffer of secrets has its final length from the
@@ -11,19 +11,19 @@
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::builder_id::BuilderId;
-use crate::description::{PublicId, PublicValues, SlotVector, range_mask};
-use crate::ir::{CommittedId, Expression, GateList, Subcircuit, WitnessSource, fits_width};
-use crate::layout::ChipletLayout;
+use crate::description::{InvocationVector, PublicId, PublicValues, range_mask};
+use crate::ir::{Chip, CommittedId, Expression, GateList, WitnessSource, fits_width};
+use crate::layout::RegionLayout;
 use crate::statement::{
     InputSource, InputWord, LinearExpression, Origin, PrivateId, Statement, Value,
 };
 
-/// The values of a slot's committed vectors.
-pub struct SlotWitness {
+/// The values of an invocation's committed vectors.
+pub struct ChipWitness {
     committed: Vec<u64>,
 }
 
-impl Drop for SlotWitness {
+impl Drop for ChipWitness {
     fn drop(&mut self) {
         self.committed.zeroize();
     }
@@ -51,23 +51,19 @@ impl core::fmt::Display for WitnessError {
 
 impl core::error::Error for WitnessError {}
 
-impl SlotWitness {
-    /// Computes every committed vector of a slot.
+impl ChipWitness {
+    /// Computes every committed vector of an invocation.
     ///
-    /// `inputs` holds one value per input of `subcircuit`, in declaration order.
+    /// `inputs` holds one value per input of `chip`, in declaration order.
     ///
     /// # Panics
     ///
     /// Panics if the number of values differs from the number of inputs, or a value does not
     /// fit in its input's width.
-    pub fn generate(subcircuit: &Subcircuit, inputs: &[u64]) -> Self {
-        let gates = subcircuit.gates();
-        assert_eq!(
-            inputs.len(),
-            subcircuit.inputs().len(),
-            "one value per input"
-        );
-        for (named, &value) in subcircuit.inputs().iter().zip(inputs) {
+    pub fn generate(chip: &Chip, inputs: &[u64]) -> Self {
+        let gates = chip.gates();
+        assert_eq!(inputs.len(), chip.inputs().len(), "one value per input");
+        for (named, &value) in chip.inputs().iter().zip(inputs) {
             assert!(
                 fits_width(value, gates.committed_width(named.committed)),
                 "the input `{}` does not fit in its width",
@@ -85,7 +81,7 @@ impl SlotWitness {
         for (index, (expression, width)) in gates.expressions().enumerate() {
             let value = match expression {
                 Expression::Committed(id) => {
-                    let value = match subcircuit.witness_sources[id.index()] {
+                    let value = match chip.witness_sources[id.index()] {
                         WitnessSource::Input => *next_input
                             .next()
                             .expect("the input count was checked above"),
@@ -143,13 +139,13 @@ impl SlotWitness {
     ///
     /// # Panics
     ///
-    /// Panics if `committed` is not a committed vector of the slot's subcircuit.
+    /// Panics if `committed` is not a committed vector of the invocation's chip.
     pub fn value(&self, committed: CommittedId) -> u64 {
         self.committed[committed.index()]
     }
 
     /// Every committed vector's value, in order: what
-    /// [`slot_words`](crate::chip_system::slot_words) places.
+    /// [`invocation_words`](crate::chip_system::invocation_words) places.
     pub fn values(&self) -> &[u64] {
         &self.committed
     }
@@ -215,7 +211,7 @@ impl Drop for StatementWitness {
 }
 
 impl StatementWitness {
-    /// Generates every slot, in call order, and packs them.
+    /// Generates every invocation, in call order, and packs them.
     /// An input that reads a private input takes it from `inputs`, so the call it lives in
     /// may come later.
     ///
@@ -242,12 +238,12 @@ impl StatementWitness {
                 usize::try_from(columns.div_ceil(64)).expect("the witness fits in memory")
             ],
         };
-        for &(id, slot) in statement.slot_order() {
-            let chiplet = statement.chiplet(id);
-            let subcircuit = &chiplet.subcircuit;
-            let mut values = Zeroizing::new(vec![0_u64; subcircuit.inputs().len()]);
+        for &(id, invocation) in statement.invocation_order() {
+            let region = statement.region(id);
+            let chip = &region.chip;
+            let mut values = Zeroizing::new(vec![0_u64; chip.inputs().len()]);
             for (input, value) in values.iter_mut().enumerate() {
-                *value = match chiplet.input_source(slot, input) {
+                *value = match region.input_source(invocation, input) {
                     InputSource::Expression(expression) => {
                         witness.evaluate(statement, inputs, expression)?
                     }
@@ -255,8 +251,8 @@ impl StatementWitness {
                         .ok_or(WitnessError::MissingPrivateInput(*private))?,
                 };
             }
-            let generated = SlotWitness::generate(subcircuit, &values);
-            witness.place(layout.chiplet(id), subcircuit.gates(), slot, &generated);
+            let generated = ChipWitness::generate(chip, &values);
+            witness.place(layout.region(id), chip.gates(), invocation, &generated);
         }
 
         let mut public = inputs.public.clone();
@@ -281,23 +277,23 @@ impl StatementWitness {
         &self.words
     }
 
-    /// The value of one slot vector, read through the layout.
-    fn read(&self, statement: &Statement, vector: SlotVector) -> u64 {
+    /// The value of one invocation vector, read through the layout.
+    fn read(&self, statement: &Statement, vector: InvocationVector) -> u64 {
         let column = statement
             .layout()
-            .chiplet(vector.chiplet)
-            .column(vector.slot, vector.committed);
+            .region(vector.region)
+            .column(vector.invocation, vector.committed);
         let width = statement
-            .chiplet(vector.chiplet)
-            .subcircuit
+            .region(vector.region)
+            .chip
             .gates()
             .committed_width(vector.committed);
         let (word, shift) = word_and_shift(column);
         (self.words[word] >> shift) & range_mask(0, width)
     }
 
-    /// The value of `expression`, reading slot vectors from the slots generated so far and
-    /// private inputs from `inputs`.
+    /// The value of `expression`, reading invocation vectors from the invocations generated so
+    /// far and private inputs from `inputs`.
     fn evaluate(
         &self,
         statement: &Statement,
@@ -307,7 +303,7 @@ impl StatementWitness {
         let mut value = expression.constant;
         for placement in &expression.terms {
             let source = match placement.source {
-                Origin::Slot(vector) => self.read(statement, vector),
+                Origin::Invocation(vector) => self.read(statement, vector),
                 Origin::Public(id) => {
                     inputs.public[id.index()].ok_or(WitnessError::MissingPublicInput(id))?
                 }
@@ -320,17 +316,17 @@ impl StatementWitness {
         Ok(value)
     }
 
-    /// Writes one slot's committed vectors at their columns.
+    /// Writes one invocation's committed vectors at their columns.
     fn place(
         &mut self,
-        chiplet: &ChipletLayout,
+        region: &RegionLayout,
         gates: &GateList,
-        slot: u32,
-        witness: &SlotWitness,
+        invocation: u32,
+        witness: &ChipWitness,
     ) {
         for (index, &width) in gates.committed_widths().iter().enumerate() {
             let id = CommittedId::from_index(index);
-            let (word, shift) = word_and_shift(chiplet.column(slot, id));
+            let (word, shift) = word_and_shift(region.column(invocation, id));
             let field = range_mask(0, width) << shift;
             self.words[word] = (self.words[word] & !field) | (witness.value(id) << shift);
         }
@@ -367,20 +363,20 @@ fn rotate_right(value: u64, amount: u32, width: u32) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::SubcircuitBuilder;
+    use crate::ir::ChipBuilder;
     use crate::statement::{CallInputs, StatementBuilder};
 
     /// A public input that only an assertion reads must still be set: defaulting it to 0
     /// would prove a statement about a value nobody chose.
     #[test]
     fn a_public_input_read_only_by_an_assertion_must_be_set() {
-        let mut subcircuit = SubcircuitBuilder::new();
-        subcircuit.input("value", 32);
+        let mut chip = ChipBuilder::new();
+        chip.input("value", 32);
         let mut builder = StatementBuilder::new();
-        let chiplet = builder.add_chiplet("test", subcircuit.finish());
+        let region = builder.add_region("test", chip.finish());
         let [private] = builder.private_input(32);
         let [public] = builder.public_input(32);
-        builder.call(chiplet, CallInputs::new().input("value", private));
+        builder.call(region, CallInputs::new().input("value", private));
         builder.assert_equal(private, public);
         let statement = builder.finish();
         let mut inputs = StatementInputs::new(&statement);

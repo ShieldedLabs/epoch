@@ -1,12 +1,10 @@
-//! Checks the compression subcircuit against the standard `blake3` crate, and its witness
+//! Checks the compression chip against the standard `blake3` crate, and its witness
 //! against the reference lowering.
 
-use epoch_arithmetization::chip_system::{Chip, slot_words};
-use epoch_arithmetization::ir::Subcircuit;
-use epoch_arithmetization::witness::SlotWitness;
-use epoch_arithmetization_gadgets::blake3::{
-    CHUNK_END, CHUNK_START, IV, ROOT, compression_subcircuit,
-};
+use epoch_arithmetization::chip_system::{self, invocation_words};
+use epoch_arithmetization::ir::Chip;
+use epoch_arithmetization::witness::ChipWitness;
+use epoch_arithmetization_gadgets::blake3::{CHUNK_END, CHUNK_START, IV, ROOT, compression_chip};
 
 /// Inputs, in declaration order, for hashing `message` as a single root block.
 fn root_block_inputs(message: &[u8]) -> Vec<u64> {
@@ -25,9 +23,8 @@ fn root_block_inputs(message: &[u8]) -> Vec<u64> {
 }
 
 /// The output words of `witness`, as little-endian bytes.
-fn output_bytes(subcircuit: &Subcircuit, witness: &SlotWitness) -> Vec<u8> {
-    subcircuit
-        .outputs()
+fn output_bytes(chip: &Chip, witness: &ChipWitness) -> Vec<u8> {
+    chip.outputs()
         .iter()
         .flat_map(|output| {
             let word = u32::try_from(witness.value(output.committed)).expect("a 32-bit word");
@@ -48,12 +45,12 @@ fn test_message(len: usize) -> Vec<u8> {
 
 #[test]
 fn output_matches_the_native_hash() {
-    let subcircuit = compression_subcircuit();
+    let chip = compression_chip();
     for len in [0, 1, 31, 32, 33, 63, 64] {
         let message = test_message(len);
-        let witness = SlotWitness::generate(&subcircuit, &root_block_inputs(&message));
+        let witness = ChipWitness::generate(&chip, &root_block_inputs(&message));
         assert_eq!(
-            output_bytes(&subcircuit, &witness),
+            output_bytes(&chip, &witness),
             blake3::hash(&message).as_bytes(),
             "message length {len}"
         );
@@ -66,15 +63,15 @@ fn output_matches_the_native_hash() {
 /// the first and last output.
 #[test]
 fn honest_witness_satisfies_and_tampering_is_rejected() {
-    let subcircuit = compression_subcircuit();
-    let gates = subcircuit.gates();
-    let chip = Chip::new("compression", gates);
-    let witness = SlotWitness::generate(&subcircuit, &root_block_inputs(&test_message(64)));
+    let chip = compression_chip();
+    let gates = chip.gates();
+    let lowered = chip_system::Chip::new("compression", gates);
+    let witness = ChipWitness::generate(&chip, &root_block_inputs(&test_message(64)));
     let mut values = witness.values().to_vec();
-    chip.check(&slot_words(gates, &values)).unwrap();
+    lowered.check(&invocation_words(gates, &values)).unwrap();
 
-    let inputs = subcircuit.inputs().len();
-    let outputs = subcircuit.outputs();
+    let inputs = chip.inputs().len();
+    let outputs = chip.outputs();
     let vectors = [
         ("the first input", 0),
         ("the last input", inputs - 1),
@@ -94,7 +91,7 @@ fn honest_witness_satisfies_and_tampering_is_rejected() {
         for bit in [0, width - 1] {
             values[vector] ^= 1 << bit;
             assert!(
-                chip.check(&slot_words(gates, &values)).is_err(),
+                lowered.check(&invocation_words(gates, &values)).is_err(),
                 "flipping bit {bit} of {kind} was accepted"
             );
             values[vector] ^= 1 << bit;
@@ -104,7 +101,7 @@ fn honest_witness_satisfies_and_tampering_is_rejected() {
 
 #[test]
 fn costs_match_the_documentation() {
-    let cost = compression_subcircuit().cost();
+    let cost = compression_chip().cost();
     assert_eq!(cost.and_rows, 11_392);
     assert_eq!(cost.committed_bits, 12_226);
 }
@@ -112,21 +109,21 @@ fn costs_match_the_documentation() {
 /// With a swap bit set, the compression hashes the block with its halves exchanged.
 #[test]
 fn swap_bits_exchange_the_halves_of_the_block() {
-    let subcircuit = compression_subcircuit();
+    let chip = compression_chip();
     let message = test_message(64);
     let wide = [&message[32..], &message[..32]].concat();
     let narrow = [&message[16..32], &message[..16], &message[32..]].concat();
     for (name, swapped) in [("swap_wide", wide), ("swap_narrow", narrow)] {
-        let bit = subcircuit
+        let bit = chip
             .inputs()
             .iter()
             .position(|input| input.name == name)
-            .expect("the subcircuit has this swap bit");
+            .expect("the chip has this swap bit");
         let mut inputs = root_block_inputs(&message);
         inputs[bit] = 1;
-        let witness = SlotWitness::generate(&subcircuit, &inputs);
+        let witness = ChipWitness::generate(&chip, &inputs);
         assert_eq!(
-            output_bytes(&subcircuit, &witness),
+            output_bytes(&chip, &witness),
             blake3::hash(&swapped).as_bytes(),
             "{name}"
         );

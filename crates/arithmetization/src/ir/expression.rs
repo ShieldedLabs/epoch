@@ -1,8 +1,8 @@
-//! Linear expressions over committed bits: the DAG a subcircuit's constraints read.
+//! Linear expressions over committed bits: the DAG a chip's constraints read.
 
 use crate::to_index;
 
-/// A position in a subcircuit's list of expressions.
+/// A position in a chip's list of expressions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ExpressionId(pub(crate) u32);
 
@@ -18,7 +18,7 @@ impl ExpressionId {
     }
 }
 
-/// A position in a subcircuit's list of committed vectors.
+/// A position in a chip's list of committed vectors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CommittedId(pub(crate) u32);
 
@@ -30,7 +30,7 @@ impl CommittedId {
 
     /// This position as a list index: the committed vector's place in
     /// [`GateList::committed_widths`](super::GateList::committed_widths) and
-    /// [`SlotWitness::values`](crate::witness::SlotWitness::values).
+    /// [`ChipWitness::values`](crate::witness::ChipWitness::values).
     pub fn index(self) -> usize {
         to_index(self.0)
     }

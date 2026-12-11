@@ -1,16 +1,16 @@
-//! Subcircuits: witness generation and the chip's gates, checked against each other and
+//! Chips: witness generation and the chip's gates, checked against each other and
 //! against native integer arithmetic.
 
-use epoch_arithmetization::chip_system::{Chip, slot_words};
-use epoch_arithmetization::ir::{Subcircuit, SubcircuitBuilder};
-use epoch_arithmetization::witness::SlotWitness;
+use epoch_arithmetization::chip_system::{self, invocation_words};
+use epoch_arithmetization::ir::{Chip, ChipBuilder};
+use epoch_arithmetization::witness::ChipWitness;
 
 const ROUND_CONSTANT: u32 = 0x6a09_e667;
 
 /// The IR operations on 32-bit words: `u = rotr((x + y) ^ ROUND_CONSTANT, 7) + z`,
 /// `v = u` if `bit` is 1, else 0, and `w` is bits 5 to 12 of `u`.
-fn mixing_subcircuit() -> Subcircuit {
-    let mut builder = SubcircuitBuilder::new();
+fn mixing_chip() -> Chip {
+    let mut builder = ChipBuilder::new();
     let x = builder.input("x", 32);
     let y = builder.input("y", 32);
     let z = builder.input("z", 32);
@@ -31,8 +31,8 @@ fn mixing_subcircuit() -> Subcircuit {
 
 /// `x + y - z` modulo `2^128`, on two 64-bit limbs: an addition, then the addition of
 /// `!z` with a carry in.
-fn limbs_subcircuit() -> Subcircuit {
-    let mut builder = SubcircuitBuilder::new();
+fn limbs_chip() -> Chip {
+    let mut builder = ChipBuilder::new();
     let mut limbs =
         |name: &str| ["low", "high"].map(|limb| builder.input(&format!("{name}_{limb}"), 64));
     let (x, y, z) = (limbs("x"), limbs("y"), limbs("z"));
@@ -64,16 +64,16 @@ fn limbs(value: u128) -> [u64; 2] {
         .map(|limb| u64::try_from(limb).expect("a limb fits in u64"))
 }
 
-/// Checks that `chip`, the chip of `subcircuit`, rejects `witness` with any one committed bit
-/// flipped.
-fn assert_every_flip_is_rejected(subcircuit: &Subcircuit, chip: &Chip, witness: &SlotWitness) {
-    let gates = subcircuit.gates();
+/// Checks that `lowered`, the lowered form of `chip`, rejects `witness` with any one
+/// committed bit flipped.
+fn assert_every_flip_is_rejected(chip: &Chip, lowered: &chip_system::Chip, witness: &ChipWitness) {
+    let gates = chip.gates();
     let mut values = witness.values().to_vec();
     for (vector, &width) in gates.committed_widths().iter().enumerate() {
         for bit in 0..width {
             values[vector] ^= 1 << bit;
             assert!(
-                chip.check(&slot_words(gates, &values)).is_err(),
+                lowered.check(&invocation_words(gates, &values)).is_err(),
                 "flipping bit {bit} of committed vector {vector} was accepted"
             );
             values[vector] ^= 1 << bit;
@@ -81,9 +81,10 @@ fn assert_every_flip_is_rejected(subcircuit: &Subcircuit, chip: &Chip, witness: 
     }
 }
 
-/// Whether `chip` holds on `witness`.
-fn holds(subcircuit: &Subcircuit, chip: &Chip, witness: &SlotWitness) -> bool {
-    chip.check(&slot_words(subcircuit.gates(), witness.values()))
+/// Whether `lowered`, the lowered form of `chip`, holds on `witness`.
+fn holds(chip: &Chip, lowered: &chip_system::Chip, witness: &ChipWitness) -> bool {
+    lowered
+        .check(&invocation_words(chip.gates(), witness.values()))
         .is_ok()
 }
 
@@ -104,11 +105,11 @@ const INPUTS: [[u32; 4]; 4] = [
 
 #[test]
 fn honest_witness_satisfies_computes_the_function_and_rejects_every_flip() {
-    let subcircuit = mixing_subcircuit();
-    let chip = Chip::new("test", subcircuit.gates());
-    let [u, v, w] = [0, 1, 2].map(|i| subcircuit.outputs()[i].committed);
+    let chip = mixing_chip();
+    let lowered = chip_system::Chip::new("test", chip.gates());
+    let [u, v, w] = [0, 1, 2].map(|i| chip.outputs()[i].committed);
     for [x, y, z, bit] in INPUTS {
-        let witness = SlotWitness::generate(&subcircuit, &[x, y, z, bit].map(u64::from));
+        let witness = ChipWitness::generate(&chip, &[x, y, z, bit].map(u64::from));
         let expected = native_mixing(x, y, z);
         assert_eq!(witness.value(u), u64::from(expected));
         assert_eq!(
@@ -116,27 +117,27 @@ fn honest_witness_satisfies_computes_the_function_and_rejects_every_flip() {
             u64::from(if bit == 1 { expected } else { 0 })
         );
         assert_eq!(witness.value(w), u64::from((expected >> 5) & 0xff));
-        assert!(holds(&subcircuit, &chip, &witness));
-        assert_every_flip_is_rejected(&subcircuit, &chip, &witness);
+        assert!(holds(&chip, &lowered, &witness));
+        assert_every_flip_is_rejected(&chip, &lowered, &witness);
     }
 }
 
 #[test]
 fn limb_addition_carries_between_limbs_and_rejects_tampering() {
-    let subcircuit = limbs_subcircuit();
-    let chip = Chip::new("test", subcircuit.gates());
-    let [low, high] = [0, 1].map(|i| subcircuit.outputs()[i].committed);
+    let chip = limbs_chip();
+    let lowered = chip_system::Chip::new("test", chip.gates());
+    let [low, high] = [0, 1].map(|i| chip.outputs()[i].committed);
     for [x, y, z] in LIMB_INPUTS {
         let inputs = [limbs(x), limbs(y), limbs(z)].concat();
-        let witness = SlotWitness::generate(&subcircuit, &inputs);
+        let witness = ChipWitness::generate(&chip, &inputs);
         let expected = x.wrapping_add(y).wrapping_sub(z);
         assert_eq!([witness.value(low), witness.value(high)], limbs(expected));
-        assert!(holds(&subcircuit, &chip, &witness));
-        assert_every_flip_is_rejected(&subcircuit, &chip, &witness);
+        assert!(holds(&chip, &lowered, &witness));
+        assert_every_flip_is_rejected(&chip, &lowered, &witness);
     }
     // Two additions of 128 bits, at one row and one committed bit per bit, plus one for
     // the carry between the limbs of each.
-    assert_eq!(subcircuit.cost().and_rows, 258);
+    assert_eq!(chip.cost().and_rows, 258);
 }
 
 /// For every `x` and `y` of 4 bits, the rows of an addition hold for exactly one value of
@@ -146,7 +147,7 @@ fn limb_addition_carries_between_limbs_and_rejects_tampering() {
 #[test]
 fn addition_rows_hold_exactly_for_the_sum() {
     for (mask, carry_in) in [(None, false), (Some(0b1010_u32), false), (None, true)] {
-        let mut builder = SubcircuitBuilder::new();
+        let mut builder = ChipBuilder::new();
         let x = builder.input("x", 4);
         let y = builder.input("y", 4);
         match mask {
@@ -158,18 +159,18 @@ fn addition_rows_hold_exactly_for_the_sum() {
                 builder.wrapping_add_xor(x, y, mask);
             }
         }
-        let subcircuit = builder.finish();
-        let gates = subcircuit.gates();
-        let chip = Chip::new("test", gates);
+        let chip = builder.finish();
+        let gates = chip.gates();
+        let lowered = chip_system::Chip::new("test", gates);
         // The committed vectors are x, y, then the addition's.
         for x in 0..16_u64 {
             for y in 0..16_u64 {
                 let committed = ((x + y + u64::from(carry_in)) % 16) ^ u64::from(mask.unwrap_or(0));
-                let witness = SlotWitness::generate(&subcircuit, &[x, y]);
+                let witness = ChipWitness::generate(&chip, &[x, y]);
                 assert_eq!(witness.values()[2], committed);
                 for s in 0..16 {
                     assert_eq!(
-                        chip.check(&slot_words(gates, &[x, y, s])).is_ok(),
+                        lowered.check(&invocation_words(gates, &[x, y, s])).is_ok(),
                         s == committed,
                         "mask {mask:?}, carry in {carry_in}, x {x}, y {y}, s {s}"
                     );
@@ -186,26 +187,26 @@ fn addition_rows_hold_exactly_for_the_sum() {
 #[test]
 fn limb_rows_hold_exactly_for_the_sum_and_its_carries() {
     for carry_in in [false, true] {
-        let mut builder = SubcircuitBuilder::new();
+        let mut builder = ChipBuilder::new();
         let x: [_; 3] = builder.inputs("x", 2);
         let y: [_; 3] = builder.inputs("y", 2);
         let sum = builder.wrapping_add_limbs(&x, &y, carry_in);
         builder.outputs("sum", &sum);
-        let subcircuit = builder.finish();
-        let chip = Chip::new("test", subcircuit.gates());
+        let chip = builder.finish();
+        let lowered = chip_system::Chip::new("test", chip.gates());
         // 12 input bits, then three sum limbs and two carries: 8 bits.
-        assert_eq!(subcircuit.cost().committed_bits, 20);
+        assert_eq!(chip.cost().committed_bits, 20);
         let limbs = |value: u32| [0, 2, 4].map(|low| u64::from((value >> low) & 3));
         for x in 0..64 {
             for y in 0..64 {
                 let inputs = [limbs(x), limbs(y)].concat();
-                let witness = SlotWitness::generate(&subcircuit, &inputs);
+                let witness = ChipWitness::generate(&chip, &inputs);
                 let expected = limbs((x + y + u32::from(carry_in)) % 64);
-                let values = [0, 1, 2].map(|i| witness.value(subcircuit.outputs()[i].committed));
+                let values = [0, 1, 2].map(|i| witness.value(chip.outputs()[i].committed));
                 assert_eq!(values, expected);
                 // Every value of the 8 committed bits after the 12 input bits.
                 let honest = witness.values();
-                let widths = subcircuit.gates().committed_widths();
+                let widths = chip.gates().committed_widths();
                 for committed in 0..256_u64 {
                     let mut values = honest[..6].to_vec();
                     let mut rest = committed;
@@ -214,7 +215,9 @@ fn limb_rows_hold_exactly_for_the_sum_and_its_carries() {
                         rest >>= width;
                     }
                     assert_eq!(
-                        chip.check(&slot_words(subcircuit.gates(), &values)).is_ok(),
+                        lowered
+                            .check(&invocation_words(chip.gates(), &values))
+                            .is_ok(),
                         values == honest,
                         "carry in {carry_in}, x {x}, y {y}, committed {committed:08b}"
                     );

@@ -1,11 +1,9 @@
-//! Records a subcircuit as a straight-line program over vectors of bits.
+//! Records a chip as a straight-line program over vectors of bits.
 
 use crate::builder_id::BuilderId;
 
+use super::chip::{AndConstraint, Chip, ExpressionEntry, GateList, NamedVector, WitnessSource};
 use super::expression::{CommittedId, Expression, ExpressionId};
-use super::subcircuit::{
-    AndConstraint, ExpressionEntry, GateList, NamedVector, Subcircuit, WitnessSource,
-};
 
 /// The widest vector the IR allows: one machine word, and one packed element of the
 /// witness.
@@ -24,7 +22,7 @@ pub(crate) fn fits_width(value: u64, width: u32) -> bool {
     width >= 64 || value >> width == 0
 }
 
-/// A vector of bits in a subcircuit under construction.
+/// A vector of bits in a chip under construction.
 ///
 /// A `Vector` is a handle and holds no value. It is only valid with the builder that made
 /// it. Its width is fixed when it is made.
@@ -42,7 +40,7 @@ impl Vector {
     }
 }
 
-/// Records a [`Subcircuit`] without seeing any values.
+/// Records a [`Chip`] without seeing any values.
 ///
 /// XOR, constants, rotations, broadcasts and slices build expressions and cost nothing.
 /// Only [`and`](Self::and), [`assert_and_zero`](Self::assert_and_zero) and the additions
@@ -58,23 +56,23 @@ impl Vector {
 /// Misuse, such as mixing widths or passing a vector from another builder, panics with a
 /// message saying what went wrong.
 #[derive(Debug)]
-pub struct SubcircuitBuilder {
+pub struct ChipBuilder {
     id: BuilderId,
-    subcircuit: Subcircuit,
+    chip: Chip,
 }
 
-impl Default for SubcircuitBuilder {
+impl Default for ChipBuilder {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl SubcircuitBuilder {
-    /// Starts an empty subcircuit.
+impl ChipBuilder {
+    /// Starts an empty chip.
     pub fn new() -> Self {
         Self {
             id: BuilderId::fresh(),
-            subcircuit: Subcircuit {
+            chip: Chip {
                 gates: GateList {
                     expressions: Vec::new(),
                     committed_widths: Vec::new(),
@@ -97,7 +95,7 @@ impl SubcircuitBuilder {
         check_width(width);
         let (committed, vector) = self.add_committed(width, WitnessSource::Input);
         let named = self.named(name, committed);
-        self.subcircuit.inputs.push(named);
+        self.chip.inputs.push(named);
         vector
     }
 
@@ -123,8 +121,7 @@ impl SubcircuitBuilder {
     /// Panics if `value` is from another builder or an input or output named `name` exists.
     pub fn output(&mut self, name: &str, value: Vector) {
         self.check(value);
-        let committed = match self.subcircuit.gates.expressions[value.expression.index()].expression
-        {
+        let committed = match self.chip.gates.expressions[value.expression.index()].expression {
             Expression::Committed(committed) => committed,
             _ => {
                 let (committed, stored) =
@@ -135,7 +132,7 @@ impl SubcircuitBuilder {
             }
         };
         let named = self.named(name, committed);
-        self.subcircuit.outputs.push(named);
+        self.chip.outputs.push(named);
     }
 
     /// Declares `values` as outputs named `name_0`, `name_1` and so on: see
@@ -153,10 +150,10 @@ impl SubcircuitBuilder {
     /// Constrains every bit of `value` to zero. Costs one R1CS row per bit of width and no
     /// committed bits: the rows are `value & 1 = 0`, with the constant 1 on the B side.
     ///
-    /// So a subcircuit is all R1CS rows, as a chip of the Lean specification is all gates, and
+    /// So a chip is all R1CS rows, as a chip of the Lean specification is all gates, and
     /// relates to the rest of the statement only through copy constraints.
     ///
-    /// Asserting a non-zero constant gives a row that no slot satisfies.
+    /// Asserting a non-zero constant gives a row that no invocation satisfies.
     ///
     /// # Panics
     ///
@@ -248,7 +245,7 @@ impl SubcircuitBuilder {
             y: y.expression,
         };
         let (_, product) = self.add_committed(x.width, source);
-        self.subcircuit.gates.and_constraints.push(AndConstraint {
+        self.chip.gates.and_constraints.push(AndConstraint {
             a: x.expression,
             b: y.expression,
             c: product.expression,
@@ -265,7 +262,7 @@ impl SubcircuitBuilder {
     pub fn assert_and_zero(&mut self, x: Vector, y: Vector) {
         self.check_same_width(x, y);
         let zero = self.constant(x.width, 0);
-        self.subcircuit.gates.and_constraints.push(AndConstraint {
+        self.chip.gates.and_constraints.push(AndConstraint {
             a: x.expression,
             b: y.expression,
             c: zero.expression,
@@ -418,7 +415,7 @@ impl SubcircuitBuilder {
                 let b = self.slice(y_sum, width - 1, 1);
                 let x_top = self.slice(x_limb, width - 1, 1);
                 let c = self.xor(carry_out, x_top);
-                self.subcircuit.gates.and_constraints.push(AndConstraint {
+                self.chip.gates.and_constraints.push(AndConstraint {
                     a: a.expression,
                     b: b.expression,
                     c: c.expression,
@@ -453,7 +450,7 @@ impl SubcircuitBuilder {
             let at_top = self.shift_left(spread, x.width - 1);
             c_side = self.xor(c_side, at_top);
         }
-        self.subcircuit.gates.and_constraints.push(AndConstraint {
+        self.chip.gates.and_constraints.push(AndConstraint {
             a: x_y.expression,
             b: b_side.expression,
             c: c_side.expression,
@@ -478,22 +475,22 @@ impl SubcircuitBuilder {
         )
     }
 
-    /// Finishes the subcircuit.
-    pub fn finish(self) -> Subcircuit {
-        self.subcircuit
+    /// Finishes the chip.
+    pub fn finish(self) -> Chip {
+        self.chip
     }
 
     fn add_committed(&mut self, width: u32, source: WitnessSource) -> (CommittedId, Vector) {
-        let committed = CommittedId::from_index(self.subcircuit.gates.committed_widths.len());
+        let committed = CommittedId::from_index(self.chip.gates.committed_widths.len());
         let vector = self.add_expression(Expression::Committed(committed), width);
-        self.subcircuit.gates.committed_widths.push(width);
-        self.subcircuit.witness_sources.push(source);
+        self.chip.gates.committed_widths.push(width);
+        self.chip.witness_sources.push(source);
         (committed, vector)
     }
 
     fn add_expression(&mut self, expression: Expression, width: u32) -> Vector {
-        let id = ExpressionId::from_index(self.subcircuit.gates.expressions.len());
-        self.subcircuit
+        let id = ExpressionId::from_index(self.chip.gates.expressions.len());
+        self.chip
             .gates
             .expressions
             .push(ExpressionEntry { expression, width });
@@ -506,7 +503,7 @@ impl SubcircuitBuilder {
 
     fn named(&self, name: &str, committed: CommittedId) -> NamedVector {
         assert!(
-            !self.subcircuit.has_name(name),
+            !self.chip.has_name(name),
             "an input or output with this name already exists"
         );
         NamedVector {
@@ -543,8 +540,8 @@ mod tests {
     #[test]
     #[should_panic(expected = "the vector belongs to another builder")]
     fn rejects_foreign_vectors() {
-        let mut first = SubcircuitBuilder::new();
-        let mut second = SubcircuitBuilder::new();
+        let mut first = ChipBuilder::new();
+        let mut second = ChipBuilder::new();
         let a = first.input("a", 1);
         let b = second.input("b", 1);
         let _ = second.xor(a, b);

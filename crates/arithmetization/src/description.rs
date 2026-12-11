@@ -1,18 +1,18 @@
-//! The parts of a statement: chiplet and public value positions, copy constraints and their
+//! The parts of a statement: region and public value positions, copy constraints and their
 //! placements, and public values.
 
 use crate::ir::{CommittedId, fits_width};
 use crate::statement::Statement;
 use crate::to_index;
 
-/// A position in a statement's list of chiplets.
+/// A position in a statement's list of regions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct ChipletId(pub(crate) u32);
+pub(crate) struct RegionId(pub(crate) u32);
 
-impl ChipletId {
-    /// The chiplet at list index `index`.
+impl RegionId {
+    /// The region at list index `index`.
     pub(crate) fn from_index(index: usize) -> Self {
-        Self(u32::try_from(index).expect("a chiplet index fits in u32"))
+        Self(u32::try_from(index).expect("a region index fits in u32"))
     }
 
     /// This position as a list index.
@@ -37,13 +37,13 @@ impl PublicId {
     }
 }
 
-/// A committed vector in one slot of a chiplet.
+/// A committed vector in one invocation of a region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct SlotVector {
-    /// The chiplet.
-    pub(crate) chiplet: ChipletId,
-    /// The slot, below the chiplet's slot count.
-    pub(crate) slot: u32,
+pub(crate) struct InvocationVector {
+    /// The region.
+    pub(crate) region: RegionId,
+    /// The invocation, below the region's invocation count.
+    pub(crate) invocation: u32,
     /// The vector.
     pub(crate) committed: CommittedId,
 }
@@ -114,7 +114,7 @@ impl<S> Placement<S> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CopyConstraint {
     /// Placements of committed vectors.
-    pub(crate) committed: Vec<Placement<SlotVector>>,
+    pub(crate) committed: Vec<Placement<InvocationVector>>,
     /// Placements of public values.
     pub(crate) public: Vec<Placement<PublicId>>,
     /// The constant.

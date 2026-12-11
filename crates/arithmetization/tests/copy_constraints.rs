@@ -2,14 +2,14 @@
 //! assertions, and slices of outputs made public.
 
 use epoch_arithmetization::chip_system::Violation;
-use epoch_arithmetization::ir::{Subcircuit, SubcircuitBuilder};
+use epoch_arithmetization::ir::{Chip, ChipBuilder};
 use epoch_arithmetization::statement::{CallInputs, Statement, StatementBuilder, Value};
 use epoch_arithmetization::statement::{PublicId, PublicValues, PublicValuesError};
 use epoch_arithmetization::witness::{StatementInputs, StatementWitness};
 
 /// `output = rotr(x + y, 7)`, on 32-bit words.
-fn word_subcircuit() -> Subcircuit {
-    let mut builder = SubcircuitBuilder::new();
+fn word_chip() -> Chip {
+    let mut builder = ChipBuilder::new();
     let x = builder.input("x", 32);
     let y = builder.input("y", 32);
     let sum = builder.wrapping_add(x, y);
@@ -33,7 +33,7 @@ struct Handles {
 /// A statement that uses every shape of copy constraint the builder makes.
 fn statement() -> (Statement, Handles) {
     let mut builder = StatementBuilder::new();
-    let words = builder.add_chiplet("words", word_subcircuit());
+    let words = builder.add_region("words", word_chip());
     let [public_word] = builder.public_input(32);
     let [public_half] = builder.public_input(16);
     let [public_byte] = builder.public_input(8);
@@ -167,7 +167,7 @@ fn copy_constraints_hold_for_an_honest_witness_and_catch_a_wrong_public_value() 
 #[test]
 fn a_private_input_is_read_before_the_call_it_lives_in() {
     let mut builder = StatementBuilder::new();
-    let words = builder.add_chiplet("words", word_subcircuit());
+    let words = builder.add_region("words", word_chip());
     let [early] = builder.private_input(32);
     let [late] = builder.private_input(32);
     let low = builder.slice(late, 0, 16);

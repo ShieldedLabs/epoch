@@ -1,7 +1,7 @@
-//! A statement, written as calls to chiplets and linear expressions over their values.
+//! A statement, written as calls to regions and linear expressions over their values.
 //!
-//! A chiplet is one subcircuit stamped into slots, one per call. Each
-//! [`call`](StatementBuilder::call) takes the next slot of a chiplet, passes it [`Value`]s
+//! A region is one chip stamped into invocations, one per call. Each
+//! [`call`](StatementBuilder::call) takes the next invocation of a region, passes it [`Value`]s
 //! for its inputs, and returns values for its outputs.
 //!
 //! A value is a GF(2)-linear expression: an XOR of bit ranges of call outputs, public
@@ -9,7 +9,8 @@
 //! ([`xor`](StatementBuilder::xor), [`slice`](StatementBuilder::slice) and
 //! [`concat`](StatementBuilder::concat)) only build expressions; no operation adds a
 //! constraint. Each input of a call becomes one copy constraint, and so one I/O check of the
-//! [`ChipSystem`]: the input vector XOR the expression is zero. [`assert_zero`](StatementBuilder::assert_zero) and
+//! [`ChipSystem`]: the input vector XOR the expression is zero.
+//! [`assert_zero`](StatementBuilder::assert_zero) and
 //! [`public_output`](StatementBuilder::public_output) add copy constraints without a call.
 //!
 //! A private input has no column of its own. It lives in the first call input, in call
@@ -19,19 +20,19 @@
 //! takes it whole; a field of another size is a wider private input with its unused bits
 //! asserted zero.
 //!
-//! A statement is flat: there are no calls within calls, and slots relate only through copy
-//! constraints. So every value that passes from one slot to another, or from the statement's
-//! inputs to a slot, is in some copy constraint, apart from a private input in the slot it
-//! lives in. A check of the statement can follow every value by reading the copy
-//! constraints.
+//! A statement is flat: there are no calls within calls, and invocations relate only through
+//! copy constraints. So every value that passes from one invocation to another, or from the
+//! statement's inputs to an invocation, is in some copy constraint, apart from a private
+//! input in the invocation it lives in. A check of the statement can follow every value by
+//! reading the copy constraints.
 
 use crate::builder_id::BuilderId;
 use crate::chip_system::ChipSystem;
 use crate::description::{
-    ChipletId, CopyConstraint, Placement, SlotVector, places_every_public_bit, range_mask,
+    CopyConstraint, InvocationVector, Placement, RegionId, places_every_public_bit, range_mask,
 };
 pub use crate::description::{PublicId, PublicValues, PublicValuesError};
-use crate::ir::{CommittedId, MAX_WIDTH, NamedVector, Subcircuit, fits_width, is_valid_width};
+use crate::ir::{Chip, CommittedId, MAX_WIDTH, NamedVector, fits_width, is_valid_width};
 use crate::layout::StatementLayout;
 use crate::to_index;
 
@@ -49,11 +50,11 @@ impl PrivateId {
 /// Where the bits of an expression come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Origin {
-    /// A committed vector of a slot.
-    Slot(SlotVector),
+    /// A committed vector of an invocation.
+    Invocation(InvocationVector),
     /// A public value.
     Public(PublicId),
-    /// A private input. Copy constraints read it in the slot vector it lives in, which
+    /// A private input. Copy constraints read it in the invocation vector it lives in, which
     /// [`StatementBuilder::finish`] substitutes; witness generation reads the prover's value.
     Private(PrivateId),
 }
@@ -94,19 +95,19 @@ impl Value {
     }
 }
 
-/// A chiplet of a statement under construction, to pass to
+/// A region of a statement under construction, to pass to
 /// [`call`](StatementBuilder::call).
 ///
 /// It is only valid with the builder that made it.
 #[derive(Clone, Copy, Debug)]
-pub struct ChipletHandle {
+pub struct RegionHandle {
     builder: BuilderId,
-    id: ChipletId,
+    id: RegionId,
 }
 
 /// The inputs of one [`call`](StatementBuilder::call), by name.
 ///
-/// A call binds every input of the chiplet's subcircuit exactly once, in any order.
+/// A call binds every input of the region's chip exactly once, in any order.
 #[derive(Clone, Debug, Default)]
 pub struct CallInputs {
     bound: Vec<(String, Value)>,
@@ -126,7 +127,7 @@ impl CallInputs {
     }
 
     /// Binds the inputs `name_0`, `name_1` and so on to `values`, as
-    /// [`SubcircuitBuilder::inputs`](crate::ir::SubcircuitBuilder::inputs) names them.
+    /// [`ChipBuilder::inputs`](crate::ir::ChipBuilder::inputs) names them.
     #[must_use]
     pub fn inputs(mut self, name: &str, values: &[Value]) -> Self {
         self.bound.extend(
@@ -150,17 +151,17 @@ impl CallOutputs {
     ///
     /// # Panics
     ///
-    /// Panics if the subcircuit has no output `name`.
+    /// Panics if the chip has no output `name`.
     pub fn output(&self, name: &str) -> Value {
         self.outputs
             .iter()
             .find(|(output, _)| output == name)
-            .unwrap_or_else(|| panic!("the subcircuit has no output `{name}`"))
+            .unwrap_or_else(|| panic!("the chip has no output `{name}`"))
             .1
     }
 
     /// The outputs `name_0` to `name_{N-1}`, as
-    /// [`SubcircuitBuilder::outputs`](crate::ir::SubcircuitBuilder::outputs) names them.
+    /// [`ChipBuilder::outputs`](crate::ir::ChipBuilder::outputs) names them.
     ///
     /// # Panics
     ///
@@ -171,7 +172,7 @@ impl CallOutputs {
                 .outputs
                 .iter()
                 .any(|(output, _)| *output == format!("{name}_{N}")),
-            "the subcircuit has more than {N} outputs `{name}_*`"
+            "the chip has more than {N} outputs `{name}_*`"
         );
         core::array::from_fn(|index| self.output(&format!("{name}_{index}")))
     }
@@ -225,13 +226,13 @@ impl LinearExpression {
     }
 
     /// The rows some term touches, by kind of origin: (committed, public). A private input
-    /// is committed, in the slot vector it lives in.
+    /// is committed, in the invocation vector it lives in.
     fn rows_by_kind(&self) -> (u64, u64) {
         self.terms
             .iter()
             .fold((0, 0), |(committed, public), placement| {
                 match placement.source {
-                    Origin::Slot(_) | Origin::Private(_) => {
+                    Origin::Invocation(_) | Origin::Private(_) => {
                         (committed | placement.destination_mask(), public)
                     }
                     Origin::Public(_) => (committed, public | placement.destination_mask()),
@@ -321,7 +322,7 @@ fn move_up(terms: &[Placement<Origin>], amount: u32) -> impl Iterator<Item = Pla
     })
 }
 
-/// Where one input of one slot gets its value.
+/// Where one input of one invocation gets its value.
 #[derive(Clone, Debug)]
 pub(crate) enum InputSource {
     /// The private input that lives in this input: the prover's value, with no copy
@@ -331,21 +332,21 @@ pub(crate) enum InputSource {
     Expression(LinearExpression),
 }
 
-/// One subcircuit, with the sources of its slots' inputs.
+/// One chip, with the sources of its invocations' inputs.
 #[derive(Clone, Debug)]
-pub(crate) struct Chiplet {
+pub(crate) struct Region {
     /// The name its chip has in the chip system.
     pub(crate) name: String,
-    pub(crate) subcircuit: Subcircuit,
-    pub(crate) slots: u32,
-    /// The source of input `i` of slot `s`, at `s * input_count + i`.
+    pub(crate) chip: Chip,
+    pub(crate) invocations: u32,
+    /// The source of input `i` of invocation `s`, at `s * input_count + i`.
     input_sources: Vec<InputSource>,
 }
 
-impl Chiplet {
-    /// The source of input `input` of slot `slot`.
-    pub(crate) fn input_source(&self, slot: u32, input: usize) -> &InputSource {
-        &self.input_sources[to_index(slot) * self.subcircuit.inputs().len() + input]
+impl Region {
+    /// The source of input `input` of invocation `invocation`.
+    pub(crate) fn input_source(&self, invocation: u32, input: usize) -> &InputSource {
+        &self.input_sources[to_index(invocation) * self.chip.inputs().len() + input]
     }
 }
 
@@ -357,10 +358,10 @@ pub struct Statement {
     /// The width of each public value, by [`PublicId`] position.
     public_widths: Vec<u32>,
     layout: StatementLayout,
-    chiplets: Vec<Chiplet>,
+    regions: Vec<Region>,
     private_count: usize,
     public_outputs: Vec<(PublicId, LinearExpression)>,
-    slot_order: Vec<(ChipletId, u32)>,
+    invocation_order: Vec<(RegionId, u32)>,
 }
 
 impl Statement {
@@ -384,8 +385,8 @@ impl Statement {
         self.builder
     }
 
-    pub(crate) fn chiplet(&self, id: ChipletId) -> &Chiplet {
-        &self.chiplets[id.index()]
+    pub(crate) fn region(&self, id: RegionId) -> &Region {
+        &self.regions[id.index()]
     }
 
     pub(crate) fn private_count(&self) -> usize {
@@ -396,21 +397,21 @@ impl Statement {
         &self.public_outputs
     }
 
-    /// Every slot, in call order, which puts each after the slots whose outputs it
+    /// Every invocation, in call order, which puts each after the invocations whose outputs it
     /// reads.
-    pub(crate) fn slot_order(&self) -> &[(ChipletId, u32)] {
-        &self.slot_order
+    pub(crate) fn invocation_order(&self) -> &[(RegionId, u32)] {
+        &self.invocation_order
     }
 }
 
 /// Builds a [`Statement`] from calls.
 ///
-/// Misuse, such as binding an input the subcircuit lacks, a value of the wrong width, or a
+/// Misuse, such as binding an input the chip lacks, a value of the wrong width, or a
 /// handle from another builder, panics with a message saying what went wrong.
 #[derive(Debug)]
 pub struct StatementBuilder {
     id: BuilderId,
-    chiplets: Vec<Chiplet>,
+    regions: Vec<Region>,
     expressions: Vec<LinearExpression>,
     /// The width of each public value.
     public_widths: Vec<u32>,
@@ -418,8 +419,8 @@ pub struct StatementBuilder {
     assertions: Vec<LinearExpression>,
     /// For each private input, its width and the call input it lives in, once some call
     /// has taken it whole.
-    private_inputs: Vec<(u32, Option<SlotVector>)>,
-    slot_order: Vec<(ChipletId, u32)>,
+    private_inputs: Vec<(u32, Option<InvocationVector>)>,
+    invocation_order: Vec<(RegionId, u32)>,
 }
 
 impl Default for StatementBuilder {
@@ -429,43 +430,43 @@ impl Default for StatementBuilder {
 }
 
 impl StatementBuilder {
-    /// A statement with no chiplets.
+    /// A statement with no regions.
     pub fn new() -> Self {
         Self {
             id: BuilderId::fresh(),
-            chiplets: Vec::new(),
+            regions: Vec::new(),
             expressions: Vec::new(),
             public_widths: Vec::new(),
             public_outputs: Vec::new(),
             assertions: Vec::new(),
             private_inputs: Vec::new(),
-            slot_order: Vec::new(),
+            invocation_order: Vec::new(),
         }
     }
 
-    /// Adds a chiplet of `subcircuit`, with no slots until it is called. `name` names its chip
+    /// Adds a region of `chip`, with no invocations until it is called. `name` names its chip
     /// in the chip system.
     ///
     /// # Panics
     ///
     /// Panics if `name` is empty or has a character other than an ASCII letter, digit, space,
     /// `_` or `-`.
-    pub fn add_chiplet(&mut self, name: &str, subcircuit: Subcircuit) -> ChipletHandle {
+    pub fn add_region(&mut self, name: &str, chip: Chip) -> RegionHandle {
         assert!(
             !name.is_empty()
                 && name
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-')),
-            "a chiplet's name is ASCII letters, digits, spaces, `_` and `-`"
+            "a region's name is ASCII letters, digits, spaces, `_` and `-`"
         );
-        let id = ChipletId::from_index(self.chiplets.len());
-        self.chiplets.push(Chiplet {
+        let id = RegionId::from_index(self.regions.len());
+        self.regions.push(Region {
             name: name.to_owned(),
-            subcircuit,
-            slots: 0,
+            chip,
+            invocations: 0,
             input_sources: Vec::new(),
         });
-        ChipletHandle {
+        RegionHandle {
             builder: self.id,
             id,
         }
@@ -631,36 +632,36 @@ impl StatementBuilder {
         self.assert_zero(difference);
     }
 
-    /// Takes the next slot of `chiplet`, relates its inputs to `inputs`, and returns its
+    /// Takes the next invocation of `region`, relates its inputs to `inputs`, and returns its
     /// outputs.
     ///
-    /// Each input becomes one copy constraint of its width, in the subcircuit's declaration
+    /// Each input becomes one copy constraint of its width, in the chip's declaration
     /// order, except the first to receive a whole private input, which is free: the private
     /// input lives there.
     ///
     /// # Panics
     ///
     /// Panics if `inputs` does not bind every input exactly once, or binds a name the
-    /// subcircuit does not have, or a width does not match. Also panics if one call reads its
-    /// own slot (an input reads a private input that lives in another input of the same
+    /// chip does not have, or a width does not match. Also panics if one call reads its
+    /// own invocation (an input reads a private input that lives in another input of the same
     /// call).
-    pub fn call(&mut self, chiplet: ChipletHandle, inputs: CallInputs) -> CallOutputs {
+    pub fn call(&mut self, region: RegionHandle, inputs: CallInputs) -> CallOutputs {
         assert_eq!(
-            chiplet.builder, self.id,
-            "the chiplet belongs to another builder"
+            region.builder, self.id,
+            "the region belongs to another builder"
         );
-        let subcircuit = &self.chiplets[chiplet.id.index()].subcircuit;
+        let chip = &self.regions[region.id.index()].chip;
         for (index, (name, _)) in inputs.bound.iter().enumerate() {
             assert!(
-                subcircuit.inputs().iter().any(|named| named.name == *name),
-                "the subcircuit has no input `{name}`"
+                chip.inputs().iter().any(|named| named.name == *name),
+                "the chip has no input `{name}`"
             );
             assert!(
                 inputs.bound[..index].iter().all(|(other, _)| other != name),
                 "the call binds the input `{name}` twice"
             );
         }
-        let ordered: Vec<Value> = subcircuit
+        let ordered: Vec<Value> = chip
             .inputs()
             .iter()
             .map(|named| {
@@ -672,45 +673,45 @@ impl StatementBuilder {
                     .1
             })
             .collect();
-        let names: Vec<String> = subcircuit
+        let names: Vec<String> = chip
             .outputs()
             .iter()
             .map(|named| named.name.clone())
             .collect();
-        let values = self.call_in_order(chiplet.id, &ordered);
+        let values = self.call_in_order(region.id, &ordered);
         CallOutputs {
             outputs: names.into_iter().zip(values).collect(),
         }
     }
 
-    /// [`call`](Self::call), after it has checked the chiplet's builder and bound one value
+    /// [`call`](Self::call), after it has checked the region's builder and bound one value
     /// per input: `inputs` and the result in declaration order.
-    fn call_in_order(&mut self, chiplet: ChipletId, inputs: &[Value]) -> Vec<Value> {
-        let subcircuit = &self.chiplets[chiplet.index()].subcircuit;
-        for (value, named) in inputs.iter().zip(subcircuit.inputs()) {
+    fn call_in_order(&mut self, region: RegionId, inputs: &[Value]) -> Vec<Value> {
+        let chip = &self.regions[region.index()].chip;
+        for (value, named) in inputs.iter().zip(chip.inputs()) {
             assert_eq!(
                 value.width,
-                gates_width(subcircuit, named.committed),
+                gates_width(chip, named.committed),
                 "the input `{}` has the wrong width",
                 named.name
             );
         }
-        let slot = self.chiplets[chiplet.index()].slots;
-        let slot_vector = |committed| SlotVector {
-            chiplet,
-            slot,
+        let invocation = self.regions[region.index()].invocations;
+        let invocation_vector = |committed| InvocationVector {
+            region,
+            invocation,
             committed,
         };
-        let named_vectors = |list: &[NamedVector]| -> Vec<(SlotVector, u32)> {
+        let named_vectors = |list: &[NamedVector]| -> Vec<(InvocationVector, u32)> {
             list.iter()
                 .map(|named| {
-                    let width = gates_width(subcircuit, named.committed);
-                    (slot_vector(named.committed), width)
+                    let width = gates_width(chip, named.committed);
+                    (invocation_vector(named.committed), width)
                 })
                 .collect()
         };
-        let targets = named_vectors(subcircuit.inputs());
-        let outputs = named_vectors(subcircuit.outputs());
+        let targets = named_vectors(chip.inputs());
+        let outputs = named_vectors(chip.outputs());
 
         let mut sources = Vec::with_capacity(inputs.len());
         for (&value, &(target, _)) in inputs.iter().zip(&targets) {
@@ -728,13 +729,13 @@ impl StatementBuilder {
             };
             sources.push(source);
         }
-        // Outputs of this slot do not exist yet, so only a private input can live in it.
+        // Outputs of this invocation do not exist yet, so only a private input can live in it.
         // Every one that does has its home by now.
-        let lives_in_this_slot = |origin| match origin {
+        let lives_in_this_invocation = |origin| match origin {
             Origin::Private(id) => self.private_inputs[id.index()]
                 .1
-                .is_some_and(|home| (home.chiplet, home.slot) == (chiplet, slot)),
-            Origin::Slot(_) | Origin::Public(_) => false,
+                .is_some_and(|home| (home.region, home.invocation) == (region, invocation)),
+            Origin::Invocation(_) | Origin::Public(_) => false,
         };
         for source in &sources {
             if let InputSource::Expression(expression) = source {
@@ -742,20 +743,23 @@ impl StatementBuilder {
                     !expression
                         .terms
                         .iter()
-                        .any(|placement| lives_in_this_slot(placement.source)),
-                    "a call reads its own slot: an input reads a private input that lives in \
+                        .any(|placement| lives_in_this_invocation(placement.source)),
+                    "a call reads its own invocation: an input reads a private input that lives in \
                      another input of the same call"
                 );
             }
         }
-        let entry = &mut self.chiplets[chiplet.index()];
+        let entry = &mut self.regions[region.index()];
         entry.input_sources.extend(sources);
-        entry.slots = slot.checked_add(1).expect("too many slots");
-        self.slot_order.push((chiplet, slot));
+        entry.invocations = invocation.checked_add(1).expect("too many invocations");
+        self.invocation_order.push((region, invocation));
         outputs
             .into_iter()
             .map(|(vector, width)| {
-                self.value(LinearExpression::whole(width, Origin::Slot(vector)), None)
+                self.value(
+                    LinearExpression::whole(width, Origin::Invocation(vector)),
+                    None,
+                )
             })
             .collect()
     }
@@ -787,38 +791,39 @@ impl StatementBuilder {
     ///
     /// # Panics
     ///
-    /// Panics if a chiplet is never called, no call takes some private input whole, or a bit
+    /// Panics if a region is never called, no call takes some private input whole, or a bit
     /// of a public input is placed in no copy constraint. Panics as
     /// [`assert_zero`](Self::assert_zero) and [`public_output`](Self::public_output) do if
     /// their condition fails once each private input is read where it lives, which can
-    /// cancel it against an output of the same slot.
+    /// cancel it against an output of the same invocation.
     pub fn finish(self) -> Statement {
         assert!(
-            self.chiplets.iter().all(|chiplet| chiplet.slots > 0),
-            "a chiplet is never called"
+            self.regions.iter().all(|region| region.invocations > 0),
+            "a region is never called"
         );
         assert!(
             self.private_inputs.iter().all(|(_, home)| home.is_some()),
             "a private input is never passed whole to a call"
         );
         let mut copy_constraints = Vec::new();
-        for &(id, slot) in &self.slot_order {
-            let chiplet = &self.chiplets[id.index()];
-            let target = |committed| SlotVector {
-                chiplet: id,
-                slot,
+        for &(id, invocation) in &self.invocation_order {
+            let region = &self.regions[id.index()];
+            let target = |committed| InvocationVector {
+                region: id,
+                invocation,
                 committed,
             };
             // Every bit of every input is constrained: the input a private input lives in is
             // the prover's value, and any other input's copy constraint places the whole
-            // input, which nothing cancels because no expression reads the slot being called.
-            for (input, named) in chiplet.subcircuit.inputs().iter().enumerate() {
-                if let InputSource::Expression(expression) = chiplet.input_source(slot, input) {
-                    let width = gates_width(&chiplet.subcircuit, named.committed);
+            // input, which nothing cancels because no expression reads the invocation being called.
+            for (input, named) in region.chip.inputs().iter().enumerate() {
+                if let InputSource::Expression(expression) = region.input_source(invocation, input)
+                {
+                    let width = gates_width(&region.chip, named.committed);
                     let expression = self.resolve(expression);
                     let mut terms = expression.terms;
                     terms.push(Placement::whole(
-                        Origin::Slot(target(named.committed)),
+                        Origin::Invocation(target(named.committed)),
                         width,
                     ));
                     copy_constraints.push(copy_constraint(normalize(terms), expression.constant));
@@ -851,9 +856,9 @@ impl StatementBuilder {
             places_every_public_bit(&copy_constraints, &self.public_widths),
             "a bit of a public input is placed in no copy constraint"
         );
-        let layout = StatementLayout::new(&self.chiplets);
+        let layout = StatementLayout::new(&self.regions);
         let chip_system = ChipSystem::new(
-            &self.chiplets,
+            &self.regions,
             &layout,
             &copy_constraints,
             self.public_widths.len(),
@@ -867,10 +872,10 @@ impl StatementBuilder {
             chip_system,
             public_widths: self.public_widths,
             layout,
-            chiplets: self.chiplets,
+            regions: self.regions,
             private_count: self.private_inputs.len(),
             public_outputs: self.public_outputs,
-            slot_order: self.slot_order,
+            invocation_order: self.invocation_order,
         }
     }
 
@@ -900,7 +905,7 @@ impl StatementBuilder {
         &self.expressions[to_index(value.expression)]
     }
 
-    /// `expression` with every private input replaced by the slot vector it lives in.
+    /// `expression` with every private input replaced by the invocation vector it lives in.
     ///
     /// # Panics
     ///
@@ -911,7 +916,7 @@ impl StatementBuilder {
             .iter()
             .map(|placement| {
                 let source = match placement.source {
-                    Origin::Private(id) => Origin::Slot(
+                    Origin::Private(id) => Origin::Invocation(
                         self.private_inputs[id.index()]
                             .1
                             .expect("finish checks that every private input has a home"),
@@ -939,7 +944,7 @@ fn copy_constraint(terms: Vec<Placement<Origin>>, constant: u64) -> CopyConstrai
     let mut public = Vec::new();
     for placement in terms {
         match placement.source {
-            Origin::Slot(vector) => committed.push(placement.with_source(vector)),
+            Origin::Invocation(vector) => committed.push(placement.with_source(vector)),
             Origin::Public(id) => public.push(placement.with_source(id)),
             Origin::Private(_) => {
                 unreachable!("copy constraints are built from resolved expressions")
@@ -953,8 +958,8 @@ fn copy_constraint(terms: Vec<Placement<Origin>>, constant: u64) -> CopyConstrai
     }
 }
 
-fn gates_width(subcircuit: &Subcircuit, committed: CommittedId) -> u32 {
-    subcircuit.gates().committed_width(committed)
+fn gates_width(chip: &Chip, committed: CommittedId) -> u32 {
+    chip.gates().committed_width(committed)
 }
 
 fn check_vector_width(width: u32) {
@@ -974,11 +979,11 @@ fn check_value_width(width: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::SubcircuitBuilder;
+    use crate::ir::ChipBuilder;
 
-    /// A subcircuit with one input of `width` bits and no constraints.
-    fn identity_subcircuit(width: u32) -> Subcircuit {
-        let mut builder = SubcircuitBuilder::new();
+    /// A chip with one input of `width` bits and no constraints.
+    fn identity_chip(width: u32) -> Chip {
+        let mut builder = ChipBuilder::new();
         builder.input("value", width);
         builder.finish()
     }
@@ -988,29 +993,29 @@ mod tests {
     #[should_panic(expected = "a private input is never passed whole to a call")]
     fn rejects_a_private_input_that_no_call_takes_whole() {
         let mut builder = StatementBuilder::new();
-        let chiplet = builder.add_chiplet("identity", identity_subcircuit(8));
+        let region = builder.add_region("identity", identity_chip(8));
         let [word] = builder.private_input(16);
         let low = builder.slice(word, 0, 8);
-        builder.call(chiplet, CallInputs::new().input("value", low));
+        builder.call(region, CallInputs::new().input("value", low));
         let high = builder.slice(word, 8, 8);
-        builder.call(chiplet, CallInputs::new().input("value", high));
+        builder.call(region, CallInputs::new().input("value", high));
         builder.finish();
     }
 
     /// The input that reads the private input comes before the one it lives in.
     #[test]
-    #[should_panic(expected = "a call reads its own slot")]
-    fn rejects_a_call_that_reads_a_private_input_living_in_its_own_slot() {
-        let mut subcircuit = SubcircuitBuilder::new();
-        subcircuit.input("first", 8);
-        subcircuit.input("second", 8);
+    #[should_panic(expected = "a call reads its own invocation")]
+    fn rejects_a_call_that_reads_a_private_input_living_in_its_own_invocation() {
+        let mut chip = ChipBuilder::new();
+        chip.input("first", 8);
+        chip.input("second", 8);
         let mut builder = StatementBuilder::new();
-        let chiplet = builder.add_chiplet("test", subcircuit.finish());
+        let region = builder.add_region("test", chip.finish());
         let [byte] = builder.private_input(8);
         let one = builder.constant(8, 1);
         let flipped = builder.xor(byte, one);
         builder.call(
-            chiplet,
+            region,
             CallInputs::new()
                 .input("first", flipped)
                 .input("second", byte),
@@ -1022,9 +1027,9 @@ mod tests {
     fn rejects_a_value_from_another_builder() {
         let mut first = StatementBuilder::new();
         let mut second = StatementBuilder::new();
-        let chiplet = second.add_chiplet("identity", identity_subcircuit(8));
+        let region = second.add_region("identity", identity_chip(8));
         let [byte] = first.private_input(8);
-        second.call(chiplet, CallInputs::new().input("value", byte));
+        second.call(region, CallInputs::new().input("value", byte));
     }
 
     #[test]
@@ -1039,10 +1044,10 @@ mod tests {
     #[should_panic(expected = "a bit of a public input is placed in no copy constraint")]
     fn rejects_a_public_input_of_which_only_a_slice_is_used() {
         let mut builder = StatementBuilder::new();
-        let chiplet = builder.add_chiplet("identity", identity_subcircuit(8));
+        let region = builder.add_region("identity", identity_chip(8));
         let [word] = builder.public_input(16);
         let low = builder.slice(word, 0, 8);
-        builder.call(chiplet, CallInputs::new().input("value", low));
+        builder.call(region, CallInputs::new().input("value", low));
         builder.finish();
     }
 
@@ -1050,14 +1055,14 @@ mod tests {
     #[test]
     #[should_panic(expected = "a public or private value's width is a power of two, at most 64")]
     fn rejects_a_public_output_of_an_invalid_width() {
-        let mut subcircuit = SubcircuitBuilder::new();
-        let x = subcircuit.input("x", 16);
-        subcircuit.output("x_out", x);
+        let mut chip = ChipBuilder::new();
+        let x = chip.input("x", 16);
+        chip.output("x_out", x);
         let mut builder = StatementBuilder::new();
-        let chiplet = builder.add_chiplet("test", subcircuit.finish());
+        let region = builder.add_region("test", chip.finish());
         let [x] = builder.private_input(16);
         let output = builder
-            .call(chiplet, CallInputs::new().input("x", x))
+            .call(region, CallInputs::new().input("x", x))
             .output("x_out");
         let field = builder.slice(output, 0, 13);
         builder.public_output(&[field]);
@@ -1067,31 +1072,31 @@ mod tests {
     #[should_panic(expected = "a bit of the asserted value has no committed part")]
     fn rejects_an_assertion_on_constants_alone() {
         let mut builder = StatementBuilder::new();
-        let chiplet = builder.add_chiplet("identity", identity_subcircuit(8));
+        let region = builder.add_region("identity", identity_chip(8));
         let [byte] = builder.private_input(8);
-        builder.call(chiplet, CallInputs::new().input("value", byte));
+        builder.call(region, CallInputs::new().input("value", byte));
         let one = builder.constant(8, 1);
         let value = builder.concat(16, &[(byte, 0), (one, 8)]);
         builder.assert_zero(value);
     }
 
     #[test]
-    #[should_panic(expected = "the subcircuit has no input `valeu`")]
-    fn rejects_a_call_that_binds_a_name_the_subcircuit_lacks() {
+    #[should_panic(expected = "the chip has no input `valeu`")]
+    fn rejects_a_call_that_binds_a_name_the_chip_lacks() {
         let mut builder = StatementBuilder::new();
-        let chiplet = builder.add_chiplet("identity", identity_subcircuit(8));
+        let region = builder.add_region("identity", identity_chip(8));
         let [byte] = builder.private_input(8);
-        builder.call(chiplet, CallInputs::new().input("valeu", byte));
+        builder.call(region, CallInputs::new().input("valeu", byte));
     }
 
     #[test]
     fn normal_form_cancels_and_merges() {
-        let vector = SlotVector {
-            chiplet: ChipletId(0),
-            slot: 0,
+        let vector = InvocationVector {
+            region: RegionId(0),
+            invocation: 0,
             committed: CommittedId(1),
         };
-        let origin = Origin::Slot(vector);
+        let origin = Origin::Invocation(vector);
         let piece = |source_low, destination_low, length| Placement {
             source: origin,
             source_low,
