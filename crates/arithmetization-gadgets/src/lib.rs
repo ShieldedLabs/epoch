@@ -9,4 +9,5 @@
 //! Gadget code is not trusted: what matters is the chips and copy constraints it emits,
 //! which the tests check against native implementations.
 
+pub mod benes;
 pub mod blake3;

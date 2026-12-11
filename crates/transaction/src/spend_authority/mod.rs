@@ -43,289 +43,24 @@
 //! `τ<<16` and `λ<<16` are private words, checked once against the digest, so that every
 //! key reads them whole.
 
-use epoch_arithmetization::ir::{Chip, ChipBuilder, Vector};
 use epoch_arithmetization::statement::{CallInputs, RegionHandle, StatementBuilder, Value};
-use epoch_arithmetization::witness::StatementInputs;
 use epoch_arithmetization_gadgets::blake3::Blake3;
 
-use crate::little_endian_words;
-use crate::signature::{
-    AddressType, CHAIN_END, CHAINS, FORS_HEIGHT, FORS_TREES, Hash, LAYER_HEIGHTS, Signature,
-    chain_step, placement, trace_at,
-};
+use chips::{control_chip, lane_chip, link_chip};
+
+use crate::signature::{AddressType, CHAINS, FORS_HEIGHT, FORS_TREES, LAYER_HEIGHTS};
+
+mod assign;
+mod chips;
 
 /// Chain-step slots per layer: `64 · 3 − 131`.
-const SLOTS: usize = 61;
+pub(crate) const SLOTS: usize = 61;
 /// Items the router permutes: the slots and 3 pads.
 const ITEMS: usize = 64;
 /// Switches of a Beneš network on 64 items.
 const SWITCHES: usize = 352;
 /// 32-bit words holding the switch bits.
 const SWITCH_WORDS: usize = SWITCHES / 32;
-
-/// Applies a Beneš network to `items`, whose number is a power of two of at least 2.
-/// `switch(s, x, y)` gives switch `s`'s outputs. Switches are numbered in the order this
-/// visits them: the input column, the upper half, the lower half, then the output column.
-fn benes<T>(items: Vec<T>, mut switch: impl FnMut(usize, T, T) -> (T, T)) -> Vec<T> {
-    benes_from(items, &mut 0, &mut switch)
-}
-
-/// [`benes`], numbering switches from `next`.
-fn benes_from<T>(
-    items: Vec<T>,
-    next: &mut usize,
-    switch: &mut dyn FnMut(usize, T, T) -> (T, T),
-) -> Vec<T> {
-    let half = items.len() / 2;
-    let mut items = items.into_iter();
-    let pair = |items: &mut dyn Iterator<Item = T>| {
-        let x = items.next().expect("an even number of items");
-        let y = items.next().expect("an even number of items");
-        (x, y)
-    };
-    if half == 1 {
-        let (x, y) = pair(&mut items);
-        let s = *next;
-        *next += 1;
-        let (a, b) = switch(s, x, y);
-        return vec![a, b];
-    }
-    let (mut upper, mut lower) = (Vec::with_capacity(half), Vec::with_capacity(half));
-    for _ in 0..half {
-        let (x, y) = pair(&mut items);
-        let s = *next;
-        *next += 1;
-        let (u, l) = switch(s, x, y);
-        upper.push(u);
-        lower.push(l);
-    }
-    let upper = benes_from(upper, next, switch);
-    let lower = benes_from(lower, next, switch);
-    let mut out = Vec::with_capacity(2 * half);
-    for (u, l) in upper.into_iter().zip(lower) {
-        let s = *next;
-        *next += 1;
-        let (a, b) = switch(s, u, l);
-        out.push(a);
-        out.push(b);
-    }
-    out
-}
-
-/// Where each item goes: each run end `(item, chain)` to its chain, the first to claim it,
-/// and every other item to the remaining outputs in order. Items past the last are ignored.
-fn destinations(run_ends: impl IntoIterator<Item = (usize, usize)>) -> Vec<usize> {
-    let mut destination = vec![usize::MAX; ITEMS];
-    let mut taken = [false; ITEMS];
-    for (item, chain) in run_ends {
-        if item < ITEMS && !taken[chain] {
-            destination[item] = chain;
-            taken[chain] = true;
-        }
-    }
-    let mut free = (0..ITEMS).filter(|&output| !taken[output]);
-    for entry in &mut destination {
-        if *entry == usize::MAX {
-            *entry = free.next().expect("as many outputs as items");
-        }
-    }
-    destination
-}
-
-/// The switch bits, in [`benes`] order, that send item `m` to output `destination[m]`. A set
-/// bit crosses its switch.
-fn route(destination: &[usize]) -> Vec<bool> {
-    let n = destination.len();
-    if n == 2 {
-        return vec![destination[0] == 1];
-    }
-    let mut source = vec![0; n];
-    for (input, &output) in destination.iter().enumerate() {
-        source[output] = input;
-    }
-    // Whether each input goes to the lower half. The two inputs of a switch go to different
-    // halves, and so must the two outputs of a switch: follow each cycle of that rule.
-    let mut lower: Vec<Option<bool>> = vec![None; n];
-    for start in (0..n).step_by(2) {
-        let mut input = start;
-        while lower[input].is_none() {
-            lower[input] = Some(false);
-            lower[input ^ 1] = Some(true);
-            // The partner's output comes from the lower half, so the other output of that
-            // switch comes from the upper half, as `input` does.
-            input = source[destination[input ^ 1] ^ 1];
-        }
-    }
-    let goes_lower = |input: usize| lower[input].expect("every input is assigned");
-    let first: Vec<bool> = (0..n / 2).map(|j| goes_lower(2 * j)).collect();
-    let mut halves = [vec![0; n / 2], vec![0; n / 2]];
-    for input in 0..n {
-        halves[usize::from(goes_lower(input))][input / 2] = destination[input] / 2;
-    }
-    let last = (0..n / 2).map(|j| goes_lower(source[2 * j]));
-    let mut bits = first;
-    bits.extend(route(&halves[0]));
-    bits.extend(route(&halves[1]));
-    bits.extend(last);
-    bits
-}
-
-/// The control chip of one layer: the plan rules, the router on tags, and the tag
-/// checks at the chains.
-///
-/// Inputs: `digest_0..3` (the one-time digest, whose 64 two-bit digits are the
-/// `a_i`), `plan_0..60` (address word 2 of each slot, `i_k | j_k << 16`), `start_0..60`
-/// (`s_k`, 2 bits) and `switches_0..10`. It has no outputs.
-fn control_chip() -> Chip {
-    let mut b = ChipBuilder::new();
-    let digest: [Vector; 4] = b.inputs("digest", 32);
-    let plan: [Vector; SLOTS] = b.inputs("plan", 32);
-    let start: [Vector; SLOTS] = b.inputs("start", 2);
-    let switches: [Vector; SWITCH_WORDS] = b.inputs("switches", 32);
-    let one = b.constant(1, 1);
-
-    // Each plan word holds a 6-bit chain and a 2-bit position, and zeros elsewhere.
-    let mut chain = Vec::with_capacity(SLOTS);
-    let mut position = Vec::with_capacity(SLOTS);
-    for &word in &plan {
-        for (low, width) in [(6, 2), (8, 8), (18, 2), (20, 4), (24, 8)] {
-            let unused = b.slice(word, low, width);
-            b.assert_zero(unused);
-        }
-        chain.push(b.slice(word, 0, 8));
-        position.push(b.slice(word, 16, 2));
-    }
-    let bit = |b: &mut ChipBuilder, v: Vector, i: u32| b.slice(v, i, 1);
-
-    // Plan rules.
-    let first = b.xor(position[0], start[0]);
-    b.assert_zero(first);
-    for k in 1..SLOTS {
-        let ended = bit(&mut b, position[k - 1], 1);
-        let continues = b.xor(ended, one);
-        b.assert_equal_where(continues, chain[k], chain[k - 1]);
-        // j_k = j_{k−1} + 1: bit 0 flips, bit 1 gains bit 0.
-        let (j0, j1) = (bit(&mut b, position[k], 0), bit(&mut b, position[k], 1));
-        let (p0, p1) = (
-            bit(&mut b, position[k - 1], 0),
-            bit(&mut b, position[k - 1], 1),
-        );
-        let flipped = b.xor(p0, one);
-        b.assert_equal_where(continues, j0, flipped);
-        let carried = b.xor(p1, p0);
-        b.assert_equal_where(continues, j1, carried);
-        b.assert_equal_where(continues, start[k], start[k - 1]);
-        b.assert_equal_where(ended, start[k], position[k]);
-    }
-    let last_end = bit(&mut b, position[SLOTS - 1], 1);
-    let last = b.xor(last_end, one);
-    b.assert_zero(last);
-
-    // Route the tags (chain, end, start); the pads are zero.
-    let zero_8 = b.constant(8, 0);
-    let zero_1 = b.constant(1, 0);
-    let zero_2 = b.constant(2, 0);
-    let mut items: Vec<[Vector; 3]> = (0..SLOTS)
-        .map(|k| {
-            let end = bit(&mut b, position[k], 1);
-            [chain[k], end, start[k]]
-        })
-        .collect();
-    items.resize(ITEMS, [zero_8, zero_1, zero_2]);
-    let routed = benes(items, |s, x, y| {
-        let control = switch_bit(&mut b, &switches, s);
-        let swapped: [(Vector, Vector); 3] =
-            core::array::from_fn(|f| conditional_swap(&mut b, control, x[f], y[f]));
-        (swapped.map(|(a, _)| a), swapped.map(|(_, c)| c))
-    });
-
-    // Tag checks at each chain.
-    for (i, [chain_tag, end, start_tag]) in routed.into_iter().enumerate() {
-        let (word, low) = digit_location(i);
-        let digit = b.slice(digest[word], low, 2);
-        let (a0, a1) = (bit(&mut b, digit, 0), bit(&mut b, digit, 1));
-        let full = b.and(a0, a1);
-        let lands = b.xor(full, end);
-        let lands = b.xor(lands, one);
-        b.assert_zero(lands);
-        let index = b.constant(8, u64::try_from(i).expect("64 chains"));
-        b.assert_equal_where(end, chain_tag, index);
-        b.assert_equal_where(end, start_tag, digit);
-    }
-    b.finish()
-}
-
-/// The lane chip: one 32-bit word of every slot output, routed by the same switches,
-/// and checked against the same word of every chain end.
-///
-/// Inputs: `digest_0..3`, `output_0..60` (word `w` of each slot's output), `end_0..63`
-/// (word `w` of each chain end) and `switches_0..10`. It has no outputs.
-fn lane_chip() -> Chip {
-    let mut b = ChipBuilder::new();
-    let digest: [Vector; 4] = b.inputs("digest", 32);
-    let outputs: [Vector; SLOTS] = b.inputs("output", 32);
-    let ends: [Vector; CHAINS] = b.inputs("end", 32);
-    let switches: [Vector; SWITCH_WORDS] = b.inputs("switches", 32);
-    let zero = b.constant(32, 0);
-    let mut items = outputs.to_vec();
-    items.resize(ITEMS, zero);
-    let routed = benes(items, |s, x, y| {
-        let control = switch_bit(&mut b, &switches, s);
-        conditional_swap(&mut b, control, x, y)
-    });
-    let one = b.constant(1, 1);
-    for (i, (routed, end)) in routed.into_iter().zip(ends).enumerate() {
-        let (word, low) = digit_location(i);
-        let a0 = b.slice(digest[word], low, 1);
-        let a1 = b.slice(digest[word], low + 1, 1);
-        let full = b.and(a0, a1);
-        let steps = b.xor(full, one);
-        b.assert_equal_where(steps, routed, end);
-    }
-    b.finish()
-}
-
-/// The link chip: a slot that does not follow a run end takes the previous slot's
-/// output as its input.
-///
-/// Inputs: `input_0..3` (`X_k`), `previous_0..3` (`h_{k−1}`) and `previous_plan`
-/// (the previous slot's plan word). It has no outputs.
-fn link_chip() -> Chip {
-    let mut b = ChipBuilder::new();
-    let input: [Vector; 4] = b.inputs("input", 32);
-    let previous: [Vector; 4] = b.inputs("previous", 32);
-    let previous_plan = b.input("previous_plan", 32);
-    let ended = b.slice(previous_plan, 17, 1);
-    let one = b.constant(1, 1);
-    let continues = b.xor(ended, one);
-    for (x, h) in input.into_iter().zip(previous) {
-        b.assert_equal_where(continues, x, h);
-    }
-    b.finish()
-}
-
-/// The word and bit offset of digit `i` of a one-time digest.
-fn digit_location(i: usize) -> (usize, u32) {
-    (i / 16, u32::try_from(2 * (i % 16)).expect("small"))
-}
-
-/// Switch bit `s`.
-fn switch_bit(b: &mut ChipBuilder, switches: &[Vector; SWITCH_WORDS], s: usize) -> Vector {
-    b.slice(switches[s / 32], u32::try_from(s % 32).expect("small"), 1)
-}
-
-/// `(x, y)`, or `(y, x)` if `control` is set: `t = control · (x ⊕ y)`, then `(x ⊕ t, y ⊕ t)`.
-fn conditional_swap(
-    b: &mut ChipBuilder,
-    control: Vector,
-    x: Vector,
-    y: Vector,
-) -> (Vector, Vector) {
-    let wide = b.broadcast(control, x.width());
-    let difference = b.xor(x, y);
-    let t = b.and(wide, difference);
-    (b.xor(x, t), b.xor(y, t))
-}
 
 /// The regions of spend authority in a statement.
 #[derive(Clone, Copy, Debug)]
@@ -636,103 +371,18 @@ impl SpendAuthority {
     }
 }
 
-fn set_hash(inputs: &mut StatementInputs, words: &[Value; 4], value: &Hash) {
-    for (&word, value) in words.iter().zip(little_endian_words(value)) {
-        inputs.set(word, u64::from(value));
-    }
-}
-
-impl SignatureInputs {
-    /// Assigns `signature` on `message` under `ak`, with the plan, slot inputs, chain ends
-    /// and switches it implies.
-    ///
-    /// For a signature whose digits do not sum to 131 there is no plan. The slots are then
-    /// filled anyway, and the statement is not satisfied.
-    pub(crate) fn assign(
-        &self,
-        inputs: &mut StatementInputs,
-        verifying_key: &[u8; 32],
-        message: &[u8; 32],
-        signature: &Signature,
-    ) {
-        self.assign_at(inputs, verifying_key, message, signature, placement);
-    }
-
-    /// [`assign`](Self::assign), for a signature made at the position `place` selects.
-    fn assign_at(
-        &self,
-        inputs: &mut StatementInputs,
-        verifying_key: &[u8; 32],
-        message: &[u8; 32],
-        signature: &Signature,
-        place: impl Fn(&[u8; 32]) -> (u32, u32),
-    ) {
-        let derived = trace_at(verifying_key, message, signature, place);
-        let seed: Hash = verifying_key[..16].try_into().expect("16 bytes");
-        set_hash(inputs, &self.randomizer, &signature.randomizer);
-        inputs.set(self.tree_word, u64::from(derived.bottom_tree) << 16);
-        inputs.set(self.leaf_word, u64::from(derived.bottom_leaf) << 16);
-        for (tree, (secret_value, path_values)) in self.fors.iter().zip(&signature.fors) {
-            let (secret, path) = (&tree.secret, &tree.path);
-            set_hash(inputs, secret, secret_value);
-            for (sibling, value) in path.iter().zip(path_values) {
-                set_hash(inputs, sibling, value);
-            }
-        }
-        for (layer, (handles, part)) in self.layers.iter().zip(&signature.layers).enumerate() {
-            inputs.set(handles.counter, u64::from(part.counter));
-            for (sibling, value) in handles.path.iter().zip(&part.path) {
-                set_hash(inputs, sibling, value);
-            }
-            let (tree, leaf) = derived.position(layer);
-            let layer_byte = u8::try_from(layer).expect("two layers");
-            let digits = derived.digits[layer];
-
-            // Slots in chain-major order: (chain, position, start, input).
-            let mut slots: Vec<(usize, u8, u8, Hash)> = Vec::with_capacity(SLOTS);
-            let mut ends = [[0; 16]; CHAINS];
-            let mut run_ends = Vec::new();
-            for (i, &a) in digits.iter().enumerate() {
-                let mut value = part.chains[i];
-                for j in a..CHAIN_END {
-                    slots.push((i, j, a, value));
-                    value = chain_step(&seed, layer_byte, tree, leaf, i, j, &value);
-                }
-                if a < CHAIN_END {
-                    run_ends.push((slots.len() - 1, i));
-                }
-                ends[i] = value;
-            }
-            slots.resize(SLOTS, (0, 0, 0, [0; 16]));
-            for (k, &(i, j, s, input)) in slots.iter().enumerate() {
-                set_hash(inputs, &handles.slot_inputs[k], &input);
-                inputs.set(
-                    handles.plan[k],
-                    u64::try_from(i).expect("64 chains") | (u64::from(j) << 16),
-                );
-                inputs.set(handles.starts[k], u64::from(s));
-            }
-            for (words, value) in handles.ends.iter().zip(&ends) {
-                set_hash(inputs, words, value);
-            }
-
-            let bits = route(&destinations(run_ends.iter().copied()));
-            for (w, &word) in handles.switches.iter().enumerate() {
-                let value =
-                    (0..32).fold(0_u64, |value, t| value | (u64::from(bits[32 * w + t]) << t));
-                inputs.set(word, value);
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use epoch_arithmetization::lowering::{invocation_words, lower_chip};
     use epoch_arithmetization::witness::{ChipWitness, StatementWitness};
 
+    use epoch_arithmetization::witness::StatementInputs;
+    use epoch_arithmetization_gadgets::benes::{apply, route};
+
+    use super::assign::destinations;
     use super::*;
-    use crate::signature::{SigningKey, trace};
+    use crate::little_endian_words;
+    use crate::signature::{CHAIN_END, Signature, SigningKey, placement, trace};
 
     /// The Spend authority relation alone, as a statement, with its signature handles.
     struct Fixture {
@@ -1038,7 +688,7 @@ mod tests {
             }
             let bits = route(&destination);
             assert_eq!(bits.len(), SWITCHES);
-            let routed = benes(
+            let routed = apply(
                 (0..ITEMS).collect(),
                 |s, x, y| {
                     if bits[s] { (y, x) } else { (x, y) }
