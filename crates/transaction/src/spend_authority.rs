@@ -112,6 +112,26 @@ fn benes_from<T>(
     out
 }
 
+/// Where each item goes: each run end `(item, chain)` to its chain, the first to claim it,
+/// and every other item to the remaining outputs in order. Items past the last are ignored.
+fn destinations(run_ends: impl IntoIterator<Item = (usize, usize)>) -> Vec<usize> {
+    let mut destination = vec![usize::MAX; ITEMS];
+    let mut taken = [false; ITEMS];
+    for (item, chain) in run_ends {
+        if item < ITEMS && !taken[chain] {
+            destination[item] = chain;
+            taken[chain] = true;
+        }
+    }
+    let mut free = (0..ITEMS).filter(|&output| !taken[output]);
+    for entry in &mut destination {
+        if *entry == usize::MAX {
+            *entry = free.next().expect("as many outputs as items");
+        }
+    }
+    destination
+}
+
 /// The switch bits, in [`benes`] order, that send item `m` to output `destination[m]`. A set
 /// bit crosses its switch.
 fn route(destination: &[usize]) -> Vec<bool> {
@@ -696,22 +716,7 @@ impl SignatureInputs {
                 set_hash(inputs, words, value);
             }
 
-            // Run ends go to their chains; every other item to a chain without a step.
-            let mut destination = vec![usize::MAX; ITEMS];
-            let mut taken = [false; ITEMS];
-            for &(slot, chain) in &run_ends {
-                if slot < ITEMS && !taken[chain] {
-                    destination[slot] = chain;
-                    taken[chain] = true;
-                }
-            }
-            let mut free = (0..ITEMS).filter(|&output| !taken[output]);
-            for entry in &mut destination {
-                if *entry == usize::MAX {
-                    *entry = free.next().expect("as many outputs as items");
-                }
-            }
-            let bits = route(&destination);
+            let bits = route(&destinations(run_ends.iter().copied()));
             for (w, &word) in handles.switches.iter().enumerate() {
                 let value =
                     (0..32).fold(0_u64, |value, t| value | (u64::from(bits[32 * w + t]) << t));
@@ -887,21 +892,12 @@ mod tests {
         extra: &[(usize, u64)],
     ) -> bool {
         assert_eq!(slots.len(), SLOTS);
-        let mut destination = vec![usize::MAX; ITEMS];
-        let mut taken = [false; ITEMS];
-        for (k, &(chain, position, _)) in slots.iter().enumerate() {
-            if position >= 2 {
-                destination[k] = end_output(k, chain);
-                taken[destination[k]] = true;
-            }
-        }
-        let mut free = (0..ITEMS).filter(|&output| !taken[output]);
-        for entry in &mut destination {
-            if *entry == usize::MAX {
-                *entry = free.next().expect("as many outputs as items");
-            }
-        }
-        let bits = route(&destination);
+        let run_ends = slots
+            .iter()
+            .enumerate()
+            .filter(|&(_, &(_, position, _))| position >= 2)
+            .map(|(k, &(chain, _, _))| (k, end_output(k, chain)));
+        let bits = route(&destinations(run_ends));
         let mut inputs: Vec<u64> = (0..4)
             .map(|w| {
                 (0..16).fold(0, |word, t| {

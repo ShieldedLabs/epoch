@@ -18,6 +18,9 @@ use crate::description::ChipletId;
 use crate::ir::{CommittedId, ExpressionId, GateList};
 use crate::statement::Chiplet;
 
+const SLOT_TOO_LARGE: &str = "a slot's columns or rows do not fit in u32";
+const STATEMENT_TOO_LARGE: &str = "a statement's columns or rows do not fit in u64";
+
 /// The fewest index bits a slot has: one 64-bit word.
 pub(crate) const WORD_BITS: u32 = 6;
 
@@ -39,20 +42,17 @@ impl SlotLayout {
     ///
     /// Panics if the slot does not fit in `u32`, which a subcircuit never does.
     pub(crate) fn new(gates: &GateList) -> Self {
-        Self::checked(gates).expect("a slot fits in u32")
-    }
-
-    /// Lays out one slot of `gates`, or returns `None` if it does not fit in `u32`.
-    fn checked(gates: &GateList) -> Option<Self> {
         let width = |id: ExpressionId| gates.expressions[id.index()].width;
-        let (committed_columns, column_bits) = place(gates.committed_widths().iter().copied())?;
-        let (and_rows, and_row_bits) = place(gates.and_constraints().iter().map(|c| width(c.a)))?;
-        Some(Self {
+        let (committed_columns, column_bits) =
+            place(gates.committed_widths().iter().copied()).expect(SLOT_TOO_LARGE);
+        let (and_rows, and_row_bits) =
+            place(gates.and_constraints().iter().map(|c| width(c.a))).expect(SLOT_TOO_LARGE);
+        Self {
             committed_columns,
             column_bits,
             and_rows,
             and_row_bits,
-        })
+        }
     }
 
     /// The column of bit 0 of a committed vector. Its other bits follow.
@@ -129,18 +129,15 @@ impl StatementLayout {
     /// # Panics
     ///
     /// Panics if the columns or rows do not fit in `u64`, or a slot's in `u32`.
-    pub(crate) fn new(chiplets: &[Chiplet]) -> Self {
-        Self::checked(chiplets).expect("a statement is too large")
-    }
-
-    /// Lays out every chiplet, or returns `None` if it does not fit.
-    fn checked(statement_chiplets: &[Chiplet]) -> Option<Self> {
+    pub(crate) fn new(statement_chiplets: &[Chiplet]) -> Self {
         let mut chiplets = Vec::with_capacity(statement_chiplets.len());
         let (mut column_regions, mut row_regions) = (Vec::new(), Vec::new());
         for chiplet in statement_chiplets {
-            let slot = SlotLayout::checked(chiplet.subcircuit.gates())?;
-            column_regions.push(Region::slots(chiplet.slots, slot.column_bits)?);
-            row_regions.push(Region::slots(chiplet.slots, slot.and_row_bits)?);
+            let slot = SlotLayout::new(chiplet.subcircuit.gates());
+            column_regions
+                .push(Region::slots(chiplet.slots, slot.column_bits).expect(STATEMENT_TOO_LARGE));
+            row_regions
+                .push(Region::slots(chiplet.slots, slot.and_row_bits).expect(STATEMENT_TOO_LARGE));
             chiplets.push(ChipletLayout {
                 slot,
                 slots: chiplet.slots,
@@ -148,17 +145,18 @@ impl StatementLayout {
                 and_offset: 0,
             });
         }
-        let (column_offsets, column_bits) = place_regions(&column_regions)?;
-        let (row_offsets, and_row_bits) = place_regions(&row_regions)?;
+        let (column_offsets, column_bits) =
+            place_regions(&column_regions).expect(STATEMENT_TOO_LARGE);
+        let (row_offsets, and_row_bits) = place_regions(&row_regions).expect(STATEMENT_TOO_LARGE);
         for ((chiplet, column), row) in chiplets.iter_mut().zip(column_offsets).zip(row_offsets) {
             chiplet.column_offset = column;
             chiplet.and_offset = row;
         }
-        Some(Self {
+        Self {
             chiplets,
             column_bits,
             and_row_bits,
-        })
+        }
     }
 
     /// The layout of one chiplet.

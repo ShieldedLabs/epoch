@@ -405,7 +405,7 @@ impl Statement {
 
 /// Builds a [`Statement`] from calls.
 ///
-/// Misuse, such as passing the wrong number of inputs, a value of the wrong width, or a
+/// Misuse, such as binding an input the subcircuit lacks, a value of the wrong width, or a
 /// handle from another builder, panics with a message saying what went wrong.
 #[derive(Debug)]
 pub struct StatementBuilder {
@@ -677,25 +677,16 @@ impl StatementBuilder {
             .iter()
             .map(|named| named.name.clone())
             .collect();
-        let values = self.call_in_order(chiplet, &ordered);
+        let values = self.call_in_order(chiplet.id, &ordered);
         CallOutputs {
             outputs: names.into_iter().zip(values).collect(),
         }
     }
 
-    /// [`call`](Self::call), with `inputs` and the result in declaration order.
-    fn call_in_order(&mut self, chiplet: ChipletHandle, inputs: &[Value]) -> Vec<Value> {
-        assert_eq!(
-            chiplet.builder, self.id,
-            "the chiplet belongs to another builder"
-        );
-        let chiplet = chiplet.id;
+    /// [`call`](Self::call), after it has checked the chiplet's builder and bound one value
+    /// per input: `inputs` and the result in declaration order.
+    fn call_in_order(&mut self, chiplet: ChipletId, inputs: &[Value]) -> Vec<Value> {
         let subcircuit = &self.chiplets[chiplet.index()].subcircuit;
-        assert_eq!(
-            inputs.len(),
-            subcircuit.inputs().len(),
-            "the call passes the wrong number of inputs"
-        );
         for (value, named) in inputs.iter().zip(subcircuit.inputs()) {
             assert_eq!(
                 value.width,
