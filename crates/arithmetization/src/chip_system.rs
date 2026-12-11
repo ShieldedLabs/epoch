@@ -16,6 +16,27 @@
 //!
 //! [`ChipSystem::to_json`] writes it as JSON, in the field names of the specification's
 //! structures.
+//!
+//! # The chip system as the verifying key
+//!
+//! A proof about a Lean `ChipSystem` says something about a deployed circuit only if the
+//! verifier checks exactly that system. Nothing in this crate establishes that yet, because
+//! there is no prover or verifier here. A proof system built on this crate must provide
+//! three things:
+//!
+//! 1. The verifier reads the chip system itself. The values it needs, the multilinear
+//!    extensions of the gate and copy-check matrices at random points, are computed from the
+//!    system's chips, region bases and I/O checks, or from commitments to those matrices
+//!    built from the system. Nothing re-derived from the IR may stand in for it.
+//! 2. A Lean theorem that this structured evaluation equals the multilinear extension of the
+//!    matrices of `ChipSystem.toSystem`, so that the protocol's soundness (acceptance implies
+//!    a witness satisfying `toSystem`) holds for the verifier as implemented.
+//! 3. A canonical encoding of the system, whose hash names the circuit: it binds proofs to
+//!    the circuit through the Fiat–Shamir transcript, and Lean and Rust compare it. The JSON
+//!    of [`ChipSystem::to_json`] is not canonical.
+//!
+//! With these, a proof accepted under a hash shows that a witness satisfies the system with
+//! that hash, and a Lean proof about that system carries over to the circuit.
 
 use std::collections::BTreeMap;
 
