@@ -1,8 +1,7 @@
 name = "epoch"
 version = "0.1.0"
 defaultTargets = ["Epoch"]
-srcDir = "lean"
 
 [[lean_lib]]
 name = "Epoch"
-globs = ["Epoch.*"]
+globs = ["Epoch.+"]
