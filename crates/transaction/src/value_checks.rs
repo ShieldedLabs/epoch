@@ -154,7 +154,7 @@ fn is_non_zero(builder: &mut ChipBuilder, value: Vector) -> Vector {
 
 #[cfg(test)]
 mod tests {
-    use epoch_arithmetization::chip_system::{self, invocation_words};
+    use epoch_arithmetization::lowering::{invocation_words, lower_chip};
     use epoch_arithmetization::witness::ChipWitness;
 
     use super::*;
@@ -196,7 +196,7 @@ mod tests {
             642,
             "the cost the documentation states"
         );
-        let lowered = chip_system::Chip::new("value checks", chip.gates());
+        let lowered = lower_chip("value checks", &chip);
         let case = |value_old, value_new, root_xor_anchor, enable_spends, enable_outputs| Case {
             value_old,
             value_new,

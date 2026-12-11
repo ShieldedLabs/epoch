@@ -189,7 +189,7 @@ impl PublicValues {
 
     /// Every value, in [`PublicId`] order: the public input of the
     /// [`ChipSystem`](crate::chip_system::ChipSystem), one word per public value.
-    pub(crate) fn words(&self) -> &[u64] {
+    pub fn words(&self) -> &[u64] {
         &self.0
     }
 }

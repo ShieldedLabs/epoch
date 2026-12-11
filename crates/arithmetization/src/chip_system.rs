@@ -1,21 +1,16 @@
-//! The statement as the 64-bit chip R1CS of the Lean specification (`Epoch/R1CS.lean`).
+//! The 64-bit chip R1CS of the Lean specification (`Epoch/R1CS.lean`): its structures, the
+//! conditions they must meet, satisfaction, and a JSON form.
 //!
-//! A statement lowers itself into the specification's `ChipSystem`
-//! ([`Statement::chip_system`](crate::statement::Statement::chip_system)). Its chips, regions
-//! and invocations become the specification's [`Chip`]s, [`Region`]s and invocations, one for
-//! one, and each copy constraint becomes an [`IoCheck`]. Its meaning is the specification's
-//! `ChipSystem.Satisfies`, which `ChipSystem.satisfies_iff` there splits into what
-//! [`ChipSystem::check`] tests: the gates of every invocation, and every I/O check.
+//! The types mirror the specification's: [`Chip`], [`Region`], [`ChipIoRef`], [`IoCheck`] and
+//! [`ChipSystem`]. A [`Chip`] and a [`ChipSystem`] are valid by construction: their
+//! constructors check the conditions the specification's structures carry and say which one
+//! fails, so every value of either type meets them. [`ChipSystem::check`] tests a witness
+//! against what the specification's `ChipSystem.satisfies_iff` equates with `Satisfies`: the
+//! gates of every invocation ([`Chip::check`], the specification's `Chip.GatesHold`) and every
+//! I/O check.
 //!
-//! - A chip's words are an invocation's columns, 64 to a word, and its gates are the chip's
-//!   R1CS rows, 64 to a gate: row `64 g + k` is lane `k` of gate `g`.
-//! - A port reads a range of one committed vector, at the lanes of the copy constraint rows
-//!   it lands on. A copy constraint's committed placements are its ports, and its public
-//!   placements and constant are its public operand.
-//! - Public value `j` is public word `j`, and the witness is the statement's packed columns.
-//!
-//! [`ChipSystem::to_json`] writes it as JSON, in the field names of the specification's
-//! structures.
+//! This module depends on nothing else in the crate, so a verifier can use it alone.
+//! [`lowering`](crate::lowering) builds a chip system from a statement.
 //!
 //! # The chip system as the verifying key
 //!
@@ -38,14 +33,10 @@
 //! With these, a proof accepted under a hash shows that a witness satisfies the system with
 //! that hash, and a Lean proof about that system carries over to the circuit.
 
-use std::collections::BTreeMap;
-
-use crate::description::{CopyConstraint, PublicValues, RegionId};
-use crate::ir::{CommittedId, Expression, GateList, fits_width};
-use crate::layout::{ChipLayout, StatementLayout, WORD_BITS};
-use crate::statement;
-use crate::to_index;
-use crate::witness::StatementWitness;
+/// A `u32` position as an index.
+fn to_index(value: u32) -> usize {
+    usize::try_from(value).expect("a u32 index fits in usize")
+}
 
 /// A bit of a word array: one invocation's words, or the public input.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -56,31 +47,21 @@ pub struct BitRef {
     pub bit: u32,
 }
 
-impl BitRef {
-    /// The bit at `column` of a word array whose words hold 64 columns each.
-    fn column(column: u32) -> Self {
-        Self {
-            word: column >> WORD_BITS,
-            bit: column % 64,
-        }
-    }
-}
-
 /// A 64-bit affine operand, the specification's `LocalOperand`: lane `k` is the XOR of the
 /// bits in `lanes[k]` and bit `k` of `constant`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Operand {
-    /// The bits of each of the 64 lanes.
-    pub lanes: Vec<Vec<BitRef>>,
+    /// The bits of each lane.
+    pub lanes: [Vec<BitRef>; 64],
     /// The constant.
     pub constant: u64,
 }
 
 impl Operand {
     /// The operand that is 0 on every lane.
-    fn zero() -> Self {
+    pub fn zero() -> Self {
         Self {
-            lanes: vec![Vec::new(); 64],
+            lanes: core::array::from_fn(|_| Vec::new()),
             constant: 0,
         }
     }
@@ -102,41 +83,142 @@ impl Operand {
             })
     }
 
-    /// Whether there are 64 lanes and every bit is in a word array of `words` words.
+    /// Whether every bit is in a word array of `words` words.
     fn fits(&self, words: u64) -> bool {
-        self.lanes.len() == 64
-            && self
-                .lanes
-                .iter()
-                .flatten()
-                .all(|reference| u64::from(reference.word) < words && reference.bit < 64)
+        self.lanes
+            .iter()
+            .flatten()
+            .all(|reference| u64::from(reference.word) < words && reference.bit < 64)
     }
 }
+
+/// Why parts do not make a [`Chip`] or a [`ChipSystem`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Malformed {
+    /// A chip's name is empty or has a character other than an ASCII letter, digit, space,
+    /// `_` or `-`.
+    ChipName,
+    /// A chip's A, B or C side does not have `2^gate_log` operands.
+    GateCount,
+    /// An operand reads a bit outside its word array.
+    BitOutOfRange,
+    /// The region at this position is not aligned to its chip's words and gates.
+    RegionMisaligned(usize),
+    /// The region at this position does not fit the witness or the gates.
+    RegionTooLarge(usize),
+    /// The regions at these positions overlap in the witness or the gates.
+    RegionsOverlap(usize, usize),
+    /// The I/O check at this position names a missing region, invocation or port, or reads
+    /// a public bit outside the public input.
+    MissingPort(usize),
+    /// There are more than `2^copy_log` I/O checks.
+    TooManyIoChecks,
+}
+
+impl core::fmt::Display for Malformed {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::ChipName => formatter.write_str("a chip's name has a character it may not"),
+            Self::GateCount => formatter.write_str("a chip does not have 2^gate_log gates"),
+            Self::BitOutOfRange => formatter.write_str("an operand reads a bit outside its words"),
+            Self::RegionMisaligned(region) => write!(formatter, "region {region} is not aligned"),
+            Self::RegionTooLarge(region) => write!(formatter, "region {region} does not fit"),
+            Self::RegionsOverlap(first, second) => {
+                write!(formatter, "regions {first} and {second} overlap")
+            }
+            Self::MissingPort(check) => write!(formatter, "I/O check {check} reads nothing there"),
+            Self::TooManyIoChecks => {
+                formatter.write_str("there are more than 2^copy_log I/O checks")
+            }
+        }
+    }
+}
+
+impl core::error::Error for Malformed {}
 
 /// A chip as the specification represents it: `2^word_log` words and `2^gate_log` gates per
 /// invocation, and the ports that I/O checks read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chip {
-    /// A name for reading the system.
-    pub name: String,
-    /// log2 of the words of one invocation.
-    pub word_log: u32,
-    /// log2 of the gates of one invocation.
-    pub gate_log: u32,
-    /// The A side of each gate.
-    pub a: Vec<Operand>,
-    /// The B side of each gate.
-    pub b: Vec<Operand>,
-    /// The C side of each gate.
-    pub c: Vec<Operand>,
-    /// The ports.
-    pub io: Vec<Operand>,
+    name: String,
+    word_log: u32,
+    gate_log: u32,
+    a: Vec<Operand>,
+    b: Vec<Operand>,
+    c: Vec<Operand>,
+    io: Vec<Operand>,
 }
 
 impl Chip {
-    /// One invocation of `gates` as a chip, without ports.
-    pub fn new(name: &str, gates: &GateList) -> Self {
-        chip(name.to_owned(), gates, &ChipLayout::new(gates))
+    /// A chip of these parts: gate `g` is `a[g] · b[g] = c[g]` on every lane, and `io` lists
+    /// its ports.
+    ///
+    /// # Errors
+    ///
+    /// Returns which condition fails: the name has a character other than an ASCII letter,
+    /// digit, space, `_` or `-`; a side does not have `2^gate_log` operands; or an operand
+    /// reads a bit outside `2^word_log` words.
+    pub fn new(
+        name: String,
+        word_log: u32,
+        gate_log: u32,
+        [a, b, c]: [Vec<Operand>; 3],
+        io: Vec<Operand>,
+    ) -> Result<Self, Malformed> {
+        let name_is_plain = !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '_' | '-'));
+        if !name_is_plain {
+            return Err(Malformed::ChipName);
+        }
+        let gates = 1_u64.checked_shl(gate_log).ok_or(Malformed::GateCount)?;
+        if ![&a, &b, &c].iter().all(|side| side.len() as u64 == gates) {
+            return Err(Malformed::GateCount);
+        }
+        let words = 1_u64
+            .checked_shl(word_log)
+            .ok_or(Malformed::BitOutOfRange)?;
+        if ![&a, &b, &c, &io]
+            .iter()
+            .all(|operands| operands.iter().all(|operand| operand.fits(words)))
+        {
+            return Err(Malformed::BitOutOfRange);
+        }
+        Ok(Self {
+            name,
+            word_log,
+            gate_log,
+            a,
+            b,
+            c,
+            io,
+        })
+    }
+
+    /// A name for reading the system.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// log2 of the words of one invocation.
+    pub fn word_log(&self) -> u32 {
+        self.word_log
+    }
+
+    /// log2 of the gates of one invocation.
+    pub fn gate_log(&self) -> u32 {
+        self.gate_log
+    }
+
+    /// The A, B and C side of each gate.
+    pub fn sides(&self) -> [&[Operand]; 3] {
+        [&self.a, &self.b, &self.c]
+    }
+
+    /// The ports.
+    pub fn io(&self) -> &[Operand] {
+        &self.io
     }
 
     /// Checks every gate on one invocation's words: the specification's `Chip.GatesHold`.
@@ -144,7 +226,7 @@ impl Chip {
     ///
     /// # Panics
     ///
-    /// Panics if a bit an operand reads is outside `words`.
+    /// Panics if `words` has fewer than `2^word_log` words.
     pub fn check(&self, words: &[u64]) -> Result<(), usize> {
         let mut gates = self.a.iter().zip(&self.b).zip(&self.c);
         match gates
@@ -178,6 +260,18 @@ impl Region {
         let start = base + to_index(invocation) * words;
         &witness[start..start + words]
     }
+
+    /// The words and the gates the region spans, as half-open ranges, or `None` if an end
+    /// does not fit in `u64`.
+    fn spans(&self) -> Option<[(u64, u64); 2]> {
+        let count = u64::from(self.invocations);
+        let words = count.checked_shl(self.chip.word_log)?;
+        let gates = count.checked_shl(self.chip.gate_log)?;
+        Some([
+            (self.word_base, self.word_base.checked_add(words)?),
+            (self.gate_base, self.gate_base.checked_add(gates)?),
+        ])
+    }
 }
 
 /// A port of one invocation: the specification's `ChipIORef`.
@@ -203,18 +297,12 @@ pub struct IoCheck {
 /// A statement as the specification's `ChipSystem`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChipSystem {
-    /// The number of public words.
-    pub public_words: u32,
-    /// log2 of the witness words.
-    pub word_log: u32,
-    /// log2 of the gates.
-    pub gate_log: u32,
-    /// log2 of the copy checks: `2^copy_log` is at least the number of I/O checks.
-    pub copy_log: u32,
-    /// The regions, one per region of the statement.
-    pub regions: Vec<Region>,
-    /// The I/O checks, one per copy constraint.
-    pub io_checks: Vec<IoCheck>,
+    public_words: u32,
+    word_log: u32,
+    gate_log: u32,
+    copy_log: u32,
+    regions: Vec<Region>,
+    io_checks: Vec<IoCheck>,
 }
 
 /// The first part of the system that a witness fails.
@@ -252,105 +340,116 @@ impl core::fmt::Display for Violation {
 impl core::error::Error for Violation {}
 
 impl ChipSystem {
-    /// Lowers a statement's regions, laid out by `layout`, and its copy constraints.
-    pub(crate) fn new(
-        regions: &[statement::Region],
-        layout: &StatementLayout,
-        copy_constraints: &[CopyConstraint],
-        public_count: usize,
-    ) -> Self {
-        let mut regions: Vec<Region> = regions
-            .iter()
-            .enumerate()
-            .map(|(index, region)| {
-                let placed = layout.region(RegionId::from_index(index));
-                Region {
-                    chip: chip(region.name.clone(), region.chip.gates(), &placed.chip),
-                    invocations: region.invocations,
-                    word_base: placed.column_offset >> WORD_BITS,
-                    gate_base: placed.and_offset >> WORD_BITS,
+    /// A chip system of these parts: `public_words` public words, `2^word_log` witness
+    /// words, `2^gate_log` gates and room for `2^copy_log` I/O checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns which condition of the specification's `ChipSystem` fails: a region is not
+    /// aligned to its chip's words and gates, does not fit the witness or the gates, or
+    /// overlaps another in either; an I/O check names a missing region, invocation or port, or
+    /// reads a public bit outside the public input; or there are more than `2^copy_log` I/O
+    /// checks.
+    pub fn new(
+        public_words: u32,
+        word_log: u32,
+        gate_log: u32,
+        copy_log: u32,
+        regions: Vec<Region>,
+        io_checks: Vec<IoCheck>,
+    ) -> Result<Self, Malformed> {
+        let mut spans = Vec::with_capacity(regions.len());
+        for (index, region) in regions.iter().enumerate() {
+            let chip = &region.chip;
+            let aligned = region.word_base.is_multiple_of(1 << chip.word_log)
+                && region.gate_base.is_multiple_of(1 << chip.gate_log);
+            if !aligned {
+                return Err(Malformed::RegionMisaligned(index));
+            }
+            let span = region.spans().ok_or(Malformed::RegionTooLarge(index))?;
+            let fits = |end: u64, log: u32| 1_u64.checked_shl(log).is_none_or(|size| end <= size);
+            if !(fits(span[0].1, word_log) && fits(span[1].1, gate_log)) {
+                return Err(Malformed::RegionTooLarge(index));
+            }
+            spans.push(span);
+        }
+        let apart = |(a, b): (u64, u64), (c, d): (u64, u64)| b <= c || d <= a;
+        for (first, a) in spans.iter().enumerate() {
+            for (offset, b) in spans[first + 1..].iter().enumerate() {
+                if !(apart(a[0], b[0]) && apart(a[1], b[1])) {
+                    return Err(Malformed::RegionsOverlap(first, first + 1 + offset));
                 }
-            })
-            .collect();
-
-        // Each chip's ports, by committed vector, first source bit, first lane and length.
-        let mut ports: Vec<BTreeMap<(CommittedId, u32, u32, u32), u32>> =
-            vec![BTreeMap::new(); regions.len()];
-        let io_checks = copy_constraints
-            .iter()
-            .map(|constraint| {
-                let chip_ports = constraint
-                    .committed
-                    .iter()
-                    .map(|placement| {
-                        let source = placement.source;
-                        let index = source.region.index();
-                        let key = (
-                            source.committed,
-                            placement.source_low,
-                            placement.destination_low,
-                            placement.length,
-                        );
-                        let io = &mut regions[index].chip.io;
-                        let port = *ports[index].entry(key).or_insert_with(|| {
-                            let start = layout.region(source.region).chip.column(source.committed)
-                                + placement.source_low;
-                            let mut operand = Operand::zero();
-                            for t in 0..placement.length {
-                                operand.lanes[to_index(placement.destination_low + t)]
-                                    .push(BitRef::column(start + t));
-                            }
-                            io.push(operand);
-                            u32::try_from(io.len() - 1).expect("a chip's ports fit in u32")
-                        });
-                        ChipIoRef {
-                            region: source.region.0,
-                            invocation: source.invocation,
-                            port,
-                        }
-                    })
-                    .collect();
-                let mut public = Operand::zero();
-                public.constant = constraint.constant;
-                for placement in &constraint.public {
-                    for t in 0..placement.length {
-                        public.lanes[to_index(placement.destination_low + t)].push(BitRef {
-                            word: placement.source.0,
-                            bit: placement.source_low + t,
-                        });
-                    }
-                }
-                IoCheck { chip_ports, public }
-            })
-            .collect::<Vec<_>>();
-
-        Self {
-            public_words: u32::try_from(public_count).expect("the public values fit in u32"),
-            word_log: layout.column_bits() - WORD_BITS,
-            gate_log: layout.and_row_bits() - WORD_BITS,
-            copy_log: io_checks.len().next_power_of_two().trailing_zeros(),
+            }
+        }
+        for (index, check) in io_checks.iter().enumerate() {
+            let ports_exist = check.chip_ports.iter().all(|port| {
+                regions.get(to_index(port.region)).is_some_and(|region| {
+                    port.invocation < region.invocations
+                        && to_index(port.port) < region.chip.io.len()
+                })
+            });
+            if !(ports_exist && check.public.fits(u64::from(public_words))) {
+                return Err(Malformed::MissingPort(index));
+            }
+        }
+        if 1_u64
+            .checked_shl(copy_log)
+            .is_some_and(|room| io_checks.len() as u64 > room)
+        {
+            return Err(Malformed::TooManyIoChecks);
+        }
+        Ok(Self {
+            public_words,
+            word_log,
+            gate_log,
+            copy_log,
             regions,
             io_checks,
-        }
+        })
+    }
+
+    /// The number of public words.
+    pub fn public_words(&self) -> u32 {
+        self.public_words
+    }
+
+    /// log2 of the witness words.
+    pub fn word_log(&self) -> u32 {
+        self.word_log
+    }
+
+    /// log2 of the gates.
+    pub fn gate_log(&self) -> u32 {
+        self.gate_log
+    }
+
+    /// log2 of the room for I/O checks.
+    pub fn copy_log(&self) -> u32 {
+        self.copy_log
+    }
+
+    /// The regions.
+    pub fn regions(&self) -> &[Region] {
+        &self.regions
+    }
+
+    /// The I/O checks.
+    pub fn io_checks(&self) -> &[IoCheck] {
+        &self.io_checks
     }
 
     /// Checks `witness` on `public` against every gate of every invocation, then every I/O
-    /// check. The system must be well formed, as a statement's is.
+    /// check.
     ///
-    /// The public words are [`PublicValues`], so each fits its value's width. The
-    /// specification's `PublicInput` is any words, and the I/O checks read only the low bits
-    /// of each, so whoever encodes public inputs for a proof system must bind the rest.
+    /// The specification's `PublicInput` is any words, and the I/O checks read only the bits
+    /// below each public value's width, so whoever encodes public inputs for a proof system
+    /// must bind the rest. A statement's public values fit their widths.
     ///
     /// # Panics
     ///
-    /// Panics if `public` does not have `public_words` values or `witness` does not have
+    /// Panics if `public` does not have `public_words` words or `witness` does not have
     /// `2^word_log` words.
-    pub fn check(
-        &self,
-        public: &PublicValues,
-        witness: &StatementWitness,
-    ) -> Result<(), Violation> {
-        let (public, witness) = (public.words(), witness.words());
+    pub fn check(&self, public: &[u64], witness: &[u64]) -> Result<(), Violation> {
         assert_eq!(
             public.len(),
             to_index(self.public_words),
@@ -362,9 +461,10 @@ impl ChipSystem {
             "2^word_log witness words"
         );
         for (index, region) in self.regions.iter().enumerate() {
-            let chip = &region.chip;
             for invocation in 0..region.invocations {
-                chip.check(region.words(witness, invocation))
+                region
+                    .chip
+                    .check(region.words(witness, invocation))
                     .map_err(|gate| Violation::Gate {
                         region: index,
                         invocation,
@@ -386,76 +486,6 @@ impl ChipSystem {
             }
         }
         Ok(())
-    }
-
-    /// Whether the system meets the conditions the specification's `ChipSystem` carries:
-    ///
-    /// - every chip has `2^gate_log` gates, and every operand 64 lanes whose bits are in its
-    ///   word array;
-    /// - every region is aligned to its chip's words and gates, fits the witness and the
-    ///   gates, and overlaps no other region in either;
-    /// - every port names an existing region, invocation and port;
-    /// - there are at most `2^copy_log` I/O checks.
-    pub fn is_well_formed(&self) -> bool {
-        let chips_fit = self.regions.iter().all(|region| {
-            let chip = &region.chip;
-            let words = 1_u64 << chip.word_log;
-            [&chip.a, &chip.b, &chip.c]
-                .iter()
-                .all(|side| side.len() == 1 << chip.gate_log)
-                && [&chip.a, &chip.b, &chip.c, &chip.io]
-                    .iter()
-                    .all(|operands| operands.iter().all(|operand| operand.fits(words)))
-        });
-        let spans: Vec<[(u64, u64); 2]> = self
-            .regions
-            .iter()
-            .map(|region| {
-                let count = u64::from(region.invocations);
-                [
-                    (
-                        region.word_base,
-                        region.word_base + (count << region.chip.word_log),
-                    ),
-                    (
-                        region.gate_base,
-                        region.gate_base + (count << region.chip.gate_log),
-                    ),
-                ]
-            })
-            .collect();
-        let regions_placed = self
-            .regions
-            .iter()
-            .zip(&spans)
-            .all(|(region, [words, gates])| {
-                region.word_base.is_multiple_of(1 << region.chip.word_log)
-                    && region.gate_base.is_multiple_of(1 << region.chip.gate_log)
-                    && words.1 <= 1 << self.word_log
-                    && gates.1 <= 1 << self.gate_log
-            });
-        let apart = |(a, b): (u64, u64), (c, d): (u64, u64)| b <= c || d <= a;
-        let regions_apart = spans.iter().enumerate().all(|(index, first)| {
-            spans[index + 1..]
-                .iter()
-                .all(|second| apart(first[0], second[0]) && apart(first[1], second[1]))
-        });
-        let ports_exist = self.io_checks.iter().all(|check| {
-            check.public.fits(u64::from(self.public_words))
-                && check.chip_ports.iter().all(|port| {
-                    self.regions
-                        .get(to_index(port.region))
-                        .is_some_and(|region| {
-                            port.invocation < region.invocations
-                                && to_index(port.port) < region.chip.io.len()
-                        })
-                })
-        });
-        chips_fit
-            && regions_placed
-            && regions_apart
-            && ports_exist
-            && self.io_checks.len() <= 1 << self.copy_log
     }
 
     /// The system as JSON, in the field names of the specification's structures. A bit
@@ -551,252 +581,82 @@ fn push_operand(out: &mut String, operand: &Operand) {
     out.push_str(&format!("],\"const\":{}}}", operand.constant));
 }
 
-/// One region's invocation as a chip without ports: each AND row at its gate and lane, reading
-/// the words of the invocation's columns.
-fn chip(name: String, gates: &GateList, layout: &ChipLayout) -> Chip {
-    let forms = expression_forms(gates, layout);
-    let gate_count = 1 << (layout.and_row_bits - WORD_BITS);
-    let mut sides = [
-        vec![Operand::zero(); gate_count],
-        vec![Operand::zero(); gate_count],
-        vec![Operand::zero(); gate_count],
-    ];
-    for (constraint, &start) in gates.and_constraints().iter().zip(&layout.and_rows) {
-        let width = gates.expressions[constraint.a.index()].width;
-        for bit in 0..width {
-            let row = start + bit;
-            let (gate, lane) = (to_index(row >> WORD_BITS), to_index(row % 64));
-            for (side, expression) in
-                sides
-                    .iter_mut()
-                    .zip([constraint.a, constraint.b, constraint.c])
-            {
-                let form = &forms[expression.index()][to_index(bit)];
-                let operand = &mut side[gate];
-                operand.lanes[lane] = form
-                    .columns
-                    .iter()
-                    .map(|&column| BitRef::column(column))
-                    .collect();
-                operand.constant |= u64::from(form.constant) << lane;
-            }
-        }
-    }
-    let [a, b, c] = sides;
-    Chip {
-        name,
-        word_log: layout.column_bits() - WORD_BITS,
-        gate_log: layout.and_row_bits - WORD_BITS,
-        a,
-        b,
-        c,
-        io: Vec::new(),
-    }
-}
-
-/// A GF(2)-affine form over an invocation's columns: the XOR of some of them and a constant bit.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct AffineForm {
-    /// The columns, sorted and distinct.
-    columns: Vec<u32>,
-    constant: bool,
-}
-
-impl AffineForm {
-    /// The sum of two forms: the columns in exactly one of them, and the XOR of the
-    /// constants.
-    fn add(&self, other: &Self) -> Self {
-        let (mut left, mut right) = (
-            self.columns.iter().peekable(),
-            other.columns.iter().peekable(),
-        );
-        let mut columns = Vec::with_capacity(self.columns.len() + other.columns.len());
-        loop {
-            match (left.peek(), right.peek()) {
-                (Some(&&l), Some(&&r)) if l == r => {
-                    left.next();
-                    right.next();
-                }
-                (Some(&&l), Some(&&r)) if l < r => {
-                    columns.push(l);
-                    left.next();
-                }
-                (_, Some(&&r)) => {
-                    columns.push(r);
-                    right.next();
-                }
-                (Some(&&l), None) => {
-                    columns.push(l);
-                    left.next();
-                }
-                (None, None) => break,
-            }
-        }
-        Self {
-            columns,
-            constant: self.constant ^ other.constant,
-        }
-    }
-}
-
-/// Every bit of every expression of `gates` as an affine form over the invocation's columns.
-fn expression_forms(gates: &GateList, layout: &ChipLayout) -> Vec<Vec<AffineForm>> {
-    let mut forms: Vec<Vec<AffineForm>> = Vec::with_capacity(gates.expressions.len());
-    for (expression, width) in gates.expressions() {
-        let bits = (0..width)
-            .map(|i| match expression {
-                Expression::Committed(committed) => AffineForm {
-                    columns: vec![layout.column(committed) + i],
-                    constant: false,
-                },
-                Expression::Constant(value) => AffineForm {
-                    columns: Vec::new(),
-                    constant: (value >> i) & 1 == 1,
-                },
-                Expression::Xor(a, b) => {
-                    forms[a.index()][to_index(i)].add(&forms[b.index()][to_index(i)])
-                }
-                Expression::RotateRight { input, amount } => {
-                    forms[input.index()][to_index((i + amount) % width)].clone()
-                }
-                Expression::ShiftLeft { input, amount } => match i.checked_sub(amount) {
-                    Some(source) => forms[input.index()][to_index(source)].clone(),
-                    None => AffineForm::default(),
-                },
-                Expression::Broadcast(input) => forms[input.index()][0].clone(),
-                Expression::Slice { input, low } => forms[input.index()][to_index(low + i)].clone(),
-            })
-            .collect();
-        forms.push(bits);
-    }
-    forms
-}
-
-/// The words of one invocation of `gates` whose committed vectors hold `values`, in order: what
-/// [`Chip::check`] reads.
-///
-/// # Panics
-///
-/// Panics if there is not one value per committed vector, or a value does not fit its width.
-pub fn invocation_words(gates: &GateList, values: &[u64]) -> Vec<u64> {
-    let layout = ChipLayout::new(gates);
-    assert_eq!(
-        values.len(),
-        gates.committed_widths().len(),
-        "one value per committed vector"
-    );
-    let mut words = vec![0; 1 << (layout.column_bits() - WORD_BITS)];
-    for (index, (&width, &value)) in gates.committed_widths().iter().zip(values).enumerate() {
-        assert!(fits_width(value, width), "a value does not fit its width");
-        let column = layout.column(CommittedId::from_index(index));
-        words[to_index(column >> WORD_BITS)] |= value << (column % 64);
-    }
-    words
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::ChipBuilder;
-    use crate::statement::{CallInputs, Statement, StatementBuilder};
-    use crate::witness::StatementInputs;
 
-    /// Two invocations of a chip with an addition, a constant, a rotation, a broadcast and
-    /// an AND, so its rows have constants and every kind of expression.
-    fn two_invocations() -> (Statement, PublicValues, StatementWitness) {
-        let mut chip = ChipBuilder::new();
-        let x = chip.input("x", 32);
-        let y = chip.input("y", 32);
-        let bit = chip.input("bit", 1);
-        let key = chip.constant(32, 0x9e37_79b9);
-        let sum = chip.wrapping_add(x, y);
-        let mixed = chip.xor(sum, key);
-        let mixed = chip.rotate_right(mixed, 7);
-        let mask = chip.broadcast(bit, 32);
-        let masked = chip.and(mixed, mask);
-        chip.output("masked", masked);
-        let mut builder = StatementBuilder::new();
-        let region = builder.add_region("test", chip.finish());
-        let [x, y] = builder.private_input(32);
-        let [bit] = builder.private_input(1);
-        let first = builder.call(
-            region,
-            CallInputs::new()
-                .input("x", x)
-                .input("y", y)
-                .input("bit", bit),
-        );
-        let second = builder.call(
-            region,
-            CallInputs::new()
-                .input("x", first.output("masked"))
-                .input("y", x)
-                .input("bit", bit),
-        );
-        builder.public_output(&[second.output("masked")]);
-        let statement = builder.finish();
-        let mut inputs = StatementInputs::new(&statement);
-        inputs.set(x, 0x0123_4567);
-        inputs.set(y, 0x89ab_cdef);
-        inputs.set(bit, 1);
-        let (witness, public) = StatementWitness::generate(&statement, &inputs).unwrap();
-        (statement, public, witness)
+    /// A chip of one gate reading word 0, and a system of two regions of it.
+    fn region(word_base: u64, gate_base: u64) -> Region {
+        let mut operand = Operand::zero();
+        operand.lanes[0].push(BitRef { word: 0, bit: 0 });
+        let side = vec![operand];
+        let chip = Chip::new(
+            "one".to_owned(),
+            0,
+            0,
+            [side.clone(), side.clone(), side],
+            Vec::new(),
+        )
+        .unwrap();
+        Region {
+            chip,
+            invocations: 1,
+            word_base,
+            gate_base,
+        }
     }
 
-    /// The JSON parses, has the specification's field names and the system's values, and
-    /// keeps a constant of 64 set bits exactly.
+    /// The constructors refuse what the specification's structures rule out, naming the
+    /// condition, so no malformed system reaches a check or an export.
     #[test]
-    fn the_json_has_the_specification_s_fields_and_values() {
-        let (statement, _, _) = two_invocations();
-        let system = statement.chip_system();
-        let json: serde_json::Value = serde_json::from_str(&system.to_json()).unwrap();
-        assert_eq!(json["publicWords"], system.public_words);
-        assert_eq!(json["wordLog"], system.word_log);
-        assert_eq!(json["gateLog"], system.gate_log);
-        assert_eq!(json["copyLog"], system.copy_log);
-        let region = &json["regions"][0];
-        let chip = &system.regions[0].chip;
-        assert_eq!(region["chip"]["name"], "test");
-        assert_eq!(region["chip"]["numIO"], chip.io.len());
-        assert_eq!(region["invocations"], system.regions[0].invocations);
-        let gate = (0..chip.a.len())
-            .find(|&gate| chip.a[gate].lanes.iter().any(|lane| !lane.is_empty()))
-            .unwrap();
-        let lane = chip.a[gate]
-            .lanes
-            .iter()
-            .position(|lane| !lane.is_empty())
-            .unwrap();
-        let reference = chip.a[gate].lanes[lane][0];
-        let json_reference = &region["chip"]["a"][gate]["lanes"][lane][0];
-        assert_eq!(json_reference["word"], reference.word);
-        assert_eq!(json_reference["bit"], reference.bit);
-        let check = &json["ioChecks"][0];
+    fn malformed_parts_are_refused() {
         assert_eq!(
-            json["ioChecks"].as_array().unwrap().len(),
-            system.io_checks.len()
+            ChipSystem::new(0, 1, 1, 0, vec![region(0, 0), region(1, 1)], Vec::new()).map(|_| ()),
+            Ok(())
         );
         assert_eq!(
-            check["chipPorts"][0]["inv"],
-            system.io_checks[0].chip_ports[0].invocation
+            ChipSystem::new(0, 1, 1, 0, vec![region(0, 0), region(0, 1)], Vec::new()),
+            Err(Malformed::RegionsOverlap(0, 1))
         );
-        assert!(check["pub"]["const"].is_u64());
+        assert_eq!(
+            ChipSystem::new(0, 0, 1, 0, vec![region(1, 0)], Vec::new()),
+            Err(Malformed::RegionTooLarge(0))
+        );
+        let check = IoCheck {
+            chip_ports: vec![ChipIoRef {
+                region: 0,
+                invocation: 0,
+                port: 0,
+            }],
+            public: Operand::zero(),
+        };
+        assert_eq!(
+            ChipSystem::new(0, 0, 0, 0, vec![region(0, 0)], vec![check]),
+            Err(Malformed::MissingPort(0))
+        );
+        let mut far = Operand::zero();
+        far.lanes[3].push(BitRef { word: 1, bit: 0 });
+        assert_eq!(
+            Chip::new(
+                "far".to_owned(),
+                0,
+                0,
+                [vec![far], vec![Operand::zero()], vec![Operand::zero()]],
+                Vec::new()
+            ),
+            Err(Malformed::BitOutOfRange)
+        );
+    }
 
+    /// The JSON parses, and keeps a constant of 64 set bits exactly.
+    #[test]
+    fn a_full_constant_survives_the_json() {
         let mut constant = Operand::zero();
         constant.constant = u64::MAX;
         let mut out = String::new();
         push_operand(&mut out, &constant);
         let parsed: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(parsed["const"].as_u64(), Some(u64::MAX));
-    }
-
-    /// The conditions `is_well_formed` checks are the ones the specification proves
-    /// satisfaction under, so a system that breaks one must not pass.
-    #[test]
-    fn overlapping_invocations_are_not_well_formed() {
-        let (statement, _, _) = two_invocations();
-        let mut system = statement.chip_system().clone();
-        system.regions.push(system.regions[0].clone());
-        assert!(!system.is_well_formed());
+        assert_eq!(parsed["lanes"].as_array().map(Vec::len), Some(64));
     }
 }

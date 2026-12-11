@@ -34,6 +34,7 @@ use crate::description::{
 pub use crate::description::{PublicId, PublicValues, PublicValuesError};
 use crate::ir::{Chip, CommittedId, MAX_WIDTH, NamedVector, fits_width, is_valid_width};
 use crate::layout::StatementLayout;
+use crate::lowering;
 use crate::to_index;
 
 /// A position in a statement's list of private inputs.
@@ -857,15 +858,11 @@ impl StatementBuilder {
             "a bit of a public input is placed in no copy constraint"
         );
         let layout = StatementLayout::new(&self.regions);
-        let chip_system = ChipSystem::new(
+        let chip_system = lowering::lower_statement(
             &self.regions,
             &layout,
             &copy_constraints,
             self.public_widths.len(),
-        );
-        assert!(
-            chip_system.is_well_formed(),
-            "the builder made a malformed chip system"
         );
         Statement {
             builder: self.id,

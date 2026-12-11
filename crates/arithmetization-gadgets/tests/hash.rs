@@ -28,7 +28,7 @@ fn generate(statement: &Statement, inputs: &StatementInputs) -> PublicValues {
         StatementWitness::generate(statement, inputs).expect("the inputs are complete");
     statement
         .chip_system()
-        .check(&public, &witness)
+        .check(public.words(), witness.words())
         .expect("the witness satisfies the relation");
     public
 }
@@ -169,7 +169,9 @@ fn unused_bytes_of_the_last_word_must_be_zero() {
     let (witness, public) =
         StatementWitness::generate(&statement, &inputs).expect("the inputs are complete");
     assert!(matches!(
-        statement.chip_system().check(&public, &witness),
+        statement
+            .chip_system()
+            .check(public.words(), witness.words()),
         Err(Violation::IoCheck(_))
     ));
 }

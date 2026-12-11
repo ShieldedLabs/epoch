@@ -318,8 +318,7 @@ mod tests {
         inputs.set(bit, 1);
         let (witness, public) = StatementWitness::generate(&statement, &inputs).unwrap();
         let system = statement.chip_system();
-        assert!(system.is_well_formed());
-        system.check(&public, &witness).unwrap();
+        system.check(public.words(), witness.words()).unwrap();
 
         let sum = (0x5a_u8.wrapping_add(byte_value))
             .wrapping_add(byte_value)

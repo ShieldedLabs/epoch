@@ -114,7 +114,6 @@ fn native(public_word: u32, public_half: u32, private_word: u32) -> u32 {
 fn copy_constraints_hold_for_an_honest_witness_and_catch_a_wrong_public_value() {
     let (statement, inputs) = statement();
     let system = statement.chip_system();
-    assert!(system.is_well_formed());
     let (public_word, public_half, private_word) = (0x1234_5678, 0xbeef, 0x0bad_f00d);
     let fourth = native(public_word, public_half, private_word);
 
@@ -126,7 +125,7 @@ fn copy_constraints_hold_for_an_honest_witness_and_catch_a_wrong_public_value() 
         values.set(inputs.private_word, u64::from(private_word));
         let (witness, public) =
             StatementWitness::generate(&statement, &values).expect("the inputs are complete");
-        (system.check(&public, &witness), public)
+        (system.check(public.words(), witness.words()), public)
     };
 
     let (result, public) = run(fourth & 0xff);
@@ -195,7 +194,7 @@ fn a_private_input_is_read_before_the_call_it_lives_in() {
         StatementWitness::generate(&statement, &values).expect("the inputs are complete");
     statement
         .chip_system()
-        .check(&public, &witness)
+        .check(public.words(), witness.words())
         .expect("the honest witness satisfies the relation");
     let expected = word(late_word, word(early_word, late_word.rotate_right(16)));
     assert_eq!(public.value(output), u64::from(expected));

@@ -145,7 +145,7 @@ impl ChipWitness {
     }
 
     /// Every committed vector's value, in order: what
-    /// [`invocation_words`](crate::chip_system::invocation_words) places.
+    /// [`invocation_words`](crate::lowering::invocation_words) places.
     pub fn values(&self) -> &[u64] {
         &self.committed
     }
@@ -273,7 +273,7 @@ impl StatementWitness {
     }
 
     /// The packed words: the witness of the [`ChipSystem`](crate::chip_system::ChipSystem).
-    pub(crate) fn words(&self) -> &[u64] {
+    pub fn words(&self) -> &[u64] {
         &self.words
     }
 

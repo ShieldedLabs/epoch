@@ -728,7 +728,7 @@ impl SignatureInputs {
 
 #[cfg(test)]
 mod tests {
-    use epoch_arithmetization::chip_system::{self, invocation_words};
+    use epoch_arithmetization::lowering::{invocation_words, lower_chip};
     use epoch_arithmetization::witness::{ChipWitness, StatementWitness};
 
     use super::*;
@@ -781,7 +781,7 @@ mod tests {
                 StatementWitness::generate(&self.statement, &inputs).expect("every input is set");
             self.statement
                 .chip_system()
-                .check(&public, &witness)
+                .check(public.words(), witness.words())
                 .is_ok()
         }
     }
@@ -919,7 +919,7 @@ mod tests {
         );
         let chip = control_chip();
         let witness = ChipWitness::generate(&chip, &inputs);
-        chip_system::Chip::new("control", chip.gates())
+        lower_chip("control", &chip)
             .check(&invocation_words(chip.gates(), witness.values()))
             .is_ok()
     }

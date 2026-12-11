@@ -1,8 +1,9 @@
 //! Chips: witness generation and the chip's gates, checked against each other and
 //! against native integer arithmetic.
 
-use epoch_arithmetization::chip_system::{self, invocation_words};
+use epoch_arithmetization::chip_system;
 use epoch_arithmetization::ir::{Chip, ChipBuilder};
+use epoch_arithmetization::lowering::{invocation_words, lower_chip};
 use epoch_arithmetization::witness::ChipWitness;
 
 const ROUND_CONSTANT: u32 = 0x6a09_e667;
@@ -106,7 +107,7 @@ const INPUTS: [[u32; 4]; 4] = [
 #[test]
 fn honest_witness_satisfies_computes_the_function_and_rejects_every_flip() {
     let chip = mixing_chip();
-    let lowered = chip_system::Chip::new("test", chip.gates());
+    let lowered = lower_chip("test", &chip);
     let [u, v, w] = [0, 1, 2].map(|i| chip.outputs()[i].committed);
     for [x, y, z, bit] in INPUTS {
         let witness = ChipWitness::generate(&chip, &[x, y, z, bit].map(u64::from));
@@ -125,7 +126,7 @@ fn honest_witness_satisfies_computes_the_function_and_rejects_every_flip() {
 #[test]
 fn limb_addition_carries_between_limbs_and_rejects_tampering() {
     let chip = limbs_chip();
-    let lowered = chip_system::Chip::new("test", chip.gates());
+    let lowered = lower_chip("test", &chip);
     let [low, high] = [0, 1].map(|i| chip.outputs()[i].committed);
     for [x, y, z] in LIMB_INPUTS {
         let inputs = [limbs(x), limbs(y), limbs(z)].concat();
@@ -161,7 +162,7 @@ fn addition_rows_hold_exactly_for_the_sum() {
         }
         let chip = builder.finish();
         let gates = chip.gates();
-        let lowered = chip_system::Chip::new("test", gates);
+        let lowered = lower_chip("test", &chip);
         // The committed vectors are x, y, then the addition's.
         for x in 0..16_u64 {
             for y in 0..16_u64 {
@@ -193,7 +194,7 @@ fn limb_rows_hold_exactly_for_the_sum_and_its_carries() {
         let sum = builder.wrapping_add_limbs(&x, &y, carry_in);
         builder.outputs("sum", &sum);
         let chip = builder.finish();
-        let lowered = chip_system::Chip::new("test", chip.gates());
+        let lowered = lower_chip("test", &chip);
         // 12 input bits, then three sum limbs and two carries: 8 bits.
         assert_eq!(chip.cost().committed_bits, 20);
         let limbs = |value: u32| [0, 2, 4].map(|low| u64::from((value >> low) & 3));

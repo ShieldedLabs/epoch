@@ -1,8 +1,8 @@
 //! Checks the compression chip against the standard `blake3` crate, and its witness
 //! against the reference lowering.
 
-use epoch_arithmetization::chip_system::{self, invocation_words};
 use epoch_arithmetization::ir::Chip;
+use epoch_arithmetization::lowering::{invocation_words, lower_chip};
 use epoch_arithmetization::witness::ChipWitness;
 use epoch_arithmetization_gadgets::blake3::{CHUNK_END, CHUNK_START, IV, ROOT, compression_chip};
 
@@ -65,7 +65,7 @@ fn output_matches_the_native_hash() {
 fn honest_witness_satisfies_and_tampering_is_rejected() {
     let chip = compression_chip();
     let gates = chip.gates();
-    let lowered = chip_system::Chip::new("compression", gates);
+    let lowered = lower_chip("compression", &chip);
     let witness = ChipWitness::generate(&chip, &root_block_inputs(&test_message(64)));
     let mut values = witness.values().to_vec();
     lowered.check(&invocation_words(gates, &values)).unwrap();

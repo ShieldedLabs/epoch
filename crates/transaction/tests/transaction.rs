@@ -136,8 +136,7 @@ fn prove(circuit: &TransactionCircuit, witness: &TransactionWitness) -> Result<(
         StatementWitness::generate(circuit.statement(), &witness.assign(circuit))
             .expect("the inputs are complete");
     let system = circuit.statement().chip_system();
-    assert!(system.is_well_formed());
-    system.check(&public, &statement_witness)?;
+    system.check(public.words(), statement_witness.words())?;
     assert_eq!(public_values(circuit, &encoding(witness)), Ok(public));
     Ok(())
 }
@@ -263,15 +262,11 @@ fn the_zero_key_matches_the_specification() {
     );
 }
 
-/// Every allowed number of Actions lowers to a chip system that meets the conditions of the
-/// Lean specification's `ChipSystem`. The other tests build only two Actions.
+/// Every allowed number of Actions lowers to a chip system, whose constructor checks the
+/// conditions of the Lean specification's `ChipSystem`. The other tests build only two Actions.
 #[test]
-fn every_allowed_statement_is_a_well_formed_chip_system() {
+fn every_allowed_statement_lowers_to_a_chip_system() {
     for actions in [2, 4, 8, 16] {
-        let circuit = TransactionCircuit::new(actions);
-        assert!(
-            circuit.statement().chip_system().is_well_formed(),
-            "N = {actions}"
-        );
+        TransactionCircuit::new(actions);
     }
 }

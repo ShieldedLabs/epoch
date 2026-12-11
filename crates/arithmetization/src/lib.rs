@@ -13,8 +13,9 @@
 //!
 //! - [`ir`]: the circuit IR and its builder.
 //! - [`statement`]: statements, written as calls to regions.
-//! - [`chip_system`]: a statement as the specification's `ChipSystem`, its satisfaction
-//!   check, and its JSON form.
+//! - [`chip_system`]: the specification's `ChipSystem`, valid by construction, its
+//!   satisfaction check and its JSON form. It depends on nothing else in the crate.
+//! - [`lowering`]: a statement, or one chip, lowered into a `ChipSystem`.
 //! - [`witness`]: witness generation.
 
 mod builder_id;
@@ -22,6 +23,7 @@ pub mod chip_system;
 mod description;
 pub mod ir;
 mod layout;
+pub mod lowering;
 pub mod statement;
 pub mod witness;
 
