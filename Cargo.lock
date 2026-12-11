@@ -69,12 +69,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "epoch-primitives"
+version = "0.0.0"
+dependencies = [
+ "blake3",
+ "zeroize",
+]
+
+[[package]]
 name = "epoch-transaction"
 version = "0.0.0"
 dependencies = [
  "blake3",
  "epoch-arithmetization",
  "epoch-arithmetization-gadgets",
+ "epoch-primitives",
  "zeroize",
 ]
 

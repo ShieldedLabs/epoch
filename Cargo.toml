@@ -13,6 +13,7 @@ publish = false
 [workspace.dependencies]
 epoch-arithmetization = { path = "crates/arithmetization" }
 epoch-arithmetization-gadgets = { path = "crates/arithmetization-gadgets" }
+epoch-primitives = { path = "crates/primitives" }
 blake3 = "1"
 serde_json = "1"
 zeroize = { version = "1", default-features = false, features = ["alloc"] }

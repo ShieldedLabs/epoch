@@ -1,7 +1,7 @@
 //! The native signature scheme: what the statement's Spend authority relation is checked
 //! against.
 
-use epoch_transaction::signature::{SigningKey, verify};
+use epoch_primitives::signature::{SigningKey, verify};
 
 /// A signature verifies, and fails on another message or with one bit flipped in any part:
 /// the randomizer, a FORS secret and path node, each layer's counter, chain values and path.

@@ -6,7 +6,9 @@ use epoch_arithmetization_gadgets::benes::route;
 
 use super::{ITEMS, SLOTS, SignatureInputs};
 use crate::little_endian_words;
-use crate::signature::{CHAIN_END, CHAINS, Hash, Signature, chain_step, placement, trace_at};
+use epoch_primitives::signature::{
+    CHAIN_END, CHAINS, Hash, Signature, chain_step, placement, trace_at,
+};
 
 /// Where each item goes: each run end `(item, chain)` to its chain, the first to claim it,
 /// and every other item to the remaining outputs in order. Items past the last are ignored.

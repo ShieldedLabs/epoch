@@ -11,8 +11,7 @@ use crate::domain::domain_key;
 use crate::spend_authority::{SignatureInputs, SpendAuthority};
 use crate::value_checks::{ActionValues, Balance, ValueChecks};
 
-/// The depth of the note commitment tree.
-pub const TREE_DEPTH: usize = 32;
+use epoch_primitives::note::TREE_DEPTH;
 
 /// The numbers of Actions a statement may have.
 const ACTION_COUNTS: [usize; 4] = [2, 4, 8, 16];

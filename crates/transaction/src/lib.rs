@@ -11,12 +11,10 @@
 //! - [`circuit`]: the statement and the handles to its inputs.
 //! - [`witness`]: a transaction's values, assigned to those inputs.
 //! - [`public`]: the public input encoding, read into the statement's public values.
-//! - [`signature`]: the spend authorization signature scheme, natively.
 
 pub mod circuit;
 mod domain;
 pub mod public;
-pub mod signature;
 mod spend_authority;
 mod value_checks;
 pub mod witness;

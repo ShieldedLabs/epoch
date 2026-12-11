@@ -3,34 +3,13 @@
 
 use epoch_arithmetization::chip_system::Violation;
 use epoch_arithmetization::witness::StatementWitness;
-use epoch_transaction::circuit::{TREE_DEPTH, TransactionCircuit};
+use epoch_primitives::note::{
+    TREE_DEPTH, incoming_viewing_key, merkle_root, note_commitment, nullifier, paying_key,
+};
+use epoch_primitives::signature::{SigningKey, trace};
+use epoch_transaction::circuit::TransactionCircuit;
 use epoch_transaction::public::{PublicInputError, public_values};
-use epoch_transaction::signature::{SigningKey, trace};
 use epoch_transaction::witness::{ActionWitness, TransactionWitness};
-
-/// `H_D(message)`: keyed BLAKE3 under `BLAKE3("pqzcash.v0." ‖ D)`.
-fn hash(domain: &str, message: &[u8]) -> [u8; 32] {
-    let key = blake3::hash(format!("pqzcash.v0.{domain}").as_bytes());
-    *blake3::keyed_hash(key.as_bytes(), message).as_bytes()
-}
-
-fn note_commitment(apk: &[u8; 32], value: u64, rho: &[u8; 32], rcm: &[u8; 32]) -> [u8; 32] {
-    hash("cm", &[&apk[..], &value.to_le_bytes(), rho, rcm].concat())
-}
-
-fn merkle_root(leaf: [u8; 32], position: u32, siblings: &[[u8; 32]; TREE_DEPTH]) -> [u8; 32] {
-    siblings
-        .iter()
-        .enumerate()
-        .fold(leaf, |node, (layer, sibling)| {
-            let message = if (position >> layer) & 1 == 0 {
-                [node, *sibling].concat()
-            } else {
-                [*sibling, node].concat()
-            };
-            hash(&format!("node.{layer}"), &message)
-        })
-}
 
 /// The key of every test transaction: about 2.2 million compressions, a fraction of a second
 /// in an optimized build.
@@ -65,7 +44,7 @@ fn transaction(
     let nk = bytes::<32>("nk");
     let sighash = bytes::<32>("sighash");
     let signature = key.sign(&sighash, &[0; 32]);
-    let ivk = hash("ivk", &[ak, nk].concat());
+    let ivk = incoming_viewing_key(&ak, &nk);
     let real = ActionWitness {
         diversifier: bytes("d"),
         value_old,
@@ -88,7 +67,7 @@ fn transaction(
         value_new: values_new[1],
         rcm_new: bytes("rcm new 1"),
     };
-    let apk_old = hash("apk", &[&ivk[..], &real.diversifier].concat());
+    let apk_old = paying_key(&ivk, &real.diversifier);
     let commitment = note_commitment(&apk_old, real.value_old, &real.rho_old, &real.rcm_old);
     let balance = i128::from(value_old) - i128::from(values_new[0]) - i128::from(values_new[1]);
     let [low @ .., _, _, _, _, _, _, _, _] = balance.to_le_bytes();
@@ -108,21 +87,21 @@ fn transaction(
 
 /// The public input encoding of `witness`, computed natively.
 fn encoding(witness: &TransactionWitness) -> Vec<u8> {
-    let ivk = hash("ivk", &[witness.ak, witness.nk].concat());
+    let ivk = incoming_viewing_key(&witness.ak, &witness.nk);
     let flags = u32::from(witness.enable_spends) + 2 * u32::from(witness.enable_outputs);
     let mut encoding = witness.sighash.to_vec();
     encoding.extend(witness.anchor);
     encoding.extend(witness.value_balance.to_le_bytes());
     encoding.extend(flags.to_le_bytes());
     for action in &witness.actions {
-        let apk_old = hash("apk", &[&ivk[..], &action.diversifier].concat());
+        let apk_old = paying_key(&ivk, &action.diversifier);
         let spent = note_commitment(&apk_old, action.value_old, &action.rho_old, &action.rcm_old);
-        let nullifier = *blake3::keyed_hash(&witness.nk, &spent).as_bytes();
-        encoding.extend(nullifier);
+        let nf = nullifier(&witness.nk, &spent);
+        encoding.extend(nf);
         encoding.extend(note_commitment(
             &action.apk_new,
             action.value_new,
-            &nullifier,
+            &nf,
             &action.rcm_new,
         ));
     }
@@ -240,26 +219,6 @@ fn a_tampered_signature_is_rejected() {
             "tampering {part} was accepted"
         );
     }
-}
-
-/// The keys of `sk = 0^32` are the ones the specification publishes for dummy notes, which
-/// checks the domain prefix and key generation against an outside source.
-#[test]
-fn the_zero_key_matches_the_specification() {
-    let hex = |bytes: [u8; 32]| {
-        bytes
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    };
-    assert_eq!(
-        hex(SigningKey::generate(&[0; 32]).verifying_key()),
-        "3927cce7b902ab27abef75e86af8e6baf1d920c380c0258ddcf187a740915bf0"
-    );
-    assert_eq!(
-        hex(hash("nk", &[0; 32])),
-        "1981d45df8dcb112b50b6cdaecf13c833224611d5de1e7df14243d9182d911fa"
-    );
 }
 
 /// Every allowed number of Actions lowers to a chip system, whose constructor checks the

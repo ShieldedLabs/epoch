@@ -48,7 +48,7 @@ use epoch_arithmetization_gadgets::blake3::Blake3;
 
 use chips::{control_chip, lane_chip, link_chip};
 
-use crate::signature::{AddressType, CHAINS, FORS_HEIGHT, FORS_TREES, LAYER_HEIGHTS};
+use epoch_primitives::signature::{AddressType, CHAINS, FORS_HEIGHT, FORS_TREES, LAYER_HEIGHTS};
 
 mod assign;
 mod chips;
@@ -382,7 +382,7 @@ mod tests {
     use super::assign::destinations;
     use super::*;
     use crate::little_endian_words;
-    use crate::signature::{CHAIN_END, Signature, SigningKey, placement, trace};
+    use epoch_primitives::signature::{CHAIN_END, Signature, SigningKey, placement, trace};
 
     /// The Spend authority relation alone, as a statement, with its signature handles.
     struct Fixture {

@@ -11,7 +11,9 @@ chip R1CS that `Epoch/R1CS.lean` specifies.
 
 - `crates/arithmetization`: the circuit builder, witness generation, and the lowering into
   the specification's `ChipSystem`, with its satisfaction check and JSON form.
-- `crates/arithmetization-gadgets`: BLAKE3 in the builder.
+- `crates/arithmetization-gadgets`: BLAKE3 and a Beneš network in the builder.
+- `crates/primitives`: the statement's primitives computed natively: the domain-separated
+  hash, notes and the note commitment tree, and the spend authorization signature.
 - `crates/transaction`: the transaction statement.
 
 Run the tests with `cargo test`. To write the transaction statement's chip system as JSON:

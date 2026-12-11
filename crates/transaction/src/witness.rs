@@ -7,9 +7,11 @@ use epoch_arithmetization::statement::Value;
 use epoch_arithmetization::witness::StatementInputs;
 use zeroize::Zeroize;
 
-use crate::circuit::{TREE_DEPTH, TransactionCircuit};
+use epoch_primitives::note::TREE_DEPTH;
+
+use crate::circuit::TransactionCircuit;
 use crate::little_endian_words;
-use crate::signature::Signature;
+use epoch_primitives::signature::Signature;
 
 /// The values of one Action.
 ///

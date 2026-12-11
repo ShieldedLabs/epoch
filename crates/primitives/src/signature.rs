@@ -11,6 +11,8 @@
 
 use zeroize::Zeroize;
 
+use crate::domain::domain_hash;
+
 /// A hash value: 16 bytes.
 pub type Hash = [u8; 16];
 
@@ -77,15 +79,6 @@ fn tweak_hash(seed: &Hash, adrs: &[u8; 16], message: &[u8]) -> Hash {
 
 fn truncate(value: &[u8; 32]) -> Hash {
     value[..16].try_into().expect("16 of 32 bytes")
-}
-
-/// `H_D(m)`: keyed BLAKE3 under `BLAKE3("pqzcash.v0." ‖ D)`.
-fn domain_hash(name: &str, message: &[u8]) -> [u8; 32] {
-    let key = blake3::Hasher::new()
-        .update(crate::domain::DOMAIN_PREFIX)
-        .update(name.as_bytes())
-        .finalize();
-    *blake3::keyed_hash(key.as_bytes(), message).as_bytes()
 }
 
 /// `bits(X, start, count)`: bits `start` onward of `X`, bit 0 the low bit of byte 0.
@@ -232,7 +225,9 @@ fn keypair(leaf: u32) -> u16 {
     u16::try_from(leaf).expect("a leaf index fits in 16 bits")
 }
 
-pub(crate) fn chain_step(
+/// One step of chain `chain` of the one-time key at `(layer, tree, leaf)`: the tweakable hash
+/// of `value`, the chain's value at `position`, giving its value at `position + 1`.
+pub fn chain_step(
     seed: &Hash,
     layer: u8,
     tree: u32,
@@ -289,7 +284,7 @@ fn fors_node(seed: &Hash, tree: u32, leaf: u32, height: usize, index: u32, messa
 }
 
 /// The bottom tree and leaf `(τ, λ)` that a message digest selects.
-pub(crate) fn placement(digest: &[u8; 32]) -> (u32, u32) {
+pub fn placement(digest: &[u8; 32]) -> (u32, u32) {
     (bits(digest, 152, 13), bits(digest, 144, 8))
 }
 
@@ -300,7 +295,7 @@ pub fn trace(verifying_key: &[u8; 32], message: &[u8; 32], signature: &Signature
 
 /// [`trace`], with `(τ, λ)` taken from the digest by `place` rather than by
 /// [`placement`]. A test uses it to follow a signature made at another position.
-pub(crate) fn trace_at(
+pub fn trace_at(
     verifying_key: &[u8; 32],
     message: &[u8; 32],
     signature: &Signature,
@@ -552,7 +547,7 @@ impl SigningKey {
     /// satisfies `accept_digest`, in each layer the first counter whose digit sum satisfies
     /// `accept_sum`, and the position `(τ, λ) = place(D)`. [`sign`](Self::sign) passes the
     /// specification's rules; a test can pass others to make signatures that break them.
-    pub(crate) fn sign_with(
+    pub fn sign_with(
         &self,
         message: &[u8; 32],
         extra: &[u8; 32],

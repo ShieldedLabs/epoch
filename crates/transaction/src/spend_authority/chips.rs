@@ -4,7 +4,7 @@ use epoch_arithmetization::ir::{Chip, ChipBuilder, Vector};
 use epoch_arithmetization_gadgets::benes::{apply, conditional_swap, switch_bit};
 
 use super::{ITEMS, SLOTS, SWITCH_WORDS};
-use crate::signature::CHAINS;
+use epoch_primitives::signature::CHAINS;
 
 /// The control chip of one layer: the plan rules, the router on tags, and the tag
 /// checks at the chains.
