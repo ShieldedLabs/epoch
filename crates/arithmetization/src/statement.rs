@@ -32,7 +32,9 @@ use crate::description::{
     CopyConstraint, InvocationVector, Placement, RegionId, places_every_public_bit, range_mask,
 };
 pub use crate::description::{PublicId, PublicValues, PublicValuesError};
-use crate::ir::{Chip, CommittedId, MAX_WIDTH, NamedVector, fits_width, is_valid_width};
+use crate::ir::{
+    Chip, CommittedId, MAX_WIDTH, NamedVector, fits_width, indexed_name, is_valid_width,
+};
 use crate::layout::StatementLayout;
 use crate::lowering;
 use crate::to_index;
@@ -135,7 +137,7 @@ impl CallInputs {
             values
                 .iter()
                 .enumerate()
-                .map(|(index, &value)| (format!("{name}_{index}"), value)),
+                .map(|(index, &value)| (indexed_name(name, index), value)),
         );
         self
     }
@@ -172,10 +174,10 @@ impl CallOutputs {
             !self
                 .outputs
                 .iter()
-                .any(|(output, _)| *output == format!("{name}_{N}")),
+                .any(|(output, _)| *output == indexed_name(name, N)),
             "the chip has more than {N} outputs `{name}_*`"
         );
-        core::array::from_fn(|index| self.output(&format!("{name}_{index}")))
+        core::array::from_fn(|index| self.output(&indexed_name(name, index)))
     }
 }
 

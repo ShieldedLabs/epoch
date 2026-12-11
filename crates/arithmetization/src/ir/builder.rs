@@ -9,6 +9,12 @@ use super::expression::{CommittedId, Expression, ExpressionId};
 /// witness.
 pub const MAX_WIDTH: u32 = 64;
 
+/// The name of element `index` of an array of inputs or outputs named `name`: `name_index`.
+/// Declaring a chip's array ports and binding them in a call both use it, so the two agree.
+pub(crate) fn indexed_name(name: &str, index: usize) -> String {
+    format!("{name}_{index}")
+}
+
 /// Whether a vector can have `width` bits: a power of two, at most [`MAX_WIDTH`].
 ///
 /// Layout aligns each vector to its width, so a vector fills a whole aligned block and never
@@ -106,7 +112,7 @@ impl ChipBuilder {
     ///
     /// Panics as [`input`](Self::input) does.
     pub fn inputs<const N: usize>(&mut self, name: &str, width: u32) -> [Vector; N] {
-        core::array::from_fn(|index| self.input(&format!("{name}_{index}"), width))
+        core::array::from_fn(|index| self.input(&indexed_name(name, index), width))
     }
 
     /// Declares `value` as an output, so that a statement's copy constraints can read it.
@@ -143,7 +149,7 @@ impl ChipBuilder {
     /// Panics as [`output`](Self::output) does.
     pub fn outputs(&mut self, name: &str, values: &[Vector]) {
         for (index, &value) in values.iter().enumerate() {
-            self.output(&format!("{name}_{index}"), value);
+            self.output(&indexed_name(name, index), value);
         }
     }
 

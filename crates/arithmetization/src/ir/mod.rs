@@ -23,8 +23,8 @@ mod builder;
 mod chip;
 mod expression;
 
-pub(crate) use builder::fits_width;
 pub use builder::{ChipBuilder, MAX_WIDTH, Vector, is_valid_width};
+pub(crate) use builder::{fits_width, indexed_name};
 pub(crate) use chip::WitnessSource;
 pub use chip::{AndConstraint, Chip, ChipCost, GateList, NamedVector};
 pub use expression::{CommittedId, Expression, ExpressionId};
