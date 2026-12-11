@@ -1,0 +1,27 @@
+allow-unwrap-in-tests = true
+
+# Types that work against determinism or explicit data flow.
+disallowed-types = [
+  { path = "std::collections::HashMap", reason = "iteration order is unspecified, which breaks determinism" },
+  { path = "std::collections::HashSet", reason = "iteration order is unspecified, which breaks determinism" },
+  { path = "core::cell::Cell", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::cell::RefCell", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::cell::OnceCell", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::cell::LazyCell", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "std::sync::Mutex", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "std::sync::RwLock", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "std::sync::OnceLock", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "std::sync::LazyLock", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicBool", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicI8", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicI16", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicI32", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicI64", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicIsize", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicPtr", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicU8", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicU16", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicU32", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicU64", reason = "interior mutability hides shared state; pass state explicitly" },
+  { path = "core::sync::atomic::AtomicUsize", reason = "interior mutability hides shared state; pass state explicitly" },
+]
