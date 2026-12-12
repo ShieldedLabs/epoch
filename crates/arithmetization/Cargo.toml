@@ -1,0 +1,18 @@
+[package]
+name = "epoch-arithmetization"
+description = "Builds the arithmetization of a statement: chiplets over GF(2), each one subcircuit repeated in slots, joined by copy constraints."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+zeroize.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
