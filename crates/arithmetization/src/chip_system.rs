@@ -441,9 +441,9 @@ impl ChipSystem {
     /// Checks `witness` on `public` against every gate of every invocation, then every I/O
     /// check.
     ///
-    /// The specification's `PublicInput` is any words, and the I/O checks read only the bits
-    /// below each public value's width, so whoever encodes public inputs for a proof system
-    /// must bind the rest. A statement's public values fit their widths.
+    /// The specification's `PublicInput` is any words. A lowered statement pins the bits of
+    /// each public word above its value's width to zero, with an I/O check of no ports, so
+    /// each of its public inputs has one encoding.
     ///
     /// # Panics
     ///

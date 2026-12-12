@@ -14,6 +14,6 @@ fn the_circuit_is_the_reviewed_one() {
         .to_json();
     assert_eq!(
         blake3::hash(json.as_bytes()).to_hex().as_str(),
-        "a8a7022341b94d46b8e314c71560e79e01b57c87b5929cf9a58968e9cb81dea7"
+        "b6e0fa8f83e14b497f1c720577028d58ebdf040ab10c1bfcea051f1c4c094395"
     );
 }

@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use crate::chip_system::{self, BitRef, ChipIoRef, ChipSystem, IoCheck, Operand};
 use crate::description::{CopyConstraint, RegionId};
-use crate::ir::{self, CommittedId, Expression, GateList, fits_width};
+use crate::ir::{self, CommittedId, Expression, GateList, MAX_WIDTH, fits_width};
 use crate::layout::{ChipLayout, StatementLayout, WORD_BITS};
 use crate::statement;
 use crate::to_index;
@@ -41,7 +41,8 @@ pub fn lower_chip(name: &str, chip: &ir::Chip) -> chip_system::Chip {
         .expect("a lowered chip is well formed")
 }
 
-/// Lowers a statement's regions, laid out by `layout`, and its copy constraints.
+/// Lowers a statement's regions, laid out by `layout`, its copy constraints, and the widths of
+/// its public values.
 ///
 /// # Panics
 ///
@@ -50,13 +51,13 @@ pub(crate) fn lower_statement(
     regions: &[statement::Region],
     layout: &StatementLayout,
     copy_constraints: &[CopyConstraint],
-    public_count: usize,
+    public_widths: &[u32],
 ) -> ChipSystem {
     // Each region's ports, by committed vector, first source bit, first lane and length.
     let mut ports: Vec<BTreeMap<(CommittedId, u32, u32, u32), u32>> =
         vec![BTreeMap::new(); regions.len()];
     let mut io: Vec<Vec<Operand>> = vec![Vec::new(); regions.len()];
-    let io_checks: Vec<IoCheck> = copy_constraints
+    let mut io_checks: Vec<IoCheck> = copy_constraints
         .iter()
         .map(|constraint| {
             let chip_ports = constraint
@@ -103,6 +104,20 @@ pub(crate) fn lower_statement(
             IoCheck { chip_ports, public }
         })
         .collect();
+    // The bits of each public word above its value's width are zero, so that a public input
+    // has one encoding: a check of no ports, whose public operand is those bits.
+    for (word, &width) in (0..).zip(public_widths) {
+        if width < MAX_WIDTH {
+            let mut public = Operand::zero();
+            for bit in width..MAX_WIDTH {
+                public.lanes[to_index(bit)].push(BitRef { word, bit });
+            }
+            io_checks.push(IoCheck {
+                chip_ports: Vec::new(),
+                public,
+            });
+        }
+    }
 
     let lowered_regions = regions
         .iter()
@@ -121,7 +136,7 @@ pub(crate) fn lower_statement(
         })
         .collect();
     ChipSystem::new(
-        u32::try_from(public_count).expect("the public values fit in u32"),
+        u32::try_from(public_widths.len()).expect("the public values fit in u32"),
         layout.column_bits() - WORD_BITS,
         layout.and_row_bits() - WORD_BITS,
         io_checks.len().next_power_of_two().trailing_zeros(),

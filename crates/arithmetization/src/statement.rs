@@ -864,7 +864,7 @@ impl StatementBuilder {
             &self.regions,
             &layout,
             &copy_constraints,
-            self.public_widths.len(),
+            &self.public_widths,
         );
         Statement {
             builder: self.id,

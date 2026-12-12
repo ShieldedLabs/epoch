@@ -125,17 +125,28 @@ fn copy_constraints_hold_for_an_honest_witness_and_catch_a_wrong_public_value() 
         values.set(inputs.private_word, u64::from(private_word));
         let (witness, public) =
             StatementWitness::generate(&statement, &values).expect("the inputs are complete");
-        (system.check(public.words(), witness.words()), public)
+        (
+            system.check(public.words(), witness.words()),
+            public,
+            witness,
+        )
     };
 
-    let (result, public) = run(fourth & 0xff);
+    let (result, public, witness) = run(fourth & 0xff);
     result.expect("the honest witness satisfies the relation");
+    // A public word has one encoding: a bit above its value's width is rejected.
+    let mut noncanonical = public.words().to_vec();
+    noncanonical[0] |= 1 << 63;
+    assert!(matches!(
+        system.check(&noncanonical, witness.words()),
+        Err(Violation::IoCheck(_))
+    ));
     assert_eq!(
         public.value(inputs.middle),
         u64::from((fourth >> 4) & 0xffff)
     );
 
-    let (result, _) = run((fourth & 0xff) ^ 1);
+    let (result, ..) = run((fourth & 0xff) ^ 1);
     assert!(matches!(result, Err(Violation::IoCheck(_))));
 
     // A verifier's public values, from the words alone.
