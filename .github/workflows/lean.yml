@@ -53,7 +53,29 @@ jobs:
             --root Epoch --modules-from Epoch
 
       # Re-checks every module's compiled output with a fresh kernel, catching
-      # declarations that skipped kernel checking during the build. It takes
-      # seconds today; move it to a weekly scheduled job once it slows PRs.
+      # declarations that skipped kernel checking during the build. One module at a time:
+      # replaying them in parallel crashes leanchecker v4.36.0 here, and uses about 4 GB.
+      # It takes seconds today; move it to a weekly scheduled job once it slows PRs.
       - name: Re-check with leanchecker
-        run: lake env leanchecker
+        run: |
+          for module in $(git ls-files -- 'Epoch/*.lean' 'Epoch.lean' | sed 's|\.lean$||; s|/|.|g'); do
+            lake env leanchecker "$module"
+          done
+
+      # The proofs are about the Lean system; this ties it to the Rust one. Rust exports the
+      # Merkle path system, and the Lean system must equal it field by field. Depth 32 is the
+      # statement's tree; depth 5 checks the sizes Rust rounds up to a power of two.
+      - name: Export the Rust Merkle path systems at depths 32 and 5
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          for depth in 32 5; do
+            cargo run --release --locked -p epoch-arithmetization-gadgets --example export_merkle_path -- \
+              "$depth" "$RUNNER_TEMP/merkle_system_$depth.json" "$RUNNER_TEMP/merkle_vector_$depth.json"
+          done
+
+      - name: Check the Lean Merkle path systems against Rust
+        run: |
+          for depth in 32 5; do
+            lake exe check-merkle-path "$depth" \
+              "$RUNNER_TEMP/merkle_system_$depth.json" "$RUNNER_TEMP/merkle_vector_$depth.json"
+          done

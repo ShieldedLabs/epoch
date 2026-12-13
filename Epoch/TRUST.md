@@ -1,0 +1,87 @@
+# What the circuit proofs establish, and what they rely on
+
+The goal: if a verifier accepts a proof for a statement, the statement's specification holds. This
+note sets out the chain from an accepted proof to the specification: which links are proved in
+Lean, which are checked by compiled code, and which do not exist yet.
+
+## The chain
+
+1. **Specification.** The statement is written in Lean, independently of any circuit. For
+   example, `Epoch/Transaction/Tree.lean` defines `merkleRoot`, and `Epoch/Blake3.lean` defines
+   BLAKE3. The BLAKE3 definition is tested against the published test vectors in
+   `Epoch/Tests/Blake3Vectors.lean`.
+2. **Circuit to specification (proved).** The circuit is a `ChipSystem` `C`, as defined in
+   `Epoch/R1CS.lean`. A soundness theorem shows that every witness satisfying `C` on a public
+   input holds a witness meeting the specification for the statement that public input states.
+   For the Merkle path, `Circuit.MerklePath.sound_of_satisfies` covers every public input, not
+   only those the reduction encodes: a satisfiable public input is the encoding of some root,
+   because the system pins each public word's bits above the root word's 32 to zero, and the
+   witness meets the specification for that root.
+   `Circuit.MerklePath.sound` is the same result as Joseph's `Reduction.Sound`. These proofs are
+   about Lean objects only. A Lean copy of the
+   circuit builder produces each chip's IR; the kernel checks once per chip that it is well
+   formed and that its rows fit, in one linear pass each; and `lower_sound` lowers the IR to
+   `C`'s chips for every chip. All of this is kernel-checked and uses only the standard axioms.
+3. **Lean circuit to Rust circuit (checked by compiled code).** `lake exe check-merkle-path`
+   checks that the `ChipSystem` the Rust builder exports equals `C`, field by field, and rejects
+   any JSON field it does not expect. It also checks a test vector: the Lean specification
+   against the `blake3` crate, the Lean public-input encoding against the public words of Rust's
+   witness, and that Rust's witness satisfies `C` as Joseph's `System.check` decides. The last
+   shows `C` is satisfiable, so step 2 is not vacuous. CI runs this check at depths 32 and 5.
+   Rust's builder, IR and lowering are therefore not trusted.
+4. **Rust circuit to verifier (not built yet).** Nothing yet says that the verifier checks
+   exactly `C`, because there is no prover or verifier yet. This link plays the role that
+   comparing verifying keys plays for Plonk. It needs three things:
+   1. **The `ChipSystem` is the verifying key, and the verifier reads it directly.** A
+      sumcheck-based verifier needs the multilinear extensions of the gate matrices A, B and C,
+      and of the copy-check matrix, at random points. Because chips repeat across regions, it
+      can compute these from `C`'s own content (chip operands, region bases and I/O checks) at a
+      cost proportional to the chips, not the circuit. The alternative is to commit to the
+      matrices in a preprocessing step and have the prover open them; `C` then enters through
+      whatever builds those commitments.
+   2. **A proof that the verifier's structured evaluation equals the true multilinear extension
+      of `toSystem C`'s matrices.** This is the bridge layer between circuits and the proof
+      system. Without it, a bug in the fast evaluation would make the verifier check a different
+      circuit from `C`, and the proof system's soundness ("an accepted proof means some witness
+      satisfies `toSystem C`") would not carry over to the real verifier.
+   3. **A canonical encoding and hash of `C`.** The JSON export is not canonical. The hash goes
+      into the Fiat–Shamir transcript to bind proofs to this circuit, and it is the short
+      identifier that Lean and Rust compare in CI. The hash names and binds the key; the verifier
+      computes from `C` itself.
+
+   With all three: a proof accepted under key `H` means some witness satisfies the `C` that
+   hashes to `H`, and step 2 says that `C` implies the specification.
+
+## What is trusted
+
+- Lean's kernel, for steps 1 and 2. leanchecker re-checks every module with a fresh kernel; CI
+  runs it on one module at a time, because replaying all modules in parallel crashes
+  leanchecker v4.36.0 here.
+- Lean's compiler and runtime, its JSON parser, and the check program, for step 3 and for the
+  BLAKE3 test vectors, which are `#guard`s run by compiled evaluation.
+- The `blake3` crate, as the reference the test vector compares against.
+- The CI workflow and the actions it pins: `lean-action` and the `axiom-audit` tool, which
+  checks that every theorem uses only the standard axioms.
+
+## What the proofs do not cover yet
+
+- **Pieces of the transaction, not the transaction.** The Merkle path system is a slice for
+  testing the method, not literally part of the transaction circuit. The transaction requires
+  the root to equal the anchor only when the value is nonzero, which needs a conditional check
+  built from gates, and no theorem yet says that placing a system inside a larger one keeps its
+  soundness.
+- **The public input layout.** The Merkle path system takes the root as eight 64-bit public
+  words, each holding one 32-bit word in its low half. This is the slice's own layout, not the
+  specification's encoding of the statement's public input as bytes. The system pins the high
+  halves to zero, so each root has one public input.
+- **Words, not bytes.** The tree's specification hashes 32-bit words. No lemma yet links it to
+  the specification's byte-level BLAKE3; the test vector checks the two agree on one input.
+- **Extraction.** Joseph's `Reduction.Sound.decode_extracted` and `badEvent_imp` are one-line
+  logical steps: there is no model of an extractor, its probability of success, or its running
+  time.
+
+## Outside the chain
+
+- **Witness generation** in Rust affects only completeness. Soundness holds for every witness.
+- **Completeness** is not proved yet: the Merkle path reduction's witness encoding is a
+  placeholder. The test vector shows only that one witness satisfies the system.
