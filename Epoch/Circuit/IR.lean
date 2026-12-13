@@ -1,0 +1,135 @@
+/-!
+# Circuit IR
+
+The IR that circuits are written in before they are lowered to the chip R1CS of
+`Epoch/R1CS.lean`: a straight-line program over vectors of bits.
+
+A chip has committed vectors, which the witness stores, and a list of expressions, each a
+vector whose bits are GF(2)-affine in the committed bits. Its constraints are AND constraints:
+for every bit position `i` of the three sides, `a[i] ∧ b[i] = c[i]`. Expressions refer to
+earlier expressions by their position in the list. Vector widths are powers of two up to 64.
+Bit 0 is the least significant bit when a vector is read as an integer.
+
+This mirrors the Rust IR (`crates/arithmetization/src/ir`). Placement, which Rust's `ChipLayout`
+computes, is a separate pass in `Epoch/Circuit/Lowering.lean`.
+-/
+
+namespace Circuit
+
+/-- How an expression's bits are computed. Positions refer to earlier expressions. -/
+inductive Op where
+  /-- The bits of committed vector `id`. -/
+  | committed (id : Nat)
+  /-- The bits of `value`. -/
+  | constant (value : Nat)
+  /-- The bitwise XOR of two expressions of the same width. -/
+  | xor (a b : Nat)
+  /-- Bit `i` is bit `(i + amount) mod width` of the input. -/
+  | rotateRight (input amount : Nat)
+  /-- Bit `i` is bit `i - amount` of the input, or zero when `i < amount`. -/
+  | shiftLeft (input amount : Nat)
+  /-- Every bit is bit 0 of the input, which has width 1. -/
+  | broadcast (input : Nat)
+  /-- Bit `i` is bit `low + i` of the input. -/
+  | slice (input low : Nat)
+  deriving DecidableEq, Repr
+
+/-- An expression with its width. -/
+structure Expression where
+  width : Nat
+  op    : Op
+  deriving DecidableEq, Repr
+
+/-- R1CS rows over GF(2): for each bit position `i < width`, `a[i] ∧ b[i] = c[i]`, with the
+expressions at positions `a`, `b` and `c`. -/
+structure AndConstraint where
+  a     : Nat
+  b     : Nat
+  c     : Nat
+  width : Nat
+  deriving DecidableEq, Repr
+
+/-- A committed vector with a name. -/
+structure NamedVector where
+  name : String
+  id   : Nat
+  deriving DecidableEq, Repr
+
+/-- The constraints of one invocation, with its named inputs and outputs. -/
+structure Chip where
+  committedWidths : List Nat
+  expressions     : List Expression
+  andConstraints  : List AndConstraint
+  inputs          : List NamedVector
+  outputs         : List NamedVector
+  deriving DecidableEq, Repr
+
+/-- The committed vector of the first entry named `name` in `vectors`, or 0 if there is none. -/
+def NamedVector.lookup (vectors : List NamedVector) (name : String) : Nat :=
+  ((vectors.find? (·.name == name)).map (·.id)).getD 0
+
+/-- The committed vector of the input named `name`. -/
+def Chip.input (chip : Chip) (name : String) : Nat := NamedVector.lookup chip.inputs name
+
+/-- The committed vector of the output named `name`. -/
+def Chip.output (chip : Chip) (name : String) : Nat := NamedVector.lookup chip.outputs name
+
+/-- The positions an operation reads are all below `j`. -/
+def Op.readsBelow (j : Nat) : Op → Bool
+  | .committed _       => true
+  | .constant _        => true
+  | .xor a b           => a < j && b < j
+  | .rotateRight x _   => x < j
+  | .shiftLeft x _     => x < j
+  | .broadcast x       => x < j
+  | .slice x _         => x < j
+
+/-- Every expression from position `j` on reads only earlier positions. -/
+def readsEarlierFrom : Nat → List Expression → Bool
+  | _, [] => true
+  | j, e :: rest => e.op.readsBelow j && readsEarlierFrom (j + 1) rest
+
+/-- The chip is well formed: every expression reads only earlier ones, and its inputs, and its
+outputs, have distinct names. -/
+def Chip.WellFormed (chip : Chip) : Bool :=
+  readsEarlierFrom 0 chip.expressions &&
+    (chip.inputs.map (·.name)).Nodup && (chip.outputs.map (·.name)).Nodup
+
+/-! ## Meaning -/
+
+/-- The bits of a vector, bit `i` at `i`. Only bits below the vector's width are meaningful. -/
+abbrev Bits := Nat → Bool
+
+/-- An expression's bits, given the committed vectors `v` and the bits `prior` of the
+expressions before it. -/
+def Op.eval (v : Nat → Bits) (prior : Nat → Bits) (width : Nat) : Op → Bits
+  | .committed id      => v id
+  | .constant value    => fun i => value.testBit i
+  | .xor a b           => fun i => prior a i ^^ prior b i
+  | .rotateRight x n   => fun i => prior x ((i + n) % width)
+  | .shiftLeft x n     => fun i => if n ≤ i then prior x (i - n) else false
+  | .broadcast x       => fun _ => prior x 0
+  | .slice x low       => fun i => prior x (low + i)
+
+/-- The bits of the expression at each position of a list given in reverse, last expression
+first, with committed vectors `v`. Positions past the end read as zero. -/
+def valueRev (v : Nat → Bits) : List Expression → Nat → Bits
+  | [] => fun _ _ => false
+  | e :: rest => fun j =>
+    if j = rest.length then e.op.eval v (valueRev v rest) e.width else valueRev v rest j
+
+/-- The bits of the expression at position `j` of `expressions`. -/
+def value (v : Nat → Bits) (expressions : List Expression) (j : Nat) : Bits :=
+  valueRev v expressions.reverse j
+
+/-- The first `w` bits of `f` as a `w`-bit vector. -/
+def toWord (w : Nat) (f : Bits) : BitVec w :=
+  (BitVec.ofBoolListLE (List.ofFn fun i : Fin w => f i)).cast (by simp)
+
+/-- Every AND constraint of `chip` holds on committed vectors `v`. -/
+def Chip.Holds (chip : Chip) (v : Nat → Bits) : Prop :=
+  ∀ c ∈ chip.andConstraints, ∀ i < c.width,
+    (value v chip.expressions c.a i && value v chip.expressions c.b i) =
+      value v chip.expressions c.c i
+
+end Circuit
