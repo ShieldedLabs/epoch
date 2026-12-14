@@ -189,37 +189,49 @@ inductive Swap where
   /-- Words 0–3 with words 4–7 when the bit is 1. -/
   | narrow (bit : Value)
 
-/-- The inputs of one compression call, in the chip's declaration order. The swap bit that
-`swap` does not use is pinned to 0. -/
+/-- The wide and narrow swap bits of a call: the bit `swap` uses, and the other pinned to 0. -/
+def Swap.values (swap : Swap) : Value × Value :=
+  let zero := Value.constant 1 0
+  match swap with
+  | .none => (zero, zero)
+  | .wide bit => (bit, zero)
+  | .narrow bit => (zero, bit)
+
+/-- The inputs of one compression call, in the chip's declaration order. -/
 def callInputs (cv : Vector Value 8) (block : Vector Value 16) (blockLength flags : Value)
     (swap : Swap) : List Value :=
-  let zero := Value.constant 1 0
-  let (wide, narrow) := match swap with
-    | .none => (zero, zero)
-    | .wide bit => (bit, zero)
-    | .narrow bit => (zero, bit)
-  cv.toList ++ block.toList ++ [blockLength, flags, wide, narrow]
+  cv.toList ++ block.toList ++ [blockLength, flags, swap.values.1, swap.values.2]
 
 /-- The flags of block `index` of `blocks`, in keyed hashing. -/
 def blockFlags (index blocks : Nat) : Nat :=
   (_root_.Blake3.KEYED_HASH ||| (if index = 0 then _root_.Blake3.CHUNK_START else 0) |||
     (if index + 1 = blocks then _root_.Blake3.CHUNK_END ||| _root_.Blake3.ROOT else 0)).toNat
 
+/-- Block `index` of a message held as words: its 16 words from `16 * index`, zero-padded. -/
+def blockValues (message : List Value) (index : Nat) : Vector Value 16 :=
+  let words := (message.drop (index * 16)).take 16
+  Vector.ofFn fun i : Fin 16 => words.getD i.val (Value.constant 32 0)
+
+/-- The length in bytes of block `index` of `blocks`, of a message of `length` bytes. -/
+def blockLength (length blocks index : Nat) : Nat :=
+  if index + 1 = blocks then length - index * 64 else 64
+
+/-- Compresses block `index` of `blocks` from chaining value `cv`, with `swap` on the first
+block: one call. -/
+def hashBlock (region : Nat) (message : List Value) (length blocks : Nat) (swap : Swap)
+    (cv : Vector Value 8) (index : Nat) : StatementM (Vector Value 8) := do
+  let outputs ← call region (callInputs cv (blockValues message index)
+    (Value.constant 32 (blockLength length blocks index))
+    (Value.constant 32 (blockFlags index blocks)) (if index = 0 then swap else .none))
+  return Vector.ofFn fun k : Fin 8 => outputs.getD k.val default
+
 /-- The keyed hash of a message of `length` bytes, at most one chunk, held as little-endian
 words, with `swap` applied to the first block: one call per block, each from the chaining value
 the one before outputs. -/
 def hash (region : Nat) (key : Vector Value 8) (message : List Value) (length : Nat)
-    (swap : Swap) : StatementM (Vector Value 8) := do
+    (swap : Swap) : StatementM (Vector Value 8) :=
   let blocks := (length + 63) / 64
-  let zero := Value.constant 32 0
-  (List.range blocks).foldlM (fun cv index => do
-    let words := (message.drop (index * 16)).take 16
-    let block := Vector.ofFn fun i : Fin 16 => words.getD i.val zero
-    let blockLength := if index + 1 = blocks then length - index * 64 else 64
-    let swap := if index = 0 then swap else .none
-    let outputs ← call region (callInputs cv block (Value.constant 32 blockLength)
-      (Value.constant 32 (blockFlags index blocks)) swap)
-    return Vector.ofFn fun k : Fin 8 => outputs.getD k.val default) key
+  (List.range blocks).foldlM (hashBlock region message length blocks swap) key
 
 /-- A 32-byte Merkle node: the keyed hash of `child` and `sibling`, with `child` first if `bit`
 is 0 and second if it is 1. -/

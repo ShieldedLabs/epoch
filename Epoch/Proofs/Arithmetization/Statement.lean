@@ -448,12 +448,12 @@ theorem mono {pre pre' : StatementBuilder → Prop} {prog : StatementM α}
     {R R' : StatementBuilder → α → StatementBuilder → Prop}
     {φ φ' : α → StatementBuilder → (InvocationVector → Bits) → (Nat → Bits) → Prop}
     (h : StatementSpec pre prog R φ) (hpre : ∀ s, pre' s → pre s)
-    (hR : ∀ s r t, pre' s → R s r t → R' s r t)
+    (hR : ∀ s r t, pre' s → s.Grows t → R s r t → R' s r t)
     (hφ : ∀ s r F vec pubBits, pre' s → R s r (prog.run s).2 → r = (prog.run s).1 →
       φ r F vec pubBits → φ' r F vec pubBits) :
     StatementSpec pre' prog R' φ' := fun s hs hp =>
   let ⟨w, g, rel, sem⟩ := h s hs (hpre s hp)
-  ⟨w, g, hR _ _ _ hp rel, fun F vec pubBits hG hH =>
+  ⟨w, g, hR _ _ _ hp g rel, fun F vec pubBits hG hH =>
     hφ s _ F vec pubBits hp rel rfl (sem F vec pubBits hG hH)⟩
 
 /-- One program after another. The second starts where the first ended, from a state that grows
@@ -489,23 +489,28 @@ namespace StatementSpec
 
 variable {α β γ δ : Type}
 
-/-- A program run over a list, from an initial result, keeping invariant `I`: if each step moves
-the meaning `μ` of its result by `step`, the run moves it by `step` over the list. -/
-theorem foldlM {f : β → γ → StatementM β} (I : StatementBuilder → Prop)
+/-- A program run over a list, from an initial result, keeping invariant `I` of the state and
+`J` of the result: if each step moves the meaning `μ` of its result by `step`, the run moves it
+by `step` over the list. -/
+theorem foldlM {f : β → γ → StatementM β} (I : StatementBuilder → Prop) (J : β → Prop)
     (μ : β → StatementBuilder → (InvocationVector → Bits) → (Nat → Bits) → δ)
     (step : StatementBuilder → (InvocationVector → Bits) → (Nat → Bits) → δ → γ → δ)
-    (h : ∀ acc x, StatementSpec I (f acc x) (fun _ _ t => I t)
+    (h : ∀ acc x, J acc → StatementSpec I (f acc x) (fun _ r t => I t ∧ J r)
       (fun r F vec pubBits => μ r F vec pubBits = step F vec pubBits (μ acc F vec pubBits) x)) :
-    ∀ (xs : List γ) (init : β), StatementSpec I (xs.foldlM f init) (fun _ _ t => I t)
-      (fun r F vec pubBits =>
-        μ r F vec pubBits = xs.foldl (step F vec pubBits) (μ init F vec pubBits))
-  | [], init => fun s hs hI => ⟨hs, .refl s, hI, fun _ _ _ _ _ => rfl⟩
-  | x :: xs, init => by
+    ∀ (xs : List γ) (init : β), J init →
+      StatementSpec I (xs.foldlM f init) (fun _ r t => I t ∧ J r)
+        (fun r F vec pubBits =>
+          μ r F vec pubBits = xs.foldl (step F vec pubBits) (μ init F vec pubBits))
+  | [], init, hJ => fun s hs hI => ⟨hs, .refl s, ⟨hI, hJ⟩, fun _ _ _ _ _ => rfl⟩
+  | x :: xs, init, hJ => by
     rw [List.foldlM_cons]
-    refine mono (bind (h init x) fun acc => mono (foldlM I μ step h xs acc)
-      (fun t ⟨_, _, _, ht⟩ => ht) (fun _ _ _ _ h => h) (fun _ _ _ _ _ _ _ _ h => h))
-      (fun _ h => h) ?_ ?_
-    · rintro s r u - ⟨_, _, _, hu⟩; exact hu
+    refine mono (bind (Rf := fun _ _ r t => I t ∧ J r)
+      (ψ := fun acc r F vec pubBits =>
+        μ r F vec pubBits = xs.foldl (step F vec pubBits) (μ acc F vec pubBits))
+      (h init x hJ) fun acc => ?_) (fun _ h => h) ?_ ?_
+    · intro t hwf ⟨_, _, _, hIt, hJacc⟩
+      exact foldlM I J μ step h xs acc hJacc t hwf hIt
+    · rintro s r u - - ⟨_, _, _, hu⟩; exact hu
     · rintro s r F vec pubBits - - - ⟨acc, e₁, e₂⟩
       rw [e₂, e₁, List.foldl_cons]
 
@@ -526,9 +531,9 @@ theorem mapM {f : γ → StatementM β} (I : StatementBuilder → Prop) (cnt : S
   | x :: xs => by
     rw [List.mapM_cons]
     refine mono (bind (h x) fun b => bind (mono (mapM I cnt d Q h xs)
-      (fun t ⟨_, _, _, ht, _⟩ => ht) (fun _ _ _ _ h => h) (fun _ _ _ _ _ _ _ _ h => h))
+      (fun t ⟨_, _, _, ht, _⟩ => ht) (fun _ _ _ _ _ h => h) (fun _ _ _ _ _ _ _ _ h => h))
       fun bs => pure (pre := _) (b :: bs)) (fun _ h => h) ?_ ?_
-    · rintro s r u - ⟨b, t, ⟨-, ht, hq⟩, bs, u', ⟨hu, hu', hlen, hqs⟩, rfl, rfl⟩
+    · rintro s r u - - ⟨b, t, ⟨-, ht, hq⟩, bs, u', ⟨hu, hu', hlen, hqs⟩, rfl, rfl⟩
       refine ⟨hu, by rw [hu', ht]; simp [Nat.mul_succ]; omega, by simp [hlen], fun k h₁ h₂ => ?_⟩
       cases k with
       | zero => simpa using hq
@@ -678,7 +683,7 @@ theorem publicOutput_spec (pre : StatementBuilder → Prop) :
     refine StatementSpec.mono (StatementSpec.bind (publishOne_spec pre v) fun id =>
       StatementSpec.bind (publicOutput_spec _ vs) fun ids =>
         StatementSpec.pure (pre := _) (id :: ids)) (fun _ h => h) ?_ ?_
-    · rintro s r u - ⟨id, t, ⟨rfl, ht, htp, htr⟩, ids, u', ⟨rfl, hu, hup, hur⟩, rfl, rfl⟩
+    · rintro s r u - - ⟨id, t, ⟨rfl, ht, htp, htr⟩, ids, u', ⟨rfl, hu, hup, hur⟩, rfl, rfl⟩
       refine ⟨?_, by rw [hu, ht]; simp; omega, hup.trans htp, hur.trans htr⟩
       simp only [List.length_cons, List.range_succ_eq_map, List.map_cons, Nat.add_zero,
         List.map_map, ht]
@@ -821,8 +826,10 @@ theorem call_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
     (hw : ∀ k (h₁ : k < chip.inputs.length) (h₂ : k < inputs.length),
       inputs[k].width = chip.committedWidth chip.inputs[k].id) :
     StatementSpec pre (call region inputs)
-      (fun s _ t => t.publicWidths = s.publicWidths ∧
-        t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size)
+      (fun s outs t => t.publicWidths = s.publicWidths ∧
+        t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size ∧
+        outs = chip.outputs.map (fun o => LinearExpression.whole (chip.committedWidth o.id)
+          (.invocation ⟨region, (s.regions[region]!).invocations, o.id⟩)))
       (fun outs F vec pubBits => ∃ inv,
         outs = chip.outputs.map (fun o =>
           LinearExpression.whole (chip.committedWidth o.id) (.invocation ⟨region, inv, o.id⟩)) ∧
@@ -861,7 +868,7 @@ theorem call_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
   have hsize : (q.2.regions.modify region fun r' =>
       { r' with inputSources := r'.inputSources ++ q.1.toArray,
                 invocations := R0.invocations + 1 }).size = s.regions.size := by simp [qr]
-  refine ⟨?wf, ?grows, ⟨qp, qs, hsize⟩, ?sem⟩
+  refine ⟨?wf, ?grows, ⟨qp, qs, hsize, rfl⟩, ?sem⟩
   case wf =>
     intro r hrlt
     rw [hsize] at hrlt
