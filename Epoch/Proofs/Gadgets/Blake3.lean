@@ -2,7 +2,7 @@ import Epoch.Gadgets.Blake3
 import Epoch.Proofs.Arithmetization.Builder
 import Epoch.Arithmetization.Layout
 import Epoch.Proofs.Arithmetization.Statement
-import Epoch.Transaction.Tree
+import Epoch.Spec.Transaction.Tree
 
 /-!
 # Soundness of the BLAKE3 compression chip
@@ -28,7 +28,7 @@ def words (F : BuildState) (v : Nat → Bits) (st : Vector (Vec 32) 16) : Vector
 
 /-- Half of `G` computes `a + b + m`, `(d ⊕ a') ⋙ r₁`, `c + d'` and `(b ⊕ c') ⋙ r₂`. -/
 theorem halfStep_spec (a b c d m : Vec 32) {r₁ r₂ : Nat} (hr₁ : r₁ < 32) (hr₂ : r₂ < 32) :
-    Spec (halfStep a b c d m r₁ r₂)
+    ChipSpec (halfStep a b c d m r₁ r₂)
       (fun r F v =>
         F.word v r.1 = F.word v a + F.word v b + F.word v m ∧
         F.word v r.2.2.2 = (F.word v d ^^^ F.word v r.1).rotateRight r₁ ∧
@@ -36,12 +36,12 @@ theorem halfStep_spec (a b c d m : Vec 32) {r₁ r₂ : Nat} (hr₁ : r₁ < 32)
         F.word v r.2.1 = (F.word v b ^^^ F.word v r.2.2.1).rotateRight r₂) := by
   refine Logic.Spec.intro fun s wf _ => ?_
   unfold halfStep
-  refine Spec.step (wrappingAdd_spec a b (by decide)) wf fun sum s wf => ?_
-  refine Spec.step (wrappingAddXor_spec sum m d (by decide)) wf fun ⟨a', mixed⟩ s wf => ?_
-  refine Spec.step (rotateRight_spec mixed r₁) wf fun d' s wf => ?_
-  refine Spec.step (wrappingAddXor_spec c d' b (by decide)) wf fun ⟨c', mixed'⟩ s wf => ?_
-  refine Spec.step (rotateRight_spec mixed' r₂) wf fun b' s wf => ?_
-  refine Spec.done wf fun F v esum ea' ed' ec' eb' => ?_
+  refine ChipSpec.step (wrappingAdd_spec a b (by decide)) wf fun sum s wf => ?_
+  refine ChipSpec.step (wrappingAddXor_spec sum m d (by decide)) wf fun ⟨a', mixed⟩ s wf => ?_
+  refine ChipSpec.step (rotateRight_spec mixed r₁) wf fun d' s wf => ?_
+  refine ChipSpec.step (wrappingAddXor_spec c d' b (by decide)) wf fun ⟨c', mixed'⟩ s wf => ?_
+  refine ChipSpec.step (rotateRight_spec mixed' r₂) wf fun b' s wf => ?_
+  refine ChipSpec.done wf fun F v esum ea' ed' ec' eb' => ?_
   simp only [BuildState.word] at esum ea' ec' ⊢
   have wd' : toWord 32 (F.val v d'.expr) =
       (toWord 32 (F.val v d.expr) ^^^ toWord 32 (F.val v a'.expr)).rotateRight r₁ := by
@@ -51,16 +51,16 @@ theorem halfStep_spec (a b c d m : Vec 32) {r₁ r₂ : Nat} (hr₁ : r₁ < 32)
 
 /-- `G` on the circuit's state is `G` on its words. -/
 theorem quarterRound_spec (st : Vector (Vec 32) 16) (a b c d : Fin 16) (mx my : Vec 32) :
-    Spec (quarterRound st a b c d mx my)
+    ChipSpec (quarterRound st a b c d mx my)
       (fun r F v => words F v r =
         _root_.Blake3.g (words F v st) a b c d (F.word v mx) (F.word v my)) := by
   refine Logic.Spec.intro fun s wf _ => ?_
   unfold quarterRound
-  refine Spec.step (halfStep_spec st[a] st[b] st[c] st[d] mx (r₁ := 16) (r₂ := 12) (by decide)
+  refine ChipSpec.step (halfStep_spec st[a] st[b] st[c] st[d] mx (r₁ := 16) (r₂ := 12) (by decide)
     (by decide)) wf fun ⟨a₁, b₁, c₁, d₁⟩ s wf => ?_
-  refine Spec.step (halfStep_spec a₁ b₁ c₁ d₁ my (r₁ := 8) (r₂ := 7) (by decide) (by decide)) wf
+  refine ChipSpec.step (halfStep_spec a₁ b₁ c₁ d₁ my (r₁ := 8) (r₂ := 7) (by decide) (by decide)) wf
     fun ⟨a₂, b₂, c₂, d₂⟩ s wf => ?_
-  refine Spec.done wf fun F v e₁ e₂ => ?_
+  refine ChipSpec.done wf fun F v e₁ e₂ => ?_
   obtain ⟨e₁a, e₁d, e₁c, e₁b⟩ := e₁
   obtain ⟨e₂a, e₂d, e₂c, e₂b⟩ := e₂
   simp only [words, Fin.getElem_fin, Vector.map_set, _root_.Blake3.g, Vector.getElem_map]
@@ -69,13 +69,14 @@ theorem quarterRound_spec (st : Vector (Vec 32) 16) (a b c d : Fin 16) (mx my : 
 
 /-- A round on the circuit's state is a round on its words. -/
 theorem applyRound_spec (st m : Vector (Vec 32) 16) :
-    Spec (applyRound st m)
+    ChipSpec (applyRound st m)
       (fun r F v => words F v r = _root_.Blake3.round (words F v st) (words F v m)) := by
-  refine Spec.mono (Spec.foldlM (fun r F v => words F v r)
+  refine ChipSpec.mono (ChipSpec.foldlM (fun r F v => words F v r)
       (fun F v s (step : Fin 16 × Fin 16 × Fin 16 × Fin 16 × Fin 16 × Fin 16) =>
         _root_.Blake3.g s step.1 step.2.1 step.2.2.1 step.2.2.2.1
           (words F v m)[step.2.2.2.2.1] (words F v m)[step.2.2.2.2.2])
-      (fun acc _ => Spec.mono (quarterRound_spec acc _ _ _ _ _ _) fun _ F v h => by simpa using h)
+      (fun acc _ => ChipSpec.mono (quarterRound_spec acc _ _ _ _ _ _)
+        fun _ F v h => by simpa using h)
       roundSteps st) fun r F v h => ?_
   rw [h]
   rfl
@@ -89,16 +90,16 @@ theorem words_permute (F : BuildState) (v : Nat → Bits) (m : Vector (Vec 32) 1
 
 /-- `n` rounds on the circuit's state are `n` rounds on its words. -/
 theorem applyRounds_spec (n : Nat) : ∀ st m : Vector (Vec 32) 16,
-    Spec (applyRounds n st m)
+    ChipSpec (applyRounds n st m)
       (fun r F v => words F v r = _root_.Blake3.rounds n (words F v st) (words F v m)) := by
   induction n with
-  | zero => exact fun st m => Logic.Spec.intro fun s wf _ => Spec.done wf fun _ _ => rfl
+  | zero => exact fun st m => Logic.Spec.intro fun s wf _ => ChipSpec.done wf fun _ _ => rfl
   | succ n ih =>
     intro st m
     refine Logic.Spec.intro fun s wf _ => ?_
     rw [applyRounds]
-    refine Spec.step (applyRound_spec st m) wf fun st' s wf => ?_
-    refine Spec.last (ih st' _) wf fun r F v e₁ e₂ => ?_
+    refine ChipSpec.step (applyRound_spec st m) wf fun st' s wf => ?_
+    refine ChipSpec.last (ih st' _) wf fun r F v e₁ e₂ => ?_
     rw [e₂, e₁, words_permute]
     rfl
 
@@ -134,15 +135,15 @@ theorem foldl_maskedSwap (b : Bool) (pairs : List (Fin 16 × Fin 16)) :
       all_goals simp_all [← BitVec.xor_assoc, xor_xor_cancel_left]
 
 theorem swapPair_spec (mask : Vec 32) (st : Vector (Vec 32) 16) (i j : Fin 16) :
-    Spec (swapPair mask st i j)
+    ChipSpec (swapPair mask st i j)
       (fun r F v => words F v r = maskedSwap (F.word v mask) (words F v st) (i, j)) := by
   refine Logic.Spec.intro fun s wf _ => ?_
   unfold swapPair
-  refine Spec.step (xor_spec st[i] st[j]) wf fun difference s wf => ?_
-  refine Spec.step (and_spec mask difference) wf fun t s wf => ?_
-  refine Spec.step (xor_spec st[i] t) wf fun x s wf => ?_
-  refine Spec.step (xor_spec st[j] t) wf fun y s wf => ?_
-  refine Spec.done wf fun F v edifference et ex ey => ?_
+  refine ChipSpec.step (xor_spec st[i] st[j]) wf fun difference s wf => ?_
+  refine ChipSpec.step (and_spec mask difference) wf fun t s wf => ?_
+  refine ChipSpec.step (xor_spec st[i] t) wf fun x s wf => ?_
+  refine ChipSpec.step (xor_spec st[j] t) wf fun y s wf => ?_
+  refine ChipSpec.done wf fun F v edifference et ex ey => ?_
   have wt : F.word v t = F.word v mask &&& (F.word v st[i] ^^^ F.word v st[j]) := by
     show toWord 32 (F.val v t.expr) = _
     rw [toWord_congr (g := fun k => F.val v mask.expr k && F.val v difference.expr k) et,
@@ -156,19 +157,19 @@ theorem swapPair_spec (mask : Vec 32) (st : Vector (Vec 32) 16) (i j : Fin 16) :
 
 theorem swapPairs_spec (mask : Vec 32) (pairs : List (Fin 16 × Fin 16))
     (st : Vector (Vec 32) 16) :
-    Spec (swapPairs mask pairs st)
+    ChipSpec (swapPairs mask pairs st)
       (fun r F v => words F v r = pairs.foldl (maskedSwap (F.word v mask)) (words F v st)) :=
-  Spec.foldlM (fun r F v => words F v r) (fun F v => maskedSwap (F.word v mask))
+  ChipSpec.foldlM (fun r F v => words F v r) (fun F v => maskedSwap (F.word v mask))
     (fun acc p => swapPair_spec mask acc p.1 p.2) pairs st
 
 /-- `swapIf bit pairs` swaps each pair of words if `bit` is 1. -/
 theorem swapIf_spec (bit : Vec 1) (pairs : List (Fin 16 × Fin 16)) (st : Vector (Vec 32) 16) :
-    Spec (swapIf bit pairs st)
+    ChipSpec (swapIf bit pairs st)
       (fun r F v => words F v r = swapWords (F.val v bit.expr 0) pairs (words F v st)) := by
   refine Logic.Spec.intro fun s wf _ => ?_
   unfold swapIf
-  refine Spec.step (broadcast_spec bit 32) wf fun mask s wf => ?_
-  refine Spec.last (swapPairs_spec mask pairs st) wf fun r F v emask e => ?_
+  refine ChipSpec.step (broadcast_spec bit 32) wf fun mask s wf => ?_
+  refine ChipSpec.last (swapPairs_spec mask pairs st) wf fun r F v emask e => ?_
   rw [e, ← foldl_maskedSwap]
   congr 2
   show toWord 32 (F.val v mask.expr) = _
@@ -188,21 +189,22 @@ def Inputs.Named (inp : Inputs) (F : BuildState) (v : Nat → Bits) : Prop :=
   F.Input v "block_length" inp.blockLength ∧ F.Input v "flags" inp.flags ∧
   F.Input v "swap_wide" inp.swapWide ∧ F.Input v "swap_narrow" inp.swapNarrow
 
-theorem readInputs_spec : Spec readInputs (fun inp F v => inp.Named F v) := by
+theorem readInputs_spec : ChipSpec readInputs (fun inp F v => inp.Named F v) := by
   refine Logic.Spec.intro fun s wf _ => ?_
   unfold readInputs
-  refine Spec.step (inputs_spec "chaining_value" 8 32) wf fun cv s wf => ?_
-  refine Spec.step (inputs_spec "block" 16 32) wf fun block s wf => ?_
-  refine Spec.step (input_spec "block_length" 32) wf fun blockLength s wf => ?_
-  refine Spec.step (input_spec "flags" 32) wf fun flags s wf => ?_
-  refine Spec.step (input_spec "swap_wide" 1) wf fun swapWide s wf => ?_
-  refine Spec.step (input_spec "swap_narrow" 1) wf fun swapNarrow s wf => ?_
-  exact Spec.done wf fun _ _ ecv eblock elength eflags ewide enarrow =>
+  refine ChipSpec.step (inputs_spec "chaining_value" 8 32) wf fun cv s wf => ?_
+  refine ChipSpec.step (inputs_spec "block" 16 32) wf fun block s wf => ?_
+  refine ChipSpec.step (input_spec "block_length" 32) wf fun blockLength s wf => ?_
+  refine ChipSpec.step (input_spec "flags" 32) wf fun flags s wf => ?_
+  refine ChipSpec.step (input_spec "swap_wide" 1) wf fun swapWide s wf => ?_
+  refine ChipSpec.step (input_spec "swap_narrow" 1) wf fun swapNarrow s wf => ?_
+  exact ChipSpec.done wf fun _ _ ecv eblock elength eflags ewide enarrow =>
     ⟨ecv, eblock, elength, eflags, ewide, enarrow⟩
 
 theorem ivConstants_spec :
-    Spec ivConstants (fun r F v => ∀ i : Fin 8, F.word v r[i] = _root_.Blake3.IV[i]) :=
-  Spec.mono (Spec.ofFnM fun i => constant_spec 32 _root_.Blake3.IV[i].toNat) fun r F v h i => by
+    ChipSpec ivConstants (fun r F v => ∀ i : Fin 8, F.word v r[i] = _root_.Blake3.IV[i]) :=
+  ChipSpec.mono (ChipSpec.ofFnM fun i => constant_spec 32 _root_.Blake3.IV[i].toNat)
+    fun r F v h i => by
     show toWord 32 (F.val v r[i].expr) = _
     rw [h i, toWord_ofNat, BitVec.ofNat_toNat, BitVec.setWidth_eq]
 
@@ -232,7 +234,7 @@ theorem words_eq_ofFn (F : BuildState) (v : Nat → Bits) (st : Vector (Vec 32) 
 
 /-- The state after the rounds is BLAKE3's, from the named inputs with the block swapped. -/
 theorem compressionState_spec :
-    Spec compressionState
+    ChipSpec compressionState
       (fun r F v => ∃ inp : Inputs, inp.Named F v ∧
         words F v r = _root_.Blake3.rounds 7
           (_root_.Blake3.initialState (Vector.ofFn fun k => F.word v inp.cv[k]) 0
@@ -241,12 +243,12 @@ theorem compressionState_spec :
             (Vector.ofFn fun j => F.word v inp.block[j]))) := by
   refine Logic.Spec.intro fun s wf _ => ?_
   unfold compressionState
-  refine Spec.step readInputs_spec wf fun inp s wf => ?_
-  refine Spec.step (swapIf_spec inp.swapNarrow narrowPairs inp.block) wf fun block₁ s wf => ?_
-  refine Spec.step (swapIf_spec inp.swapWide widePairs block₁) wf fun block₂ s wf => ?_
-  refine Spec.step ivConstants_spec wf fun iv s wf => ?_
-  refine Spec.step (constant_spec 32 0) wf fun counter s wf => ?_
-  refine Spec.last (applyRounds_spec 7 _ block₂) wf
+  refine ChipSpec.step readInputs_spec wf fun inp s wf => ?_
+  refine ChipSpec.step (swapIf_spec inp.swapNarrow narrowPairs inp.block) wf fun block₁ s wf => ?_
+  refine ChipSpec.step (swapIf_spec inp.swapWide widePairs block₁) wf fun block₂ s wf => ?_
+  refine ChipSpec.step ivConstants_spec wf fun iv s wf => ?_
+  refine ChipSpec.step (constant_spec 32 0) wf fun counter s wf => ?_
+  refine ChipSpec.last (applyRounds_spec 7 _ block₂) wf
     fun r F v enamed eblock₁ eblock₂ eiv ecounter erounds => ⟨inp, enamed, ?_⟩
   have wcounter : F.word v counter = 0 := by
     show toWord 32 (F.val v counter.expr) = _
@@ -256,27 +258,27 @@ theorem compressionState_spec :
 
 /-- Output `k` is word `k` of the chaining value of the state, `state[k] ⊕ state[k + 8]`. -/
 theorem outputWord_spec (st : Vector (Vec 32) 16) (k : Fin 8) :
-    Spec (do let word ← xor st[k] st[k.val + 8]; output (outputName k) word)
+    ChipSpec (do let word ← xor st[k] st[k.val + 8]; output (outputName k) word)
       (fun _ F v => ∃ x : Vec 32, F.Output v (outputName k) x ∧
         F.word v x = F.word v st[k] ^^^ F.word v st[k.val + 8]) := by
   refine Logic.Spec.intro fun s wf _ => ?_
-  refine Spec.step (xor_spec st[k] st[k.val + 8]) wf fun word s wf => ?_
-  refine Spec.last (output_spec (outputName k) word) wf fun _ F v eword eout => ⟨word, eout, ?_⟩
+  refine ChipSpec.step (xor_spec st[k] st[k.val + 8]) wf fun word s wf => ?_
+  refine ChipSpec.last (output_spec (outputName k) word) wf fun _ F v eword eout => ⟨word, eout, ?_⟩
   show toWord 32 (F.val v word.expr) = _
   rw [eword, toWord_xor]
 
 /-- The outputs are the chaining value words of the state. -/
 theorem outputWords_spec (st : Vector (Vec 32) 16) :
-    Spec (outputWords st)
+    ChipSpec (outputWords st)
       (fun _ F v => ∀ k : Fin 8, ∃ x : Vec 32, F.Output v (outputName k) x ∧
         F.word v x = F.word v st[k] ^^^ F.word v st[k.val + 8]) := by
   refine Logic.Spec.intro fun s wf _ => ?_
   unfold outputWords
-  refine Spec.step (Spec.ofFnM fun k => outputWord_spec st k) wf fun _ s wf => ?_
-  exact Spec.done wf fun _ _ houts => houts
+  refine ChipSpec.step (ChipSpec.ofFnM fun k => outputWord_spec st k) wf fun _ s wf => ?_
+  exact ChipSpec.done wf fun _ _ houts => houts
 
 theorem compressionProgram_spec :
-    Spec compressionProgram
+    ChipSpec compressionProgram
       (fun _ F v => ∃ st : Vector (Vec 32) 16, ∃ inp : Inputs, inp.Named F v ∧
         words F v st = _root_.Blake3.rounds 7
           (_root_.Blake3.initialState (Vector.ofFn fun k => F.word v inp.cv[k]) 0
@@ -287,8 +289,8 @@ theorem compressionProgram_spec :
           F.word v x = F.word v st[k] ^^^ F.word v st[k.val + 8]) := by
   refine Logic.Spec.intro fun s wf _ => ?_
   unfold compressionProgram
-  refine Spec.step compressionState_spec wf fun st s wf => ?_
-  exact Spec.last (outputWords_spec st) wf
+  refine ChipSpec.step compressionState_spec wf fun st s wf => ?_
+  exact ChipSpec.last (outputWords_spec st) wf
     fun _ _ _ ⟨inp, hnamed, hrounds⟩ houts => ⟨st, inp, hnamed, hrounds, houts⟩
 
 /-- The chip is well formed: one linear pass over its expressions, and its names are distinct. -/

@@ -7,8 +7,8 @@ import Epoch.Proofs.Arithmetization.Program
 
 A builder program only ever puts expressions, constraints and named vectors in front of the ones
 it has, so the state it ends in extends every state it passes through. A specification
-`Spec prog φ` says what a program builds: run from any well-formed state, `φ r F v` holds of its
-result `r` in every state `F` the run grows into, for every assignment `v` of the committed
+`ChipSpec prog φ` says what a program builds: run from any well-formed state, `φ r F v` holds of
+its result `r` in every state `F` the run grows into, for every assignment `v` of the committed
 vectors under which `F`'s constraints hold. Values are always read in that final state `F`, so
 they never need carrying from one state to the next. Widths are in the vectors' types, so
 specifications say nothing about them.
@@ -18,7 +18,7 @@ checks this once on a finished chip (`Chip.WellFormed`), so specifications need 
 that the vectors they are given exist.
 
 A chip's proof walks its program with the steps of `Logic` (`Logic.step`, `Logic.done`), with
-`Spec.ofFnM` for a vector of programs and `Spec.foldlM` for a program run over a list.
+`ChipSpec.ofFnM` for a vector of programs and `ChipSpec.foldlM` for a program run over a list.
 -/
 
 namespace Arithmetization
@@ -192,10 +192,10 @@ def chipLogic : Logic BuildState (Nat → Bits) where
 /-- A specification of chip program `prog` (see `Logic.Spec`): `φ r F v` holds of its result `r`
 in every state `F` the run grows into that reads only earlier positions and whose constraints hold
 on `v`. -/
-abbrev Spec {α : Type} (prog : BuilderM α) (φ : α → BuildState → (Nat → Bits) → Prop) : Prop :=
+abbrev ChipSpec {α : Type} (prog : BuilderM α) (φ : α → BuildState → (Nat → Bits) → Prop) : Prop :=
   chipLogic.Spec (fun _ => True) prog (fun _ _ _ => True) φ
 
-namespace Spec
+namespace ChipSpec
 
 variable {α β γ : Type}
 
@@ -204,19 +204,19 @@ it grows into that reads only earlier positions and holds. -/
 theorem ofRun {prog : BuilderM α} {φ : α → BuildState → (Nat → Bits) → Prop}
     (h : ∀ s : BuildState, s.WF → Grows s (prog.run s).2 ∧
       ∀ F v, Grows (prog.run s).2 F → F.ReadsEarlier → F.Sat v → φ (prog.run s).1 F v) :
-    Spec prog φ := fun s hs _ =>
+    ChipSpec prog φ := fun s hs _ =>
   let ⟨g, sem⟩ := h s hs
   ⟨g.wf hs, g, trivial, fun F v hG ⟨hR, hS⟩ => sem F v hG hR hS⟩
 
 /-- Say less of the result. -/
-theorem mono {prog : BuilderM α} {φ φ' : α → BuildState → (Nat → Bits) → Prop} (h : Spec prog φ)
-    (hφ : ∀ r F v, φ r F v → φ' r F v) : Spec prog φ' :=
+theorem mono {prog : BuilderM α} {φ φ' : α → BuildState → (Nat → Bits) → Prop} (h : ChipSpec prog φ)
+    (hφ : ∀ r F v, φ r F v → φ' r F v) : ChipSpec prog φ' :=
   Logic.mono h (fun _ h => h) (fun _ _ _ _ _ h => h) (fun _ r F v _ _ _ h => hφ r F v h)
 
 /-- `Logic.step` for a chip program, which has no precondition and no start relation. -/
 theorem step {x : BuilderM α} {f : α → BuilderM β} {φx : α → BuildState → (Nat → Bits) → Prop}
     {s : BuildState} {R : β → BuildState → Prop} {Γ : List (BuildState → (Nat → Bits) → Prop)}
-    {φ : β → BuildState → (Nat → Bits) → Prop} (hx : Spec x φx) (hs : s.WF)
+    {φ : β → BuildState → (Nat → Bits) → Prop} (hx : ChipSpec x φx) (hs : s.WF)
     (k : ∀ a t, t.WF → chipLogic.Post t R (Γ ++ [φx a]) φ ((f a).run t)) :
     chipLogic.Post s R Γ φ ((x >>= f).run s) :=
   Logic.step hx hs trivial fun a t w _ _ => k a t w
@@ -224,7 +224,7 @@ theorem step {x : BuilderM α} {f : α → BuilderM β} {φx : α → BuildState
 /-- `Logic.last` for a chip program. -/
 theorem last {x : BuilderM α} {φx : α → BuildState → (Nat → Bits) → Prop} {s : BuildState}
     {Γ : List (BuildState → (Nat → Bits) → Prop)} {φ : α → BuildState → (Nat → Bits) → Prop}
-    (hx : Spec x φx)
+    (hx : ChipSpec x φx)
     (hs : s.WF) (k : ∀ a F v, Logic.Assuming (Γ ++ [φx a]) F v (φ a F v)) :
     chipLogic.Post s (fun _ _ => True) Γ φ (x.run s) :=
   Logic.last hx hs trivial fun a _ _ _ _ => ⟨trivial, fun F v _ _ => k a F v⟩
@@ -238,8 +238,8 @@ theorem done {t : BuildState} {b : β} {Γ : List (BuildState → (Nat → Bits)
 
 /-- A vector of programs, run in order. -/
 theorem ofFnM {n : Nat} {f : Fin n → BuilderM α} {φ : Fin n → α → BuildState → (Nat → Bits) → Prop}
-    (h : ∀ i, Spec (f i) (φ i)) :
-    Spec (Builder.ofFnM n f) (fun r F v => ∀ i, φ i r[i] F v) := by
+    (h : ∀ i, ChipSpec (f i) (φ i)) :
+    ChipSpec (Builder.ofFnM n f) (fun r F v => ∀ i, φ i r[i] F v) := by
   induction n with
   | zero => exact Logic.Spec.intro fun s wf _ => done wf fun _ _ i => i.elim0
   | succ n ih =>
@@ -255,12 +255,12 @@ theorem ofFnM {n : Nat} {f : Fin n → BuilderM α} {φ : Fin n → α → Build
 result by `step`, the whole run moves it by `step` over the list. -/
 theorem foldlM {δ : Type} {f : β → γ → BuilderM β}
     (μ : β → BuildState → (Nat → Bits) → δ) (step : BuildState → (Nat → Bits) → δ → γ → δ)
-    (h : ∀ acc x, Spec (f acc x) (fun r F v => μ r F v = step F v (μ acc F v) x)) :
+    (h : ∀ acc x, ChipSpec (f acc x) (fun r F v => μ r F v = step F v (μ acc F v) x)) :
     ∀ (xs : List γ) (init : β),
-      Spec (xs.foldlM f init) (fun r F v => μ r F v = xs.foldl (step F v) (μ init F v)) :=
+      ChipSpec (xs.foldlM f init) (fun r F v => μ r F v = xs.foldl (step F v) (μ init F v)) :=
   fun xs init => Logic.foldlM (fun _ => True) xs μ step (fun acc x _ => h acc x) init
 
-end Spec
+end ChipSpec
 
 /-! ## Primitive operations -/
 
@@ -276,27 +276,29 @@ theorem run_addExpression (op : Op) (width : Nat) (s : BuildState) :
 
 /-- A new expression is its operation on the values before it. -/
 theorem addExpression_spec (op : Op) (w : Nat) :
-    Spec (addExpression op w) (fun r F v => F.val v r.expr = op.eval v (F.val v) w) := by
-  refine Spec.ofRun fun s hs => ?_
+    ChipSpec (addExpression op w) (fun r F v => F.val v r.expr = op.eval v (F.val v) w) := by
+  refine ChipSpec.ofRun fun s hs => ?_
   rw [run_addExpression]
   refine ⟨⟨⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, fun h => ⟨by simp [h.1], h.2⟩⟩,
     fun F v hG hR _ => ?_⟩
   exact val_at hR (at_block (ys := [⟨w, op⟩]) hs rfl hG (k := 0) (by simp))
 
 theorem xor_spec (a b : Vec w) :
-    Spec (xor a b) (fun r F v => F.val v r.expr = fun i => F.val v a.expr i ^^ F.val v b.expr i) :=
+    ChipSpec (xor a b)
+      (fun r F v => F.val v r.expr = fun i => F.val v a.expr i ^^ F.val v b.expr i) :=
   addExpression_spec _ _
 
 theorem rotateRight_spec (a : Vec w) (n : Nat) :
-    Spec (rotateRight a n) (fun r F v => F.val v r.expr = fun i => F.val v a.expr ((i + n) % w)) :=
+    ChipSpec (rotateRight a n)
+      (fun r F v => F.val v r.expr = fun i => F.val v a.expr ((i + n) % w)) :=
   addExpression_spec _ _
 
 theorem constant_spec (w c : Nat) :
-    Spec (constant w c) (fun r F v => F.val v r.expr = fun i => c.testBit i) :=
+    ChipSpec (constant w c) (fun r F v => F.val v r.expr = fun i => c.testBit i) :=
   addExpression_spec _ _
 
 theorem broadcast_spec (a : Vec 1) (w : Nat) :
-    Spec (broadcast a w) (fun r F v => F.val v r.expr = fun _ => F.val v a.expr 0) :=
+    ChipSpec (broadcast a w) (fun r F v => F.val v r.expr = fun _ => F.val v a.expr 0) :=
   addExpression_spec _ _
 
 theorem run_addCommitted (w : Nat) (s : BuildState) :
@@ -308,8 +310,8 @@ theorem run_addCommitted (w : Nat) (s : BuildState) :
                 numCommitted := s.numCommitted + 1 }) := rfl
 
 /-- A new committed vector; what it holds is up to the constraints. -/
-theorem addCommitted_spec (w : Nat) : Spec (addCommitted w) (fun _ _ _ => True) := by
-  refine Spec.ofRun fun s _ => ?_
+theorem addCommitted_spec (w : Nat) : ChipSpec (addCommitted w) (fun _ _ _ => True) := by
+  refine ChipSpec.ofRun fun s _ => ?_
   rw [run_addCommitted]
   exact ⟨⟨⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, fun h => ⟨by simp [h.1], by simp [h.2]⟩⟩,
     fun _ _ _ _ _ => trivial⟩
@@ -325,8 +327,8 @@ theorem run_input (name : String) (w : Nat) (s : BuildState) :
 
 /-- A committed vector, input `name`, is the committed vector the inputs name. -/
 theorem input_spec (name : String) (w : Nat) :
-    Spec (input name w) (fun r F v => F.Input v name r) := by
-  refine Spec.ofRun fun s hs => ?_
+    ChipSpec (input name w) (fun r F v => F.Input v name r) := by
+  refine ChipSpec.ofRun fun s hs => ?_
   rw [run_input]
   refine ⟨⟨⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩,
     fun h => ⟨by simp [h.1], by simp [h.2]⟩⟩, fun F v hG hR _ => ?_⟩
@@ -338,8 +340,9 @@ theorem input_spec (name : String) (w : Nat) :
 
 /-- `n` inputs named `name_0` onward. -/
 theorem inputs_spec (name : String) (n w : Nat) :
-    Spec (inputs name n w) (fun r F v => ∀ i : Fin n, F.Input v (name ++ "_" ++ toString i.val) r[i]) :=
-  Spec.ofFnM fun _ => input_spec _ w
+    ChipSpec (inputs name n w)
+      (fun r F v => ∀ i : Fin n, F.Input v (name ++ "_" ++ toString i.val) r[i]) :=
+  ChipSpec.ofFnM fun _ => input_spec _ w
 
 theorem run_and (x y : Vec w) (s : BuildState) :
     (and x y).run s =
@@ -353,9 +356,9 @@ theorem run_and (x y : Vec w) (s : BuildState) :
 
 /-- `and x y` commits a vector that the constraint makes `x ∧ y` bit by bit. -/
 theorem and_spec (x y : Vec w) :
-    Spec (and x y)
+    ChipSpec (and x y)
       (fun r F v => ∀ i < w, F.val v r.expr i = (F.val v x.expr i && F.val v y.expr i)) := by
-  refine Spec.ofRun fun s hs => ?_
+  refine ChipSpec.ofRun fun s hs => ?_
   rw [run_and]
   refine ⟨⟨⟨[_], rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩,
     fun h => ⟨by simp [h.1], by simp [h.2]⟩⟩, fun F v hG _ hS i hi => ?_⟩
@@ -372,8 +375,8 @@ theorem run_assertZero (d : Vec w) (s : BuildState) :
 
 /-- `assertZero d` makes every bit of `d` below its width zero. -/
 theorem assertZero_spec (d : Vec w) :
-    Spec (assertZero d) (fun _ F v => ∀ i < w, F.val v d.expr i = false) := by
-  refine Spec.ofRun fun s hs => ?_
+    ChipSpec (assertZero d) (fun _ F v => ∀ i < w, F.val v d.expr i = false) := by
+  refine ChipSpec.ofRun fun s hs => ?_
   rw [run_assertZero]
   refine ⟨⟨⟨[_, _], rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩,
     fun h => ⟨by simp [h.1], h.2⟩⟩, fun F v hG hR hS i hi => ?_⟩
@@ -416,8 +419,8 @@ theorem run_output_new (name : String) (value : Vec w) (s : BuildState)
 
 /-- `output name value` names a committed vector equal to `value` below its width. -/
 theorem output_spec (name : String) (value : Vec w) :
-    Spec (output name value) (fun _ F v => F.Output v name value) := by
-  refine Spec.ofRun fun s hs => ?_
+    ChipSpec (output name value) (fun _ F v => F.Output v name value) := by
+  refine ChipSpec.ofRun fun s hs => ?_
   cases hc : committedId? s value with
   | some id =>
     -- `value` is committed vector `id` already.
@@ -483,9 +486,9 @@ theorem run_pushAdditionRows {w : Nat} (x y sum : Vec w) (s : BuildState) :
 
 /-- If the addition rows of `sum = x + y` hold, `sum` is the sum. -/
 theorem pushAdditionRows_spec {w : Nat} (x y sum : Vec w) (hw : 2 ≤ w) :
-    Spec (pushAdditionRows x y sum)
+    ChipSpec (pushAdditionRows x y sum)
       (fun _ F v => ∀ i < w, F.val v sum.expr i = (F.word v x + F.word v y).getLsbD i) := by
-  refine Spec.ofRun fun s hs => ?_
+  refine ChipSpec.ofRun fun s hs => ?_
   rw [run_pushAdditionRows]
   refine ⟨⟨⟨_, rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, fun h => ⟨by simp [h.1], h.2⟩⟩,
     fun F v hG hR hS => ?_⟩
@@ -592,22 +595,22 @@ theorem toWord_ofNat (w c : Nat) : toWord w (fun i => c.testBit i) = BitVec.ofNa
 
 /-- `wrappingAdd x y` is `x + y` modulo `2 ^ w`. -/
 theorem wrappingAdd_spec {w : Nat} (x y : Vec w) (hw : 2 ≤ w) :
-    Spec (wrappingAdd x y) (fun r F v => F.word v r = F.word v x + F.word v y) := by
+    ChipSpec (wrappingAdd x y) (fun r F v => F.word v r = F.word v x + F.word v y) := by
   refine Logic.Spec.intro fun s wf _ => ?_
-  refine Spec.step (addCommitted_spec _) wf fun sum s wf => ?_
-  refine Spec.step (pushAdditionRows_spec x y sum hw) wf fun _ s wf => ?_
-  exact Spec.done wf fun _ _ _ hadd => toWord_of_bits hadd
+  refine ChipSpec.step (addCommitted_spec _) wf fun sum s wf => ?_
+  refine ChipSpec.step (pushAdditionRows_spec x y sum hw) wf fun _ s wf => ?_
+  exact ChipSpec.done wf fun _ _ _ hadd => toWord_of_bits hadd
 
 /-- `wrappingAddXor x y mask` is `x + y` and `(x + y) ⊕ mask` modulo `2 ^ w`. -/
 theorem wrappingAddXor_spec {w : Nat} (x y mask : Vec w) (hw : 2 ≤ w) :
-    Spec (wrappingAddXor x y mask)
+    ChipSpec (wrappingAddXor x y mask)
       (fun r F v => F.word v r.1 = F.word v x + F.word v y ∧
         F.word v r.2 = (F.word v x + F.word v y) ^^^ F.word v mask) := by
   refine Logic.Spec.intro fun s wf _ => ?_
-  refine Spec.step (addCommitted_spec _) wf fun stored s wf => ?_
-  refine Spec.step (xor_spec stored mask) wf fun sum s wf => ?_
-  refine Spec.step (pushAdditionRows_spec x y sum hw) wf fun _ s wf => ?_
-  refine Spec.done wf fun F v _ hsum hadd => ?_
+  refine ChipSpec.step (addCommitted_spec _) wf fun stored s wf => ?_
+  refine ChipSpec.step (xor_spec stored mask) wf fun sum s wf => ?_
+  refine ChipSpec.step (pushAdditionRows_spec x y sum hw) wf fun _ s wf => ?_
+  refine ChipSpec.done wf fun F v _ hsum hadd => ?_
   have e := toWord_of_bits hadd
   refine ⟨e, ?_⟩
   -- The sum is the stored vector XOR the mask, so the stored vector is the sum XOR it.

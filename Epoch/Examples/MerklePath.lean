@@ -1,6 +1,6 @@
 import Epoch.Gadgets.Blake3
 import Epoch.Arithmetization.Lowering
-import Epoch.Transaction.Tree
+import Epoch.Spec.Transaction.Tree
 
 /-!
 # A Merkle path as a statement
@@ -92,9 +92,9 @@ def posOf : List Bool → Nat
   | b :: bs => b.toNat + 2 * posOf bs
 
 open Transaction in
-/-- The statement: the root above the leaf, at the position its bits give, with its path, is
-`root`. -/
-def Spec (n : Nat) (root : Digest) (w : PathWitness n) : Prop :=
+/-- The relation the statement proves: the root above the leaf, at the position its bits give,
+with its path, is `root`. -/
+def Relation (n : Nat) (root : Digest) (w : PathWitness n) : Prop :=
   merkleRoot w.leaf (posOf w.bits.toList) w.sib.toList = root
 
 /-! ## The reduction

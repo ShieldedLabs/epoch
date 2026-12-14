@@ -59,7 +59,8 @@ from `s`, and with the result satisfies `R`; and in every state `F` it grows int
 an assignment `e`, `φ` of the result holds, assuming the facts `Γ` of the steps proved so far. -/
 def Post (s : σ) (R : α → σ → Prop) (Γ : List (σ → ε → Prop)) (φ : α → σ → ε → Prop)
     (p : α × σ) : Prop :=
-  L.WF p.2 ∧ L.Grows s p.2 ∧ R p.1 p.2 ∧ ∀ F e, L.Grows p.2 F → L.Holds F e → Assuming Γ F e (φ p.1 F e)
+  L.WF p.2 ∧ L.Grows s p.2 ∧ R p.1 p.2 ∧
+    ∀ F e, L.Grows p.2 F → L.Holds F e → Assuming Γ F e (φ p.1 F e)
 
 variable {L}
 

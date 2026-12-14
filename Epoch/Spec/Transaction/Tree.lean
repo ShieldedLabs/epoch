@@ -1,4 +1,4 @@
-import Epoch.Blake3
+import Epoch.Spec.Blake3
 
 /-!
 # Note commitment tree

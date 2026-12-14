@@ -1,4 +1,4 @@
-import Epoch.Blake3
+import Epoch.Spec.Blake3
 import Epoch.Arithmetization.Builder
 import Epoch.Arithmetization.Statement
 

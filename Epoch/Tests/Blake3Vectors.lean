@@ -1,9 +1,9 @@
-import Epoch.Blake3
+import Epoch.Spec.Blake3
 
 /-!
 # BLAKE3 test vectors
 
-The spec in `Epoch/Blake3.lean` against BLAKE3's published test vectors: input byte `i` is
+The spec in `Epoch/Spec/Blake3.lean` against BLAKE3's published test vectors: input byte `i` is
 `i mod 251`, and the key is `"whats the Elvish word for friend"`. These are tests of the
 specification, run by compiled evaluation, not proofs.
 -/

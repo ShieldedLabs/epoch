@@ -6,10 +6,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## The chain
 
-1. **Specification.** The statement is written in Lean, independently of any circuit. For
-   example, `Epoch/Transaction/Tree.lean` defines `merkleRoot`, and `Epoch/Blake3.lean` defines
-   BLAKE3. The BLAKE3 definition is tested against the published test vectors in
-   `Epoch/Tests/Blake3Vectors.lean`.
+1. **Specification.** The statement is written in Lean, independently of any circuit, in
+   `Epoch/Spec`: for example, `Spec/Transaction/Tree.lean` defines `merkleRoot`, and
+   `Spec/Blake3.lean` defines BLAKE3. The BLAKE3 definition is tested against the published test
+   vectors in `Epoch/Tests/Blake3Vectors.lean`.
 2. **Circuit to specification (proved).** The circuit is a statement program in Lean, which
    mirrors the Rust one operation for operation, and the `ChipSystem` `C` it lowers to, as
    defined in `Epoch/R1CS.lean`. The proof has three layers, each proved once and reused:
@@ -119,8 +119,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## Conventions for extending it
 
-- **A proof walks its program.** `Logic.Spec.intro`, then one `Logic.step` (`Spec.step` for a
-  chip) per part of the program that has a specification, then `Logic.done` or `Logic.last`. The
+- **A proof walks its program.** `Logic.Spec.intro`, then one `Logic.step` (`ChipSpec.step` for
+  a chip) per part of the program that has a specification, then `Logic.done` or `Logic.last`. The
   end receives every step's fact in program order, so adding a line to a program adds one step
   and one name to its proof. Loops use `Logic.foldlM` and `Logic.ofFnM`.
 - **Widths are types.** Chip vectors are `Vec w` and statement values are `Value w`; neither

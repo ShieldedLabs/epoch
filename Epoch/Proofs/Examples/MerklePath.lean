@@ -126,7 +126,7 @@ theorem publicWords_eq (n : Nat) {C : ChipSystem} (hC : (statement n).lower = so
 lowers to, every witness that satisfies `C` on the public input of `root` decodes to a leaf,
 position and path whose Merkle root, as the transaction statement defines it, is `root`. -/
 theorem sound (n : Nat) (C : ChipSystem) (hC : (statement n).lower = some C) :
-    (reduction n C).Sound (Spec n) := by
+    (reduction n C).Sound (Relation n) := by
   intro root (W : R1CS.Witness C.wordLog) hsat
   refine ⟨extract n C (encodePublic C root) W, rfl, ?_⟩
   obtain ⟨hchips, hcopies, -⟩ := Statement.lower_sound _ hC (encodePublic C root) W hsat
@@ -161,7 +161,7 @@ theorem encodePublic_rootOf (n : Nat) (C : ChipSystem) (hC : (statement n).lower
 
 /-- The statement's note commitment tree has depth 32. -/
 theorem sound_depth32 (C : ChipSystem) (hC : (statement 32).lower = some C) :
-    (reduction 32 C).Sound (Spec 32) :=
+    (reduction 32 C).Sound (Relation 32) :=
   sound 32 C hC
 
 end Examples.MerklePath
