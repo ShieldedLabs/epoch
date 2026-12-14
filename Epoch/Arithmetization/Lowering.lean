@@ -345,4 +345,15 @@ def publicWord (w : Nat) (C : ChipSystem) (pub : PublicInput C.publicWords) (j :
     BitVec w :=
   if h : j < C.publicWords then (pub ⟨j, h⟩).setWidth w else 0
 
+/-- The public input holding `w`-bit words `xs`, one per public word, zero-extended; any later
+public words are zero. -/
+def encodeWords {w n : Nat} (C : ChipSystem) (xs : Vector (BitVec w) n) :
+    PublicInput C.publicWords :=
+  fun j => if h : j.val < n then xs[j.val].setWidth 64 else 0
+
+/-- The first `n` public words of `pub`, as `w`-bit words. -/
+def decodeWords (w n : Nat) (C : ChipSystem) (pub : PublicInput C.publicWords) :
+    Vector (BitVec w) n :=
+  Vector.ofFn fun j => publicWord w C pub j
+
 end Arithmetization

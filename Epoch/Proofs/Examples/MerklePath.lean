@@ -149,30 +149,14 @@ theorem sound (n : Nat) (C : ChipSystem) (hC : (statement n).lower = some C) :
   rw [show (extract n C (encodePublic C root) W).leaf =
     wordsOf (built n) (vectorBits (statement n) C W) (publicBits C (encodePublic C root))
       (handles n).leaf from rfl, ← hk']
-  simp [publicBits, hpw, hk, encodePublic, hrow, List.getD_eq_getElem?_getD]
-  intro _; omega
+  simp [publicBits, hpw, hk, encodePublic, encodeWords, hrow, show row < 64 by omega]
 
 /-- **A root has one public input.** Every public input on which a chip system the statement
 lowers to is satisfiable is the encoding of the root it states. -/
 theorem encodePublic_rootOf (n : Nat) (C : ChipSystem) (hC : (statement n).lower = some C)
     (pub : PublicInput C.publicWords) (W : R1CS.Witness C.wordLog) (hsat : C.Satisfies pub W) :
-    encodePublic C (rootOf C pub) = pub := by
-  have hpw := publicWords_eq n hC
-  funext j
-  have hj : j.val < 8 := hpw ▸ j.isLt
-  apply BitVec.eq_of_getLsbD_eq; intro i hi
-  by_cases hlo : i < 32
-  · simp [encodePublic, rootOf, publicWord, hj, hlo, List.getD_eq_getElem?_getD]
-    intro _; omega
-  · have hw : (statement n).publicWidths[j.val]! = 32 := by
-      have := congrArg (·[j.val]?) (program_spec n).2.1
-      change (built n).publicWidths.toList[j.val]? = _ at this
-      simp only [Array.getElem?_toList, List.getElem?_replicate, hj, ↓reduceIte] at this
-      rw [getElem!_pos _ _ (by show j.val < (built n).publicWidths.size; simpa using
-        (Array.getElem?_eq_some_iff.mp this).1)]
-      exact Option.some.inj ((Array.getElem?_eq_getElem _).symm.trans this)
-    rw [Statement.publicInput_canonical _ hC pub W hsat j i (by rw [hw]; omega)]
-    simp [encodePublic, BitVec.getLsbD_of_ge _ i (by omega : 32 ≤ i)]
+    encodePublic C (rootOf C pub) = pub :=
+  Statement.encodeWords_decodeWords _ hC (program_spec n).2.1 pub W hsat
 
 /-- The statement's note commitment tree has depth 32. -/
 theorem sound_depth32 (C : ChipSystem) (hC : (statement 32).lower = some C) :

@@ -34,7 +34,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
    For the Merkle path, `Examples.MerklePath.sound` is `Reduction.Sound` (`Epoch/R1CS.lean`), for
    every depth and every `C` the statement lowers to, and `encodePublic_rootOf` says each public
-   input `C` accepts is the encoding of the root it states. No proof evaluates a statement, so their
+   input `C` accepts is the encoding of the root it states, by the round trip proved once for
+   every statement whose public values are words of one width
+   (`Statement.encodeWords_decodeWords`). No proof evaluates a statement, so their
    cost does not grow with the number of invocations. The kernel does evaluate each chip once, to
    check it is well formed and its interface is as calls bind it, so that cost grows with the
    chip's size; chips are fixed size. All of this is kernel-checked and uses only the standard

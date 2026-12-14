@@ -99,12 +99,12 @@ encoding lays it out. Its private witness is what the program's handles hold. -/
 open Transaction in
 /-- The public input of root `root` to system `C`: word `j` in public word `j`. -/
 def encodePublic (C : ChipSystem) (root : Digest) : PublicInput C.publicWords :=
-  fun j => (root.toList.getD j.val 0).setWidth 64
+  encodeWords C root
 
 open Transaction in
 /-- The root public input `pub` states: the low 32 bits of each of the first 8 public words. -/
 def rootOf (C : ChipSystem) (pub : PublicInput C.publicWords) : Digest :=
-  Vector.ofFn fun j : Fin 8 => publicWord 32 C pub j
+  decodeWords 32 8 C pub
 
 /-- The private witness that witness `W` of `C`, on public input `pub`, holds: the values of the
 program's handles. -/

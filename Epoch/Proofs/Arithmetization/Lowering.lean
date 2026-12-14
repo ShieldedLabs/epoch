@@ -698,4 +698,28 @@ theorem Statement.publicInput_canonical (S : Statement) {C : ChipSystem} (hC : S
     simpa [publicBits, j.isLt] using this
   · exact BitVec.getLsbD_of_ge _ _ (by omega)
 
+/-- **Decoding a satisfiable public input and encoding it again gives it back**, for a statement
+whose public values are `n` words of `w` bits. So each such statement's public input is the
+encoding of the words it states. -/
+theorem Statement.encodeWords_decodeWords (S : Statement) {C : ChipSystem} (hC : S.lower = some C)
+    {w n : Nat} (hw : S.publicWidths.toList = List.replicate n w)
+    (pub : PublicInput C.publicWords) (W : Witness C.wordLog) (hsat : C.Satisfies pub W) :
+    encodeWords C (decodeWords w n C pub) = pub := by
+  have hn : C.publicWords = n := by
+    rw [Statement.lower_publicWords S hC, ← Array.length_toList, hw, List.length_replicate]
+  funext j
+  have hj : j.val < n := hn ▸ j.isLt
+  have hwj : S.publicWidths[j.val]! = w := by
+    have := congrArg (fun l : List Nat => l[j.val]?) hw
+    simp only [Array.getElem?_toList, List.getElem?_replicate, hj, ↓reduceIte] at this
+    rw [getElem!_pos S.publicWidths j.val (Array.getElem?_eq_some_iff.mp this).1]
+    exact Option.some.inj ((Array.getElem?_eq_getElem _).symm.trans this)
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [encodeWords, decodeWords, publicWord, hj, j.isLt, ↓reduceDIte, Vector.getElem_ofFn,
+    BitVec.getLsbD_setWidth]
+  by_cases hiw : i < w
+  · simp [hiw, hi]
+  · rw [Statement.publicInput_canonical S hC pub W hsat j i (by rw [hwj]; omega)]
+    simp [hiw]
+
 end Arithmetization
