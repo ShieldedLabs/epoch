@@ -32,9 +32,8 @@ theorem testBit_posOf : ∀ (bs : List Bool) (l : Nat) (h : l < bs.length),
         cases b <;> simp [posOf] <;> omega]
       exact ih l (by simpa using h)
 
-theorem wordsOf_nodeKey (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (l : Nat) :
-    wordsOf F vec pubBits (nodeKey l) = domainKey (nodeDomain l) := by
+theorem wordsOf_nodeKey (F : StatementBuilder) (e : Assignment) (l : Nat) :
+    wordsOf F e (nodeKey l) = domainKey (nodeDomain l) := by
   apply Vector.ext; intro k hk
   simp [wordsOf, nodeKey, wordOf_constant]
 
@@ -43,7 +42,7 @@ theorem wordsOf_nodeKey (F : StatementBuilder) (vec : InvocationVector → Bits)
 /-- One layer's private inputs keep the frame. -/
 theorem layerInputs_spec (blake3 : Nat) (P : Array Nat) :
     StatementSpec (Frame blake3 P) layerInputs (fun _ _ t => Frame blake3 P t)
-      (fun _ _ _ _ => True) := by
+      (fun _ _ _ => True) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold layerInputs
   refine Logic.step (privateInputs_spec _ 32 8) wf hF fun _ t wf g ⟨_, _, hp⟩ => ?_
@@ -60,11 +59,11 @@ theorem body_spec (n blake3 : Nat) (P : Array Nat) :
     StatementSpec (Frame blake3 P) (body n blake3)
       (fun _ h t => h.root = (List.range 8).map (P.size + ·) ∧
         t.publicWidths.toList = P.toList ++ List.replicate 8 32)
-      (fun h F vec pubBits => ∀ pos : Nat,
-        (∀ l (hl : l < n), pos.testBit l = F.eval vec pubBits h.path[l].2.expr 0) →
-        ∀ k : Fin 8, ∀ row < 32, pubBits (h.root.getD k 0) row =
-          (merkleRoot (wordsOf F vec pubBits h.leaf) pos
-            (h.path.toList.map fun layer => wordsOf F vec pubBits layer.1))[k].getLsbD row) := by
+      (fun h F e => ∀ pos : Nat,
+        (∀ l (hl : l < n), pos.testBit l = F.eval e h.path[l].2.expr 0) →
+        ∀ k : Fin 8, ∀ row < 32, e.pubBits (h.root.getD k 0) row =
+          (merkleRoot (wordsOf F e h.leaf) pos
+            (h.path.toList.map fun layer => wordsOf F e layer.1))[k].getLsbD row) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold body
   refine Logic.step (privateInputs_spec _ 32 8) wf hF fun leaf t wf g ⟨_, _, hp⟩ => ?_
@@ -74,12 +73,11 @@ theorem body_spec (n blake3 : Nat) (P : Array Nat) :
   refine Logic.step (merkleRoot_spec blake3 P _ leaf path) wf hF fun root t wf _ hF => ?_
   refine Logic.step (publicOutput_spec (fun _ => True) root.toList) wf trivial
     fun ids t wf _ ⟨hids, hp, _, _⟩ => ?_
-  refine Logic.done wf ⟨by rw [hids, hF.2]; simp, by rw [hp, hF.2]; simp⟩
-    fun F ⟨vec, pubBits⟩ _ _ _ _ hroot hpub pos hpos k row hrow => ?_
+  refine Logic.done wf ⟨by rw [hids, hF.2]; simp, by rw [hp, hF.2]; simp⟩ ?_
+  intro_facts F e _ _ _ _ hroot hpub pos hpos k row hrow
   have hk : k.val < ids.length := by rw [hids]; simp
   have hr := hroot pos fun l hl => ⟨by simp [wordsOf_nodeKey], hpos l hl⟩
   have hp := hpub k hk (by simp) row (by omega) hrow
-  simp only at hr hp ⊢
   rw [← hr, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk, Option.getD_some, hp]
   simp [wordsOf, wordOf, hrow]
 
@@ -100,20 +98,20 @@ theorem run_program (n : Nat) : (body n 0).run afterNew = (program n).run {} := 
 /-- The program's facts, in the statement it builds. -/
 theorem program_spec (n : Nat) :
     (handles n).root = List.range 8 ∧ (built n).publicWidths.toList = List.replicate 8 32 ∧
-      ∀ vec pubBits, (built n).Holds vec pubBits → ∀ pos : Nat,
+      ∀ e, (built n).Holds e → ∀ pos : Nat,
         (∀ l (hl : l < n),
-          pos.testBit l = (built n).eval vec pubBits (handles n).path[l].2.expr 0) →
-        ∀ k : Fin 8, ∀ row < 32, pubBits k row =
-          (merkleRoot (wordsOf (built n) vec pubBits (handles n).leaf) pos
+          pos.testBit l = (built n).eval e (handles n).path[l].2.expr 0) →
+        ∀ k : Fin 8, ∀ row < 32, e.pubBits k row =
+          (merkleRoot (wordsOf (built n) e (handles n).leaf) pos
             ((handles n).path.toList.map fun layer =>
-              wordsOf (built n) vec pubBits layer.1))[k].getLsbD row := by
+              wordsOf (built n) e layer.1))[k].getLsbD row := by
   obtain ⟨-, -, ⟨hroot, hwidths⟩, sem⟩ := body_spec n 0 #[] afterNew afterNew_wf afterNew_frame
   rw [run_program] at hroot hwidths sem
   rw [← handles_eq] at hroot sem
   rw [← built_eq] at hwidths sem
   have hroot' : (handles n).root = List.range 8 := by rw [hroot]; simp
-  refine ⟨hroot', by simpa using hwidths, fun vec pubBits hH pos hpos k row hrow => ?_⟩
-  have := sem (built n) (vec, pubBits) (StatementBuilder.Grows.refl _) hH pos hpos k row hrow
+  refine ⟨hroot', by simpa using hwidths, fun e hH pos hpos k row hrow => ?_⟩
+  have := sem (built n) e (StatementBuilder.Grows.refl _) hH pos hpos k row hrow
   rwa [hroot', List.getD_eq_getElem?_getD, List.getElem?_range k.isLt, Option.getD_some] at this
 
 theorem publicWords_eq (n : Nat) {C : ChipSystem} (hC : (statement n).lower = some C) :
@@ -131,26 +129,25 @@ theorem sound (n : Nat) (C : ChipSystem) (hC : (statement n).lower = some C) :
   refine ⟨extract n C (encodePublic C root) W, rfl, ?_⟩
   obtain ⟨hchips, hcopies, -⟩ := Statement.lower_sound _ hC (encodePublic C root) W hsat
   have hpw := publicWords_eq n hC
-  have hfold := (program_spec n).2.2 _ _ ⟨hchips, hcopies⟩
+  -- The assignment the witness gives.
+  let e : Assignment := ⟨vectorBits (statement n) C W, publicBits C (encodePublic C root)⟩
+  have hfold := (program_spec n).2.2 e ⟨hchips, hcopies⟩
     (posOf (extract n C (encodePublic C root) W).bits.toList) fun l hl => by
       rw [testBit_posOf _ _ (by simpa using hl)]
-      simp [extract]
+      simp [extract, e]
   -- The extracted leaf and siblings are the handles' words.
   have hsib : (extract n C (encodePublic C root) W).sib.toList =
-      (handles n).path.toList.map fun layer =>
-        wordsOf (built n) (vectorBits (statement n) C W) (publicBits C (encodePublic C root))
-          layer.1 :=
-    List.ext_getElem (by simp) fun l _ _ => by simp [extract, wordsOf]
+      (handles n).path.toList.map fun layer => wordsOf (built n) e layer.1 :=
+    List.ext_getElem (by simp) fun l _ _ => by simp [extract, wordsOf, e]
   show Transaction.merkleRoot (extract n C (encodePublic C root) W).leaf _ _ = root
   rw [hsib]
   apply Vector.ext; intro k hk
   apply BitVec.eq_of_getLsbD_eq; intro row hrow
   have hk' := hfold ⟨k, hk⟩ row hrow
   simp only [Fin.getElem_fin] at hk'
-  rw [show (extract n C (encodePublic C root) W).leaf =
-    wordsOf (built n) (vectorBits (statement n) C W) (publicBits C (encodePublic C root))
-      (handles n).leaf from rfl, ← hk']
-  simp [publicBits, hpw, hk, encodePublic, encodeWords, hrow, show row < 64 by omega]
+  rw [show (extract n C (encodePublic C root) W).leaf = wordsOf (built n) e (handles n).leaf
+    from rfl, ← hk']
+  simp [e, publicBits, hpw, hk, encodePublic, encodeWords, hrow, show row < 64 by omega]
 
 /-- **A root has one public input.** Every public input on which a chip system the statement
 lowers to is satisfiable is the encoding of the root it states. -/

@@ -263,9 +263,8 @@ theorem termsAt_copyConstraint (vec : InvocationVector → Bits) (pubBits : Nat 
       simp [Placement.bitAt, groundVal]
 
 /-- Reading a private input where it lives keeps its bits. -/
-theorem groundVal_resolveOrigin (s : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (origin : Origin) :
-    groundVal vec pubBits (s.resolveOrigin origin) = s.val vec pubBits origin := by
+theorem groundVal_resolveOrigin (s : StatementBuilder) (e : Assignment) (origin : Origin) :
+    groundVal e.vec e.pubBits (s.resolveOrigin origin) = s.val e origin := by
   cases origin with
   | invocation v => rfl
   | publicValue id => rfl
@@ -274,13 +273,12 @@ theorem groundVal_resolveOrigin (s : StatementBuilder) (vec : InvocationVector �
     cases s.home? id <;> rfl
 
 /-- Reading each private input where it lives keeps an expression's terms' value. -/
-theorem termsAt_resolve (s : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (e : LinearExpression) (row : Nat) :
-    termsAt (groundVal vec pubBits) (s.resolve e).terms row =
-      termsAt (s.val vec pubBits) e.terms row := by
+theorem termsAt_resolve (s : StatementBuilder) (e : Assignment) (x : LinearExpression)
+    (row : Nat) :
+    termsAt (groundVal e.vec e.pubBits) (s.resolve x).terms row = termsAt (s.val e) x.terms row := by
   simp only [StatementBuilder.resolve]
   rw [termsAt_normalize]
-  induction e.terms with
+  induction x.terms with
   | nil => rfl
   | cons p ps ih =>
     rw [List.map_cons, termsAt_cons, termsAt_cons, ih]
@@ -291,38 +289,37 @@ theorem bitAt_whole {S : Type} (val : S → Bits) (source : S) (width row : Nat)
     (Placement.whole source width).bitAt val row = (decide (row < width) && val source row) := by
   simp [Placement.whole, Placement.bitAt]
 
-/-- The copy constraint equating `target` with `e` makes them equal, below the width and the
+/-- The copy constraint equating `target` with `x` makes them equal, below the width and the
 64 rows. -/
-theorem equate_holds (s : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (e : LinearExpression) (target : Origin) (width : Nat)
-    (h : (s.equate e target width).Holds vec pubBits) {row : Nat} (h64 : row < 64)
-    (hw : row < width) :
-    groundVal vec pubBits target row = e.eval (s.val vec pubBits) row := by
+theorem equate_holds (s : StatementBuilder) (e : Assignment) (x : LinearExpression)
+    (target : Origin) (width : Nat) (h : (s.equate x target width).Holds e.vec e.pubBits)
+    {row : Nat} (h64 : row < 64) (hw : row < width) :
+    groundVal e.vec e.pubBits target row = x.eval (s.val e) row := by
   have hrow := h row h64
   simp only [StatementBuilder.equate] at hrow
-  have hsplit := termsAt_copyConstraint vec pubBits
-    (normalize ((s.resolve e).terms ++ [Placement.whole target width])) (s.resolve e).constant row
+  have hsplit := termsAt_copyConstraint e.vec e.pubBits
+    (normalize ((s.resolve x).terms ++ [Placement.whole target width])) (s.resolve x).constant row
   rw [termsAt_normalize, termsAt_append, termsAt_resolve, termsAt_cons, termsAt_nil, bitAt_whole,
     hrow] at hsplit
   simp only [copyConstraint, StatementBuilder.resolve, hw, decide_true, Bool.true_and,
     Bool.xor_false, Bool.xor_assoc, Bool.xor_self] at hsplit
   simp only [LinearExpression.eval, ← hsplit]
-  cases termsAt (s.val vec pubBits) e.terms row <;> simp
+  cases termsAt (s.val e) x.terms row <;> simp
 
 /-! ## What `finish` says -/
 
 /-- If the finished statement's copy constraints hold, each call input fed by an expression
 equals it, below its width. -/
-theorem finish_call (s : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (h : ∀ c ∈ s.finish.copyConstraints, c.Holds vec pubBits)
+theorem finish_call (s : StatementBuilder) (e : Assignment)
+    (h : ∀ c ∈ s.finish.copyConstraints, c.Holds e.vec e.pubBits)
     {region invocation : Nat} (hmem : (region, invocation) ∈ s.invocationOrder.toList)
     {named : NamedVector} {i : Nat} (hni : (named, i) ∈ (s.regions[region]!).chip.inputs.zipIdx)
-    {e : LinearExpression}
+    {x : LinearExpression}
     (hsrc : (s.regions[region]!).inputSources[invocation * (s.regions[region]!).chip.inputs.length
-      + i]! = .expression e)
+      + i]! = .expression x)
     {row : Nat} (h64 : row < 64) (hw : row < (s.regions[region]!).chip.committedWidth named.id) :
-    vec ⟨region, invocation, named.id⟩ row = e.eval (s.val vec pubBits) row := by
-  refine equate_holds s vec pubBits e (.invocation ⟨region, invocation, named.id⟩) _ (h _ ?_) h64 hw
+    e.vec ⟨region, invocation, named.id⟩ row = x.eval (s.val e) row := by
+  refine equate_holds s e x (.invocation ⟨region, invocation, named.id⟩) _ (h _ ?_) h64 hw
   simp only [StatementBuilder.finish]
   refine List.mem_append_left _ (List.mem_flatMap.mpr ⟨(region, invocation), hmem, ?_⟩)
   simp only [StatementBuilder.callConstraints]
@@ -330,14 +327,14 @@ theorem finish_call (s : StatementBuilder) (vec : InvocationVector → Bits)
 
 /-- If the finished statement's copy constraints hold, each public output equals its value,
 below its width. -/
-theorem finish_publicOutput (s : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (h : ∀ c ∈ s.finish.copyConstraints, c.Holds vec pubBits)
-    {id : Nat} {e : LinearExpression} (hmem : (id, e) ∈ s.publicOutputs.toList)
-    {row : Nat} (h64 : row < 64) (hw : row < e.width) :
-    pubBits id row = e.eval (s.val vec pubBits) row := by
-  refine equate_holds s vec pubBits e (.publicValue id) _ (h _ ?_) h64 hw
+theorem finish_publicOutput (s : StatementBuilder) (e : Assignment)
+    (h : ∀ c ∈ s.finish.copyConstraints, c.Holds e.vec e.pubBits)
+    {id : Nat} {x : LinearExpression} (hmem : (id, x) ∈ s.publicOutputs.toList)
+    {row : Nat} (h64 : row < 64) (hw : row < x.width) :
+    e.pubBits id row = x.eval (s.val e) row := by
+  refine equate_holds s e x (.publicValue id) _ (h _ ?_) h64 hw
   simp only [StatementBuilder.finish]
-  exact List.mem_append_right _ (List.mem_map.mpr ⟨(id, e), hmem, rfl⟩)
+  exact List.mem_append_right _ (List.mem_map.mpr ⟨(id, x), hmem, rfl⟩)
 
 /-! ## Statement states -/
 
@@ -347,13 +344,12 @@ def StatementBuilder.WF (s : StatementBuilder) : Prop :=
   ∀ r < s.regions.size, (s.regions[r]!).inputSources.size =
     (s.regions[r]!).invocations * (s.regions[r]!).chip.inputs.length
 
-/-- The statement `F` finishes as holds on invocation vectors `vec` and public values `pubBits`:
-every invocation's chip constraints, and every copy constraint. -/
-def StatementBuilder.Holds (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) : Prop :=
+/-- The statement `F` finishes as holds under assignment `e`: every invocation's chip
+constraints, and every copy constraint. -/
+def StatementBuilder.Holds (F : StatementBuilder) (e : Assignment) : Prop :=
   (∀ r inv, r < F.regions.size → inv < (F.regions[r]!).invocations →
-    (F.regions[r]!).chip.Holds fun id => vec ⟨r, inv, id⟩) ∧
-  ∀ c ∈ F.finish.copyConstraints, c.Holds vec pubBits
+    (F.regions[r]!).chip.Holds fun id => e.vec ⟨r, inv, id⟩) ∧
+  ∀ c ∈ F.finish.copyConstraints, c.Holds e.vec e.pubBits
 
 /-- `t` extends `s`: it keeps each region's chip, invocations and input sources, each public
 output, each private input's home, and the call order, adding only after them. -/
@@ -391,49 +387,43 @@ theorem StatementBuilder.HasRegion.grow {region : Nat} {chip : Chip} {s t : Stat
 /-! ## Values as words -/
 
 /-- The `w`-bit word a value holds, in a finished statement. -/
-abbrev wordOf {w : Nat} (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (v : Value w) : BitVec w :=
-  toWord w (F.eval vec pubBits v.expr)
+abbrev wordOf {w : Nat} (F : StatementBuilder) (e : Assignment) (v : Value w) : BitVec w :=
+  toWord w (F.eval e v.expr)
 
 /-- The words of a vector of values. -/
-abbrev wordsOf {w n : Nat} (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (v : Vector (Value w) n) : Vector (BitVec w) n :=
-  Vector.ofFn fun k => wordOf F vec pubBits v[k]
+abbrev wordsOf {w n : Nat} (F : StatementBuilder) (e : Assignment) (v : Vector (Value w) n) :
+    Vector (BitVec w) n :=
+  Vector.ofFn fun k => wordOf F e v[k]
 
-theorem eval_whole (F : StatementBuilder) (vec : InvocationVector → Bits) (pubBits : Nat → Bits)
-    (w : Nat) (o : Origin) {row : Nat} (h : row < w) :
-    F.eval vec pubBits (.whole w o) row = F.val vec pubBits o row := by
+theorem eval_whole (F : StatementBuilder) (e : Assignment) (w : Nat) (o : Origin) {row : Nat}
+    (h : row < w) : F.eval e (.whole w o) row = F.val e o row := by
   simp [LinearExpression.eval, LinearExpression.whole, bitAt_whole, h]
 
-theorem eval_constant (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (w n row : Nat) :
-    F.eval vec pubBits (Value.constant w n).expr row = n.testBit row := by
+theorem eval_constant (F : StatementBuilder) (e : Assignment) (w n row : Nat) :
+    F.eval e (Value.constant w n).expr row = n.testBit row := by
   simp [LinearExpression.eval, Value.constant]
 
-theorem wordOf_constant (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (w n : Nat) :
-    wordOf F vec pubBits (Value.constant w n) = BitVec.ofNat w n := by
+theorem wordOf_constant (F : StatementBuilder) (e : Assignment) (w n : Nat) :
+    wordOf F e (Value.constant w n) = BitVec.ofNat w n := by
   apply BitVec.eq_of_getLsbD_eq; intro i hi
   rw [BitVec.getLsbD_ofNat]
   simp [wordOf, eval_constant, hi]
 
 /-! ## Specifications -/
 
-/-- The statement builder's states, as specifications see them: an assignment is the bits of the
-invocation vectors and of the public values. -/
-def statementLogic : Logic StatementBuilder ((InvocationVector → Bits) × (Nat → Bits)) where
+/-- The statement builder's states, as specifications see them, with assignments of bits. -/
+def statementLogic : Logic StatementBuilder Assignment where
   WF    := StatementBuilder.WF
   Grows := StatementBuilder.Grows
   refl  := StatementBuilder.Grows.refl
   trans := StatementBuilder.Grows.trans
-  Holds := fun F e => F.Holds e.1 e.2
+  Holds := StatementBuilder.Holds
 
-/-- A specification of statement program `prog` (see `Logic.Spec`), with its meaning `φ` stated
-on the invocation vectors' and public values' bits. -/
+/-- A specification of statement program `prog` (see `Logic.Spec`). -/
 abbrev StatementSpec {α : Type} (pre : StatementBuilder → Prop) (prog : StatementM α)
     (R : StatementBuilder → α → StatementBuilder → Prop)
-    (φ : α → StatementBuilder → (InvocationVector → Bits) → (Nat → Bits) → Prop) : Prop :=
-  statementLogic.Spec pre prog R fun r F e => φ r F e.1 e.2
+    (φ : α → StatementBuilder → Assignment → Prop) : Prop :=
+  statementLogic.Spec pre prog R φ
 
 theorem run_mapM_nil {α β : Type} (f : α → StatementM β) (s : StatementBuilder) :
     (([] : List α).mapM f).run s = ([], s) := rfl
@@ -468,7 +458,7 @@ theorem privateInput_spec (pre : StatementBuilder → Prop) (w : Nat) :
     StatementSpec pre (privateInput w)
       (fun s v t => v = .whole w (.privateInput s.privateInputs.size) ∧
         t.privateInputs.size = s.privateInputs.size + 1 ∧ t.publicWidths = s.publicWidths)
-      (fun _ _ _ _ => True) := by
+      (fun _ _ _ => True) := by
   intro s hs _
   rw [run_privateInput]
   exact ⟨hs, ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩,
@@ -480,7 +470,7 @@ theorem privateInputs_spec (pre : StatementBuilder → Prop) (w : Nat) :
     ∀ n, StatementSpec pre (privateInputs n w)
       (fun s v t => (∀ i : Fin n, v[i] = .whole w (.privateInput (s.privateInputs.size + i))) ∧
         t.privateInputs.size = s.privateInputs.size + n ∧ t.publicWidths = s.publicWidths)
-      (fun _ _ _ _ => True)
+      (fun _ _ _ => True)
   | 0 => by
     intro s hs _
     simp only [privateInputs, Vector.ofFnM_zero]
@@ -513,7 +503,7 @@ theorem addRegion_spec (pre : StatementBuilder → Prop) (name : String) (chip :
     StatementSpec pre (addRegion name chip)
       (fun s r t => r = s.regions.size ∧ t.HasRegion r chip ∧
         t.privateInputs = s.privateInputs ∧ t.publicWidths = s.publicWidths)
-      (fun _ _ _ _ => True) := by
+      (fun _ _ _ => True) := by
   intro s hs _
   rw [run_addRegion]
   refine ⟨fun r hr => ?_, ⟨by simp, fun r hr => ?_, List.prefix_refl _,
@@ -545,14 +535,14 @@ theorem publishOne_spec (pre : StatementBuilder → Prop) (value : LinearExpress
       (fun s id t => id = s.publicWidths.size ∧
         t.publicWidths = s.publicWidths.push value.width ∧ t.privateInputs = s.privateInputs ∧
         t.regions = s.regions)
-      (fun id F vec pubBits => ∀ row < 64, row < value.width →
-        pubBits id row = F.eval vec pubBits value row) := by
+      (fun id F e => ∀ row < 64, row < value.width →
+        e.pubBits id row = F.eval e value row) := by
   intro s hs _
   rw [run_publishOne]
   refine ⟨hs, ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩,
     by simp, fun _ _ h => h, List.prefix_refl _⟩, ⟨rfl, rfl, rfl, rfl⟩,
     fun F e hG hH row h64 hw => ?_⟩
-  refine finish_publicOutput F e.1 e.2 hH.2 ?_ h64 hw
+  refine finish_publicOutput F e hH.2 ?_ h64 hw
   obtain ⟨t, ht⟩ := hG.publicOutputs
   rw [← ht]
   simp
@@ -563,8 +553,8 @@ theorem publicOutput_spec (pre : StatementBuilder → Prop) {w : Nat} :
       (fun s ids t => ids = (List.range values.length).map (s.publicWidths.size + ·) ∧
         t.publicWidths.toList = s.publicWidths.toList ++ List.replicate values.length w ∧
         t.privateInputs = s.privateInputs ∧ t.regions = s.regions)
-      (fun ids F vec pubBits => ∀ k (hi : k < ids.length) (hv : k < values.length), ∀ row < 64,
-        row < w → pubBits ids[k] row = F.eval vec pubBits values[k].expr row)
+      (fun ids F e => ∀ k (hi : k < ids.length) (hv : k < values.length), ∀ row < 64,
+        row < w → e.pubBits ids[k] row = F.eval e values[k].expr row)
   | [] => by
     intro s hs _
     have : (publicOutput ([] : List (Value w))).run s = ([], s) := rfl
@@ -727,13 +717,13 @@ theorem call_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
         t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size ∧
         outs = chip.outputs.map (fun o => LinearExpression.whole (chip.committedWidth o.id)
           (.invocation ⟨region, (s.regions[region]!).invocations, o.id⟩)))
-      (fun outs F vec pubBits => ∃ inv,
+      (fun outs F e => ∃ inv,
         outs = chip.outputs.map (fun o =>
           LinearExpression.whole (chip.committedWidth o.id) (.invocation ⟨region, inv, o.id⟩)) ∧
-        chip.Holds (fun id => vec ⟨region, inv, id⟩) ∧
+        chip.Holds (fun id => e.vec ⟨region, inv, id⟩) ∧
         ∀ k (h₁ : k < chip.inputs.length) (h₂ : k < inputs.length), ∀ row < 64,
           row < chip.committedWidth chip.inputs[k].id →
-          vec ⟨region, inv, chip.inputs[k].id⟩ row = F.eval vec pubBits inputs[k] row) := by
+          e.vec ⟨region, inv, chip.inputs[k].id⟩ row = F.eval e inputs[k] row) := by
   intro s hs hp
   obtain ⟨hr, hchip⟩ := hpre s hp
   rw [run_call]
@@ -779,8 +769,8 @@ theorem call_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
       exact ⟨rfl, Nat.le_succ _, by simp⟩
     · rw [hold r hre]; exact ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩
   case sem =>
-    rintro F ⟨vec, pubBits⟩ hG hH
-    change F.Holds vec pubBits at hH
+    rintro F e hG hH
+    change F.Holds e at hH
     refine ⟨R0.invocations, rfl, ?_, ?_⟩
     · -- The chip's constraints hold on the new invocation.
       have hrF : region < F.regions.size := Nat.lt_of_lt_of_le (by rw [hsize]; exact hr) hG.regions
@@ -809,7 +799,7 @@ theorem call_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
         have hmem : (region, R0.invocations) ∈ F.invocationOrder.toList := by
           obtain ⟨t, ht⟩ := hG.invocationOrder
           rw [← ht]; simp
-        refine finish_call F vec pubBits hH.2 hmem (named := R0.chip.inputs[k]) (i := k)
+        refine finish_call F e hH.2 hmem (named := R0.chip.inputs[k]) (i := k)
           ?_ ?_ h64 (by rw [hc]; exact hrow)
         · rw [hc, List.mem_zipIdx_iff_getElem?]; simp [h₁]
         · rw [hc]
@@ -855,9 +845,9 @@ def Interface.outputValues (I : Interface) (region inv : Nat) : List LinearExpre
   (Segment.flatten I.outputs).map fun (id, w) => .whole w (.invocation ⟨region, inv, id⟩)
 
 /-- Vector `id` of invocation `inv` of region `region` equals `x` below width `w`, in `F`. -/
-def InputIs (F : StatementBuilder) (vec : InvocationVector → Bits) (pubBits : Nat → Bits)
+def InputIs (F : StatementBuilder) (e : Assignment)
     (region inv w id : Nat) (x : LinearExpression) : Prop :=
-  ∀ row < w, row < 64 → vec ⟨region, inv, id⟩ row = F.eval vec pubBits x row
+  ∀ row < w, row < 64 → e.vec ⟨region, inv, id⟩ row = F.eval e x row
 
 /-- Segments related to lists of values one by one, flattened, are related element by element. -/
 theorem forall₂_flatten {R : Nat × Nat → LinearExpression → Prop} :
@@ -902,9 +892,9 @@ theorem callChip_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : C
       (fun s outs t => t.publicWidths = s.publicWidths ∧
         t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size ∧
         outs = I.outputValues region (s.regions[region]!).invocations)
-      (fun outs F vec pubBits => ∃ inv, outs = I.outputValues region inv ∧
-        chip.Holds (fun id => vec ⟨region, inv, id⟩) ∧
-        Forall₂ (fun g xs => Forall₂ (InputIs F vec pubBits region inv g.width) g.ids xs)
+      (fun outs F e => ∃ inv, outs = I.outputValues region inv ∧
+        chip.Holds (fun id => e.vec ⟨region, inv, id⟩) ∧
+        Forall₂ (fun g xs => Forall₂ (InputIs F e region inv g.width) g.ids xs)
           I.inputs args) := by
   have hcount : Forall₂ (fun g xs => g.ids.length = xs.length) I.inputs args :=
     hw.imp fun g xs h => by simpa using (congrArg List.length h).symm
@@ -928,7 +918,7 @@ theorem callChip_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : C
     exact ⟨hp, hs, hr, by rw [houts, Interface.outputValues, ← hI.2]; simp⟩
   · rintro s outs F e - - - ⟨inv, houts, hholds, hinputs⟩
     refine ⟨inv, by rw [houts, Interface.outputValues, ← hI.2]; simp, hholds, ?_⟩
-    refine (forall₂_flatten (R := fun p x => InputIs F e.1 e.2 region inv p.2 p.1 x)
+    refine (forall₂_flatten (R := fun p x => InputIs F e region inv p.2 p.1 x)
       hcount).mp (forall₂_of_getElem (by omega) fun k h₁ h₂ => ?_)
     have hk : k < chip.inputs.length := by omega
     have hentry : (Segment.flatten I.inputs)[k] =
@@ -950,11 +940,10 @@ theorem widths_of_value {w : Nat} (x : Value w) (id : Nat) :
   simp [Value.width_eq]
 
 /-- A segment of input vectors `ids k` equal to values `xs`: their words are the vectors'. -/
-theorem wordsOf_of_inputs {F : StatementBuilder} {vec : InvocationVector → Bits}
-    {pubBits : Nat → Bits} {region inv w n : Nat} (ids : Fin n → Nat) (xs : Vector (Value w) n)
+theorem wordsOf_of_inputs {F : StatementBuilder} {e : Assignment} {region inv w n : Nat} (ids : Fin n → Nat) (xs : Vector (Value w) n)
     (hw : w ≤ 64)
-    (h : Forall₂ (InputIs F vec pubBits region inv w) (List.ofFn ids) (xs.toList.map (·.expr))) :
-    wordsOf F vec pubBits xs = Vector.ofFn fun k => toWord w (vec ⟨region, inv, ids k⟩) := by
+    (h : Forall₂ (InputIs F e region inv w) (List.ofFn ids) (xs.toList.map (·.expr))) :
+    wordsOf F e xs = Vector.ofFn fun k => toWord w (e.vec ⟨region, inv, ids k⟩) := by
   apply Vector.ext; intro k hk
   have := h.getElem k (by simpa using hk) (by simpa using hk)
   simp only [List.getElem_ofFn, List.getElem_map, Vector.getElem_toList] at this
@@ -962,16 +951,15 @@ theorem wordsOf_of_inputs {F : StatementBuilder} {vec : InvocationVector → Bit
   exact toWord_congr fun i hi => (this i hi (by omega)).symm
 
 /-- An input vector `id` equal to `w`-bit value `x`: its word is the vector's. -/
-theorem InputIs.wordOf {F : StatementBuilder} {vec : InvocationVector → Bits}
-    {pubBits : Nat → Bits} {region inv w id : Nat} {x : Value w} (hw : w ≤ 64)
-    (h : InputIs F vec pubBits region inv w id x.expr) :
-    wordOf F vec pubBits x = toWord w (vec ⟨region, inv, id⟩) :=
+theorem InputIs.wordOf {F : StatementBuilder} {e : Assignment} {region inv w id : Nat} {x : Value w} (hw : w ≤ 64)
+    (h : InputIs F e region inv w id x.expr) :
+    wordOf F e x = toWord w (e.vec ⟨region, inv, id⟩) :=
   toWord_congr fun i hi => (h i hi (by omega)).symm
 
 /-- An input vector `id` equal to bit `x`: its bit is the vector's. -/
-theorem InputIs.bit {F : StatementBuilder} {vec : InvocationVector → Bits} {pubBits : Nat → Bits}
-    {region inv id : Nat} {x : Value 1} (h : InputIs F vec pubBits region inv 1 id x.expr) :
-    F.eval vec pubBits x.expr 0 = vec ⟨region, inv, id⟩ 0 :=
+theorem InputIs.bit {F : StatementBuilder} {e : Assignment}
+    {region inv id : Nat} {x : Value 1} (h : InputIs F e region inv 1 id x.expr) :
+    F.eval e x.expr 0 = e.vec ⟨region, inv, id⟩ 0 :=
   (h 0 (by decide) (by decide)).symm
 
 /-- Output `k` of a call, as `outputsAs` types it, is the call's output `k`, if that has the
@@ -983,11 +971,10 @@ theorem outputsAs_expr {w n : Nat} {outs : List LinearExpression} (k : Nat) (hk 
 
 /-- The outputs of a call whose first output segment is `n` vectors `ids k` of `w` bits, as
 `outputsAs` types them: their words are the vectors'. -/
-theorem wordsOf_outputsAs (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) {I : Interface} {region inv w n : Nat} (ids : Fin n → Nat)
+theorem wordsOf_outputsAs (F : StatementBuilder) (e : Assignment) {I : Interface} {region inv w n : Nat} (ids : Fin n → Nat)
     {rest : List Segment} (hI : I.outputs = ⟨w, List.ofFn ids⟩ :: rest) :
-    wordsOf F vec pubBits (outputsAs w n (I.outputValues region inv)) =
-      Vector.ofFn fun k => toWord w (vec ⟨region, inv, ids k⟩) := by
+    wordsOf F e (outputsAs w n (I.outputValues region inv)) =
+      Vector.ofFn fun k => toWord w (e.vec ⟨region, inv, ids k⟩) := by
   apply Vector.ext; intro k hk
   have hk' : k < (I.outputValues region inv).length := by
     simp [Interface.outputValues, Segment.flatten, hI]; omega
@@ -998,6 +985,6 @@ theorem wordsOf_outputsAs (F : StatementBuilder) (vec : InvocationVector → Bit
     simp
   simp only [wordsOf, wordOf, Vector.getElem_ofFn, Fin.getElem_fin]
   rw [outputsAs_expr k hk hk' (by rw [hentry]; rfl), hentry]
-  exact toWord_congr fun i hi => eval_whole _ _ _ _ _ hi
+  exact toWord_congr fun i hi => eval_whole _ _ _ _ hi
 
 end Arithmetization

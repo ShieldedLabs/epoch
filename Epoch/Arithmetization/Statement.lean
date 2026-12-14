@@ -286,15 +286,19 @@ def StatementBuilder.resolveOrigin (s : StatementBuilder) : Origin → Origin
 def StatementBuilder.resolve (s : StatementBuilder) (e : LinearExpression) : LinearExpression :=
   { e with terms := normalize (e.terms.map fun p => { p with source := s.resolveOrigin p.source }) }
 
-/-- The bits of an origin in the statement `s` builds: a private input's are those of the
-invocation vector it lives in, or zero if it lives in none. -/
-def StatementBuilder.val (s : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) : Origin → Bits
-  | .invocation v => vec v
-  | .publicValue id => pubBits id
+/-- An assignment of bits to a statement: each invocation vector's, and each public value's. -/
+structure Assignment where
+  vec     : InvocationVector → Bits
+  pubBits : Nat → Bits
+
+/-- The bits of an origin in the statement `s` builds, under assignment `e`: a private input's
+are those of the invocation vector it lives in, or zero if it lives in none. -/
+def StatementBuilder.val (s : StatementBuilder) (e : Assignment) : Origin → Bits
+  | .invocation v => e.vec v
+  | .publicValue id => e.pubBits id
   | .privateInput id =>
     match s.home? id with
-    | some home => vec home
+    | some home => e.vec home
     | none => fun _ => false
 
 /-! ## Values
@@ -319,10 +323,10 @@ def termsAt {S : Type} (val : S → Bits) (terms : List (Placement S)) (row : Na
 def LinearExpression.eval (val : Origin → Bits) (e : LinearExpression) : Bits :=
   fun row => termsAt val e.terms row ^^ e.constant.testBit row
 
-/-- The value of `e` in the statement `F` finishes as, on `vec` and `pubBits`. -/
-abbrev StatementBuilder.eval (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (e : LinearExpression) : Bits :=
-  e.eval (F.val vec pubBits)
+/-- The value of `x` in the statement `F` finishes as, under assignment `e`. -/
+abbrev StatementBuilder.eval (F : StatementBuilder) (e : Assignment) (x : LinearExpression) :
+    Bits :=
+  x.eval (F.val e)
 
 /-- A copy constraint from normalized terms, split into committed and public placements. -/
 def copyConstraint (terms : List (Placement Origin)) (constant : Nat) : CopyConstraint where

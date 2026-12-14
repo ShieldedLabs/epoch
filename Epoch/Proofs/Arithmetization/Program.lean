@@ -156,6 +156,12 @@ theorem ofFnM {n : Nat} {f : Fin n → StateM σ α} (I : σ → Prop) {φ : Fin
     · simpa using hlast
     · simpa using hfirst j
 
+/-- Introduce, at the end of a program's proof, the later state, the assignment, the growth and
+holding facts and each step's fact, in program order, with them and the goal beta-reduced: a
+fact arrives as its specification applied to the step's result. -/
+macro "intro_facts" xs:(ppSpace colGt term:max)* : tactic =>
+  `(tactic| (intro $xs*; try dsimp only at *))
+
 end Logic
 
 end Arithmetization

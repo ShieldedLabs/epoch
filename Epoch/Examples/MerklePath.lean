@@ -116,7 +116,7 @@ def rootOf (C : ChipSystem) (pub : PublicInput C.publicWords) : Digest :=
 program's handles. -/
 def extract (n : Nat) (C : ChipSystem) (pub : PublicInput C.publicWords)
     (W : R1CS.Witness C.wordLog) : PathWitness n :=
-  let value := (built n).eval (vectorBits (statement n) C W) (publicBits C pub)
+  let value := (built n).eval ⟨vectorBits (statement n) C W, publicBits C pub⟩
   { leaf := Vector.ofFn fun k => toWord 32 (value (handles n).leaf[k].expr)
     bits := Vector.ofFn fun l => value (handles n).path[l].2.expr 0
     sib  := Vector.ofFn fun l => Vector.ofFn fun k =>
