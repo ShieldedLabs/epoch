@@ -256,22 +256,36 @@ instance (reg : R1CS.Region) (wordLog : Nat) : Decidable (reg.FitsWitness wordLo
 instance (a b c d : Nat) : Decidable (DisjointIntervals a b c d) :=
   inferInstanceAs (Decidable (_ ∨ _))
 
-/-- The chip system of `shape`, `regions` and `ioChecks`, if they meet its conditions, as Rust's
+/-- `shape`, `regions` and `ioChecks` meet a chip system's conditions, as Rust's
 `ChipSystem::new` checks them. -/
+def ChipSystem.Valid (shape : Shape) (regions : Array R1CS.Region)
+    (ioChecks : Array (IOCheck shape.publicWords regions)) : Prop :=
+  (∀ reg ∈ regions.toList, reg.Aligned) ∧
+    (∀ reg ∈ regions.toList, reg.FitsWitness shape.wordLog) ∧
+    (∀ reg ∈ regions.toList, reg.gateEnd ≤ shape.numGates) ∧
+    regions.toList.Pairwise (fun r₁ r₂ =>
+      DisjointIntervals r₁.wordBase r₁.wordEnd r₂.wordBase r₂.wordEnd) ∧
+    regions.toList.Pairwise (fun r₁ r₂ =>
+      DisjointIntervals r₁.gateBase r₁.gateEnd r₂.gateBase r₂.gateEnd) ∧
+    ioChecks.size ≤ shape.numCopies
+
+instance (shape : Shape) (regions : Array R1CS.Region)
+    (ioChecks : Array (IOCheck shape.publicWords regions)) :
+    Decidable (ChipSystem.Valid shape regions ioChecks) := by
+  unfold ChipSystem.Valid; infer_instance
+
+/-- The chip system of `shape`, `regions` and `ioChecks`, which meet its conditions. -/
+abbrev ChipSystem.ofValid (shape : Shape) (regions : Array R1CS.Region)
+    (ioChecks : Array (IOCheck shape.publicWords regions))
+    (h : ChipSystem.Valid shape regions ioChecks) : ChipSystem :=
+  { toShape := shape, regions, ioChecks, regionsAligned := h.1, regionsFit := h.2.1,
+    gatesFit := h.2.2.1, wordsDisjoint := h.2.2.2.1, gatesDisjoint := h.2.2.2.2.1,
+    ioChecksFit := h.2.2.2.2.2 }
+
+/-- The chip system of `shape`, `regions` and `ioChecks`, if they meet its conditions. -/
 def checkedSystem (shape : Shape) (regions : Array R1CS.Region)
     (ioChecks : Array (IOCheck shape.publicWords regions)) : Option ChipSystem :=
-  if h : (∀ reg ∈ regions.toList, reg.Aligned) ∧
-      (∀ reg ∈ regions.toList, reg.FitsWitness shape.wordLog) ∧
-      (∀ reg ∈ regions.toList, reg.gateEnd ≤ shape.numGates) ∧
-      regions.toList.Pairwise (fun r₁ r₂ =>
-        DisjointIntervals r₁.wordBase r₁.wordEnd r₂.wordBase r₂.wordEnd) ∧
-      regions.toList.Pairwise (fun r₁ r₂ =>
-        DisjointIntervals r₁.gateBase r₁.gateEnd r₂.gateBase r₂.gateEnd) ∧
-      ioChecks.size ≤ shape.numCopies then
-    some { toShape := shape, regions, ioChecks, regionsAligned := h.1, regionsFit := h.2.1,
-           gatesFit := h.2.2.1, wordsDisjoint := h.2.2.2.1, gatesDisjoint := h.2.2.2.2.1,
-           ioChecksFit := h.2.2.2.2.2 }
-  else none
+  if h : ChipSystem.Valid shape regions ioChecks then some (ChipSystem.ofValid _ _ _ h) else none
 
 /-- The layout of statement `S`. -/
 def Statement.layout (S : Statement) : StatementLayout := StatementLayout.new S.regions.toList
@@ -325,8 +339,10 @@ def vectorBits (S : Statement) (C : ChipSystem) (W : Witness C.wordLog) (v : Inv
 def publicBits (C : ChipSystem) (pub : PublicInput C.publicWords) (id : Nat) : Bits :=
   if h : id < C.publicWords then fun i => (pub ⟨id, h⟩).getLsbD i else fun _ => false
 
-/-- The low 32 bits of public word `j`, or zero if there is no such word. -/
-def publicWord (C : ChipSystem) (pub : PublicInput C.publicWords) (j : Nat) : BitVec 32 :=
-  if h : j < C.publicWords then (pub ⟨j, h⟩).setWidth 32 else 0
+/-- The low `w` bits of public word `j`: the `w`-bit value it holds. Zero if there is no such
+word. -/
+def publicWord (w : Nat) (C : ChipSystem) (pub : PublicInput C.publicWords) (j : Nat) :
+    BitVec w :=
+  if h : j < C.publicWords then (pub ⟨j, h⟩).setWidth w else 0
 
 end Arithmetization

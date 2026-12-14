@@ -54,15 +54,42 @@ structure LinearExpression where
   constant : Nat
   deriving DecidableEq, Repr, Inhabited
 
-/-- A value of the statement. Rust's `Value` is a handle to one of these. -/
-abbrev Value := LinearExpression
-
-/-- The constant `value`, of `width` bits. -/
-def Value.constant (width value : Nat) : Value := ⟨width, [], value⟩
-
 /-- All `width` bits of `origin`. -/
 def LinearExpression.whole (width : Nat) (origin : Origin) : LinearExpression :=
   ⟨width, [Placement.whole origin width], 0⟩
+
+/-- A value of the statement, of `w` bits. Rust's `Value` is a handle to a linear expression and
+carries its width at run time; here the width is the value's type, so programs and their
+proofs need no width facts. -/
+structure Value (w : Nat) where
+  expr     : LinearExpression
+  width_eq : expr.width = w
+
+/-- The constant `value`, of `w` bits. -/
+def Value.constant (w value : Nat) : Value w := ⟨⟨w, [], value⟩, rfl⟩
+
+/-- All `w` bits of `origin`. -/
+def Value.whole (w : Nat) (origin : Origin) : Value w := ⟨.whole w origin, rfl⟩
+
+instance (w : Nat) : Inhabited (Value w) := ⟨Value.constant w 0⟩
+
+-- The equations of `Value.constant` and `Value.whole`, generated here so that every module that
+-- unfolds them shares one copy.
+theorem Value.constant_expr (w value : Nat) : (Value.constant w value).expr = ⟨w, [], value⟩ := by
+  simp only [Value.constant]
+
+theorem Value.whole_expr (w : Nat) (origin : Origin) :
+    (Value.whole w origin).expr = .whole w origin := by
+  simp only [Value.whole]
+
+/-- `e` as a value of `w` bits, if it has `w` bits, and zero otherwise. -/
+def Value.ofExpr (w : Nat) (e : LinearExpression) : Value w :=
+  if h : e.width = w then ⟨e, h⟩ else default
+
+/-- The first `m` of a call's outputs, as values of `w` bits: what a call's typed wrapper
+returns. -/
+def outputsAs (w m : Nat) (outputs : List LinearExpression) : Vector (Value w) m :=
+  Vector.ofFn fun k => Value.ofExpr w (outputs.getD k.val default)
 
 /-- The private input this expression is, if it is exactly one, whole. -/
 def LinearExpression.asWholePrivate (e : LinearExpression) : Option Nat :=
@@ -171,18 +198,19 @@ def addRegion (name : String) (chip : Chip) : StatementM Nat :=
   modifyGet fun s => (s.regions.size, { s with regions := s.regions.push ⟨name, chip, 0, #[]⟩ })
 
 /-- A private input of `width` bits. -/
-def privateInput (width : Nat) : StatementM Value :=
+def privateInput (width : Nat) : StatementM (Value width) :=
   modifyGet fun s =>
-    (LinearExpression.whole width (.privateInput s.privateInputs.size),
+    (Value.whole width (.privateInput s.privateInputs.size),
      { s with privateInputs := s.privateInputs.push (width, none) })
 
 /-- `n` private inputs of `width` bits, as Rust's `private_input::<n>`. -/
-def privateInputs (n width : Nat) : StatementM (Vector Value n) :=
+def privateInputs (n width : Nat) : StatementM (Vector (Value width) n) :=
   Vector.ofFnM fun _ => privateInput width
 
 /-- Where one input of a call gets its value: the private input it is, if it is one whole that
 lives nowhere yet, which then lives in `target`; else the expression. -/
-def StatementBuilder.bindInput (s : StatementBuilder) (target : InvocationVector) (value : Value) :
+def StatementBuilder.bindInput (s : StatementBuilder) (target : InvocationVector)
+    (value : LinearExpression) :
     InputSource × StatementBuilder :=
   match value.asWholePrivate with
   | some id =>
@@ -195,12 +223,12 @@ def StatementBuilder.bindInput (s : StatementBuilder) (target : InvocationVector
   | none => (.expression value, s)
 
 /-- Binds one input of a call: see `StatementBuilder.bindInput`. -/
-def bindInput (target : InvocationVector) (value : Value) : StatementM InputSource :=
+def bindInput (target : InvocationVector) (value : LinearExpression) : StatementM InputSource :=
   modifyGet fun s => s.bindInput target value
 
 /-- The next invocation of region `region`, with `inputs` in its chip's declaration order.
-Returns its outputs, in declaration order. -/
-def call (region : Nat) (inputs : List Value) : StatementM (List Value) := do
+Returns its outputs, in declaration order. A gadget wraps it with its chip's typed interface. -/
+def call (region : Nat) (inputs : List LinearExpression) : StatementM (List LinearExpression) := do
   let r := (← get).regions[region]!
   let invocation := r.invocations
   let target := fun committed => InvocationVector.mk region invocation committed
@@ -212,12 +240,15 @@ def call (region : Nat) (inputs : List Value) : StatementM (List Value) := do
   return r.chip.outputs.map fun named =>
     LinearExpression.whole (r.chip.committedWidth named.id) (.invocation (target named.id))
 
+/-- Makes one value public. Returns its position among the public values. -/
+def publishOne (value : LinearExpression) : StatementM Nat := modifyGet fun s =>
+  (s.publicWidths.size,
+   { s with publicWidths := s.publicWidths.push value.width
+            publicOutputs := s.publicOutputs.push (s.publicWidths.size, value) })
+
 /-- Makes each value public. Returns their positions among the public values. -/
-def publicOutput (values : List Value) : StatementM (List Nat) :=
-  values.mapM fun value => modifyGet fun s =>
-    (s.publicWidths.size,
-     { s with publicWidths := s.publicWidths.push value.width
-              publicOutputs := s.publicOutputs.push (s.publicWidths.size, value) })
+def publicOutput {w : Nat} (values : List (Value w)) : StatementM (List Nat) :=
+  values.mapM fun value => publishOne value.expr
 
 /-! ## Finishing -/
 

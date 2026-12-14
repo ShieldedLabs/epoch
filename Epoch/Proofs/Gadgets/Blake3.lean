@@ -2,6 +2,7 @@ import Epoch.Gadgets.Blake3
 import Epoch.Proofs.Arithmetization.Builder
 import Epoch.Arithmetization.Layout
 import Epoch.Proofs.Arithmetization.Statement
+import Epoch.Transaction.Tree
 
 /-!
 # Soundness of the BLAKE3 compression chip
@@ -349,13 +350,13 @@ theorem compression_sound (v : Nat → Bits) (h : compressionChip.Holds v) :
           (Vector.ofFn fun j => toWord 32 (v (blockId j))))
         0 (toWord 32 (v blockLengthId)) (toWord 32 (v flagsId)) := by
   -- The final state, kept opaque so that nothing evaluates the builder program.
-  obtain ⟨-, -, sem⟩ := compressionProgram_spec {} ⟨rfl, rfl⟩
+  obtain ⟨-, -, -, sem⟩ := compressionProgram_spec {} ⟨rfl, rfl⟩ trivial
   have hchip : (compressionProgram.run {}).2.finish = compressionChip := compressionChip_eq.symm
   generalize (compressionProgram.run {}).2 = F at sem hchip
   have hwf : F.finish.WellFormed = true := hchip ▸ compressionChip_wellFormed
   have hS : F.Sat v := (holds_finish F v).mp (hchip ▸ h)
   obtain ⟨st, inp, hnamed, hrounds, houts⟩ :=
-    sem F v (Grows.refl _) (readsEarlier_of_wellFormed F hwf) hS
+    sem F v (Grows.refl _) ⟨readsEarlier_of_wellFormed F hwf, hS⟩
   obtain ⟨hcv, hblock, hlen, hflags, hwide, hnarrow⟩ := hnamed
   -- The inputs are the chip's named inputs.
   have word_input : ∀ {name : String} {x : Vec}, F.Input v name x →
@@ -396,25 +397,7 @@ theorem compression_sound (v : Nat → Bits) (h : compressionChip.Holds v) :
   rw [e₁, e₂]
   simp [_root_.Blake3.chainingValue, _root_.Blake3.compress]
 
-/-! ## The chip's interface
-
-The order and widths of the chip's inputs and outputs, as a statement call binds them: one
-kernel pass over the chip. -/
-
-/-- The committed vectors of the inputs, in declaration order. -/
-def inputIds : List Nat :=
-  List.ofFn cvId ++ List.ofFn blockId ++ [blockLengthId, flagsId, swapWideId, swapNarrowId]
-
-theorem compression_interface :
-    compressionChip.inputs.map (·.id) = inputIds ∧
-    compressionChip.inputs.map (fun n => compressionChip.committedWidth n.id) =
-      List.replicate 26 32 ++ [1, 1] ∧
-    compressionChip.outputs.map (·.id) = List.ofFn outputId ∧
-    compressionChip.outputs.map (fun n => compressionChip.committedWidth n.id) =
-      List.replicate 8 32 := by
-  decide +kernel
-
-/-! ## Swaps -/
+/-! ## Swapped words -/
 
 theorem swapWords_false (pairs : List (Fin 16 × Fin 16)) (w : Vector (BitVec 32) 16) :
     swapWords false pairs w = w := by
@@ -498,279 +481,152 @@ theorem keyedNode_eq (key left right : Vector (BitVec 32) 8) :
 
 /-! ## In a statement -/
 
+/-- The compression chip's interface: the chaining value, the block, the block length, the flags
+and the swap bits, then the output words. -/
+def compressionInterface : Interface where
+  inputs := (List.ofFn fun k : Fin 8 => (cvId k, 32)) ++
+    (List.ofFn fun k : Fin 16 => (blockId k, 32))
+    ++ [(blockLengthId, 32), (flagsId, 32), (swapWideId, 1), (swapNarrowId, 1)]
+  outputs := List.ofFn fun k : Fin 8 => (outputId k, 32)
+
+/-- The chip's interface is as calls bind it: one kernel pass over the chip. -/
+theorem compression_interface : compressionChip.interface = compressionInterface := by
+  decide +kernel
+
 /-- What the BLAKE3 gadgets keep: the compression region is `region`, and the public values,
 whose widths are `P`, are unchanged. -/
 def Frame (region : Nat) (P : Array Nat) (s : StatementBuilder) : Prop :=
   s.HasRegion region compressionChip ∧ s.publicWidths = P
 
-/-- The 32-bit word a value holds, in a finished statement. -/
-abbrev wordOf (F : StatementBuilder) (vec : InvocationVector → Bits) (pubBits : Nat → Bits)
-    (v : Value) : BitVec 32 :=
-  toWord 32 (F.eval vec pubBits v)
-
-/-- The words of a vector of values. -/
-abbrev wordsOf {n : Nat} (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (v : Vector Value n) : Vector (BitVec 32) n :=
-  Vector.ofFn fun k => wordOf F vec pubBits v[k]
-
-theorem eval_whole (F : StatementBuilder) (vec : InvocationVector → Bits) (pubBits : Nat → Bits)
-    (w : Nat) (o : Origin) {row : Nat} (h : row < w) :
-    F.eval vec pubBits (.whole w o) row = F.val vec pubBits o row := by
-  simp [LinearExpression.eval, LinearExpression.whole, bitAt_whole, h]
-
-theorem inputIds_cv (k : Fin 8) : inputIds[k.val]? = some (cvId k) := by
-  unfold inputIds
-  rw [List.getElem?_append_left (by simp; omega), List.getElem?_append_left (by simp),
-    List.getElem?_ofFn]
-  simp
-
-theorem inputIds_block (k : Fin 16) : inputIds[8 + k.val]? = some (blockId k) := by
-  unfold inputIds
-  rw [List.getElem?_append_left (by simp; omega), List.getElem?_append_right (by simp),
-    List.length_ofFn, Nat.add_sub_cancel_left, List.getElem?_ofFn]
-  simp
-
-/-- **One compression, in a statement.** A call to the compression region outputs the chaining
-value of the words passed: the chaining value, the block swapped by the swap bits, the block
-length and the flags. -/
-theorem compress_spec (region : Nat) (P : Array Nat) (cv : Vector Value 8) (block : Vector Value 16)
-    (bl fl : Value) (swap : Swap) (hcv : ∀ k : Fin 8, cv[k].width = 32)
-    (hblock : ∀ k : Fin 16, block[k].width = 32) (hbl : bl.width = 32) (hfl : fl.width = 32)
-    (hswap : swap.values.1.width = 1 ∧ swap.values.2.width = 1) :
-    StatementSpec (Frame region P) (call region (callInputs cv block bl fl swap))
-      (fun _ outs t => Frame region P t ∧ outs.length = 8 ∧ ∀ o ∈ outs, o.width = 32)
-      (fun outs F vec pubBits =>
-        (Vector.ofFn fun k : Fin 8 => wordOf F vec pubBits (outs.getD k.val default)) =
-          _root_.Blake3.chainingValue (wordsOf F vec pubBits cv)
-            (swapBlock (F.eval vec pubBits swap.values.2 0) (F.eval vec pubBits swap.values.1 0)
-              (wordsOf F vec pubBits block))
-            0 (wordOf F vec pubBits bl) (wordOf F vec pubBits fl)) := by
-  obtain ⟨hin, hinw, hout, houtw⟩ := compression_interface
-  have hlenC : compressionChip.inputs.length = 28 := by
-    simpa [inputIds] using congrArg List.length hin
-  have hlenO : compressionChip.outputs.length = 8 := by
-    simpa using congrArg List.length hout
-  have hL : (callInputs cv block bl fl swap).length = 28 := by simp [callInputs]
-  have hLw : (callInputs cv block bl fl swap).map (·.width) = List.replicate 26 32 ++ [1, 1] := by
-    have hcvw : cv.toList.map (·.width) = List.replicate 8 32 :=
-      List.eq_replicate_iff.mpr ⟨by simp, fun b hb => by
-        obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hb
-        obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hx
-        simpa using hcv ⟨i, by simpa using hi⟩⟩
-    have hblockw : block.toList.map (·.width) = List.replicate 16 32 :=
-      List.eq_replicate_iff.mpr ⟨by simp, fun b hb => by
-        obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hb
-        obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hx
-        simpa using hblock ⟨i, by simpa using hi⟩⟩
-    simp only [callInputs, List.map_append, hcvw, hblockw, List.map_cons, List.map_nil, hbl, hfl,
-      hswap.1, hswap.2]
-    rfl
-  refine StatementSpec.mono (call_spec _ region compressionChip _ (fun s h => h.1)
-    (by rw [hL, hlenC]) ?hw) (fun _ h => h) ?hR ?hφ
-  case hw =>
-    intro k h₁ h₂
-    have e1 := congrArg (·[k]?) hLw
-    have e2 := congrArg (·[k]?) hinw
-    simp only [List.getElem?_map, List.getElem?_eq_getElem h₂, List.getElem?_eq_getElem h₁,
-      Option.map_some] at e1 e2
-    exact Option.some.inj (e1.trans e2.symm)
-  case hR =>
-    rintro s outs t ⟨hreg, hP⟩ hG ⟨hp, -, -, houts⟩
-    refine ⟨⟨hreg.grow hG, hp.trans hP⟩,
-      by rw [houts]; simp [hlenO], ?_⟩
-    rw [houts]; intro o ho
-    obtain ⟨n, hn, rfl⟩ := List.mem_map.mp ho
-    have : compressionChip.committedWidth n.id ∈ List.replicate 8 32 :=
-      houtw ▸ List.mem_map_of_mem hn
-    exact List.eq_of_mem_replicate this
-  case hφ =>
-    rintro s outs F vec pubBits - - - ⟨inv, houts, hholds, hinputs⟩
+/-- **One compression, in a statement.** It outputs the chaining value of the words passed: the
+chaining value, the block swapped by the swap bits, the block length and the flags. -/
+theorem compress_spec (region : Nat) (P : Array Nat) (cv : Vector (Value 32) 8)
+    (block : Vector (Value 32) 16) (bl fl : Value 32) (swap : Swap) :
+    StatementSpec (Frame region P) (compress region cv block bl fl swap)
+      (fun _ _ t => Frame region P t)
+      (fun r F vec pubBits => wordsOf F vec pubBits r =
+        _root_.Blake3.chainingValue (wordsOf F vec pubBits cv)
+          (swapBlock (F.eval vec pubBits swap.values.2.expr 0)
+            (F.eval vec pubBits swap.values.1.expr 0) (wordsOf F vec pubBits block))
+          0 (wordOf F vec pubBits bl) (wordOf F vec pubBits fl)) := by
+  have hw : (callInputs cv block bl fl swap).map (·.width) =
+      compressionInterface.inputs.map (·.2) := by
+    simp only [callInputs, compressionInterface, List.map_append, List.map_map, List.map_cons,
+      List.map_nil, Function.comp_def, Value.width_eq, List.map_ofFn]
+    simp [Vector.toList, List.map_const']
+  unfold compress
+  refine Logic.mono (Logic.bind (callChip_spec _ region compressionChip compressionInterface
+      compression_interface _ (fun s h => h.1) hw) fun outs =>
+    Logic.pure (pre := _) (outputsAs 32 8 outs)) (fun _ h => h) ?_ ?_
+  · rintro s r u ⟨hreg, hP⟩ hG ⟨outs, t, ⟨hp, -, -, -⟩, rfl, rfl⟩
+    exact ⟨hreg.grow hG, hp.trans hP⟩
+  · rintro s r F ⟨vec, pubBits⟩ - - - ⟨outs, ⟨inv, houts, hholds, hinputs⟩, rfl⟩
     have hc := compression_sound (fun id => vec ⟨region, inv, id⟩) hholds
-    -- Input `k` of the call is value `x`, of committed vector `id` of width `w`.
-    have hinput : ∀ k (h₁ : k < compressionChip.inputs.length)
-        (h₂ : k < (callInputs cv block bl fl swap).length) (id w : Nat) (x : Value),
-        compressionChip.inputs[k].id = id → (callInputs cv block bl fl swap)[k] = x →
-        compressionChip.committedWidth id = w →
+    -- Input `k`, of committed vector `id` and width `w`, is value `x`, below `w`.
+    have input : ∀ (k id w : Nat) (x : LinearExpression), compressionInterface.inputs[k]? =
+        some (id, w) → (callInputs cv block bl fl swap)[k]? = some x →
         ∀ row < w, row < 64 → vec ⟨region, inv, id⟩ row = F.eval vec pubBits x row := by
-      intro k h₁ h₂ id w x hid hx hw row hrow h64
-      subst hid hx hw
-      exact hinputs k h₁ h₂ row h64 hrow
-    have hidk : ∀ k (h : k < compressionChip.inputs.length) id,
-        inputIds[k]? = some id → compressionChip.inputs[k].id = id := by
-      intro k h id hk
-      have := congrArg (·[k]?) hin
-      simp only [List.getElem?_map, List.getElem?_eq_getElem h, Option.map_some, hk] at this
-      exact Option.some.inj this
-    have hwk : ∀ k (h : k < compressionChip.inputs.length),
-        compressionChip.committedWidth compressionChip.inputs[k].id =
-          (List.replicate 26 32 ++ [1, 1])[k]'(by rw [hlenC] at h; simpa using h) := by
-      intro k h
-      have := congrArg (·[k]?) hinw
-      simp only [List.getElem?_map, List.getElem?_eq_getElem h, Option.map_some] at this
-      rw [List.getElem?_eq_getElem (by rw [hlenC] at h; simpa using h)] at this
-      exact Option.some.inj this
-    -- Each input word, and each swap bit, is the value passed.
-    have word : ∀ k (h : k < 28) (id : Nat) (x : Value), inputIds[k]? = some id →
-        (callInputs cv block bl fl swap)[k]? = some x →
-        (List.replicate 26 32 ++ [1, 1])[k]? = some 32 →
-        toWord 32 (vec ⟨region, inv, id⟩) = wordOf F vec pubBits x := by
-      intro k h id x hid hx hw
-      have h₁ : k < compressionChip.inputs.length := by rw [hlenC]; exact h
-      have h₂ : k < (callInputs cv block bl fl swap).length := by rw [hL]; exact h
-      refine toWord_congr fun i hi => hinput k h₁ h₂ id 32 x (hidk k h₁ id hid)
-        (Option.some.inj ((List.getElem?_eq_getElem h₂).symm.trans hx)) ?_ i hi (by omega)
-      rw [← hidk k h₁ id hid, hwk k h₁]
-      exact Option.some.inj ((List.getElem?_eq_getElem _).symm.trans hw)
-    have bit : ∀ k (h : k < 28) (id : Nat) (x : Value), inputIds[k]? = some id →
-        (callInputs cv block bl fl swap)[k]? = some x →
-        (List.replicate 26 32 ++ [1, 1])[k]? = some 1 →
-        vec ⟨region, inv, id⟩ 0 = F.eval vec pubBits x 0 := by
-      intro k h id x hid hx hw
-      have h₁ : k < compressionChip.inputs.length := by rw [hlenC]; exact h
-      have h₂ : k < (callInputs cv block bl fl swap).length := by rw [hL]; exact h
-      refine hinput k h₁ h₂ id 1 x (hidk k h₁ id hid)
-        (Option.some.inj ((List.getElem?_eq_getElem h₂).symm.trans hx)) ?_ 0 (by decide) (by decide)
-      rw [← hidk k h₁ id hid, hwk k h₁]
-      exact Option.some.inj ((List.getElem?_eq_getElem _).symm.trans hw)
-    have hcv' : wordsOf F vec pubBits cv =
+      intro k id w x hid hx row hrow h64
+      obtain ⟨h₁, hid⟩ := List.getElem?_eq_some_iff.mp hid
+      obtain ⟨h₂, hx⟩ := List.getElem?_eq_some_iff.mp hx
+      have := hinputs k h₁ h₂ row h64 (by rw [hid]; exact hrow)
+      rwa [hid, hx] at this
+    have word : ∀ (k id : Nat) (x : Value 32), compressionInterface.inputs[k]? = some (id, 32) →
+        (callInputs cv block bl fl swap)[k]? = some x.expr →
+        toWord 32 (vec ⟨region, inv, id⟩) = wordOf F vec pubBits x :=
+      fun k id x hid hx => toWord_congr fun i hi => input k id 32 x.expr hid hx i hi (by omega)
+    have bit : ∀ (k id : Nat) (x : Value 1), compressionInterface.inputs[k]? = some (id, 1) →
+        (callInputs cv block bl fl swap)[k]? = some x.expr →
+        vec ⟨region, inv, id⟩ 0 = F.eval vec pubBits x.expr 0 :=
+      fun k id x hid hx => input k id 1 x.expr hid hx 0 (by decide) (by decide)
+    have hcv : wordsOf F vec pubBits cv =
         Vector.ofFn fun k => toWord 32 (vec ⟨region, inv, cvId k⟩) := by
       apply Vector.ext; intro k hk
-      simp only [Vector.getElem_ofFn]
-      refine (word k (by omega) _ _ (inputIds_cv ⟨k, hk⟩) ?_ (by
-        rw [List.getElem?_append_left (by simp; omega), List.getElem?_replicate]; simp; omega)).symm
-      simp [callInputs, List.getElem?_append_left, hk]
-    have hblock' : wordsOf F vec pubBits block =
+      simp only [wordsOf, Vector.getElem_ofFn]
+      refine (word k _ _ ?_ ?_).symm
+      · simp only [compressionInterface]
+        rw [List.getElem?_append_left (by simp; omega), List.getElem?_append_left (by simp; omega),
+          List.getElem?_ofFn]
+        simp [hk]
+      · simp [callInputs, List.getElem?_append_left, hk]
+    have hblock : wordsOf F vec pubBits block =
         Vector.ofFn fun j => toWord 32 (vec ⟨region, inv, blockId j⟩) := by
       apply Vector.ext; intro j hj
-      simp only [Vector.getElem_ofFn]
-      refine (word (8 + j) (by omega) _ _ (inputIds_block ⟨j, hj⟩) ?_ (by
-        rw [List.getElem?_append_left (by simp; omega), List.getElem?_replicate]; simp; omega)).symm
-      simp only [callInputs, List.append_assoc]
-      rw [List.getElem?_append_right (by simp), List.getElem?_append_left (by simp; omega)]
-      simp [hj]
-    have hbl' : wordOf F vec pubBits bl = toWord 32 (vec ⟨region, inv, blockLengthId⟩) :=
-      (word 24 (by decide) _ _ (by simp [inputIds]) (by simp [callInputs]) (by simp)).symm
-    have hfl' : wordOf F vec pubBits fl = toWord 32 (vec ⟨region, inv, flagsId⟩) :=
-      (word 25 (by decide) _ _ (by simp [inputIds]) (by simp [callInputs]) (by simp)).symm
-    have hwide : F.eval vec pubBits swap.values.1 0 = vec ⟨region, inv, swapWideId⟩ 0 :=
-      (bit 26 (by decide) _ _ (by simp [inputIds]) (by simp [callInputs]) (by simp)).symm
-    have hnarrow : F.eval vec pubBits swap.values.2 0 = vec ⟨region, inv, swapNarrowId⟩ 0 :=
-      (bit 27 (by decide) _ _ (by simp [inputIds]) (by simp [callInputs]) (by simp)).symm
-    have hout' : (Vector.ofFn fun k : Fin 8 => wordOf F vec pubBits (outs.getD k.val default)) =
+      simp only [wordsOf, Vector.getElem_ofFn]
+      refine (word (8 + j) _ _ ?_ ?_).symm
+      · simp only [compressionInterface]
+        rw [List.getElem?_append_left (by simp; omega), List.getElem?_append_right (by simp),
+          List.length_ofFn, Nat.add_sub_cancel_left, List.getElem?_ofFn]
+        simp [hj]
+      · simp only [callInputs, List.append_assoc]
+        rw [List.getElem?_append_right (by simp), List.getElem?_append_left (by simp; omega)]
+        simp [hj]
+    have hbl : wordOf F vec pubBits bl = toWord 32 (vec ⟨region, inv, blockLengthId⟩) :=
+      (word 24 _ _ (by simp [compressionInterface]) (by simp [callInputs])).symm
+    have hfl : wordOf F vec pubBits fl = toWord 32 (vec ⟨region, inv, flagsId⟩) :=
+      (word 25 _ _ (by simp [compressionInterface]) (by simp [callInputs])).symm
+    have hwide : F.eval vec pubBits swap.values.1.expr 0 = vec ⟨region, inv, swapWideId⟩ 0 :=
+      (bit 26 _ _ (by simp [compressionInterface]) (by simp [callInputs])).symm
+    have hnarrow : F.eval vec pubBits swap.values.2.expr 0 = vec ⟨region, inv, swapNarrowId⟩ 0 :=
+      (bit 27 _ _ (by simp [compressionInterface]) (by simp [callInputs])).symm
+    have hout : wordsOf F vec pubBits (outputsAs 32 8 outs) =
         Vector.ofFn fun k => toWord 32 (vec ⟨region, inv, outputId k⟩) := by
-      clear hc hinput word bit hcv' hblock' hbl' hfl' hwide hnarrow
-      subst houts
-      generalize compressionChip.committedWidth = cw at houtw
-      generalize compressionChip.outputs = os at hout houtw hlenO
       apply Vector.ext; intro k hk
-      simp only [Vector.getElem_ofFn]
-      have hko : k < os.length := by rw [hlenO]; exact hk
-      have e1 := congrArg (·[k]?) hout
-      have e2 := congrArg (·[k]?) houtw
-      simp only [List.getElem?_map, List.getElem?_eq_getElem hko, Option.map_some,
-        List.getElem?_ofFn, List.getElem?_replicate, hk, ↓reduceDIte, ↓reduceIte] at e1 e2
-      rw [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_getElem hko]
-      simp only [Option.map_some, Option.getD_some]
+      simp only [wordsOf, Vector.getElem_ofFn]
+      rw [houts]
+      simp only [wordOf]
+      rw [outputsAs_outputValues _ _ _ _ _ (by simp [compressionInterface])
+        (fun k h => by simp only [compressionInterface, List.getElem_ofFn])]
       refine toWord_congr fun i hi => ?_
-      rw [eval_whole _ _ _ _ _ (by rw [Option.some.inj e2]; exact hi), ← Option.some.inj e1]
+      rw [eval_whole _ _ _ _ _ hi]
+      simp only [compressionInterface, List.getElem_ofFn]
       rfl
-    rw [hout', hcv', hblock', hbl', hfl', hwide, hnarrow]
+    rw [hout, hcv, hblock, hbl, hfl, hwide, hnarrow]
     exact hc
 
 /-! ## Hashing, in a statement -/
 
-theorem width_blockValues (message : List Value) (hmsg : ∀ v ∈ message, v.width = 32)
-    (index : Nat) (k : Fin 16) : (blockValues message index)[k].width = 32 := by
-  simp only [blockValues, Fin.getElem_fin, Vector.getElem_ofFn]
-  rw [List.getD_eq_getElem?_getD]
-  cases h : ((message.drop (index * 16)).take 16)[k.val]? with
-  | none => rfl
-  | some v =>
-    exact hmsg v (List.mem_of_mem_drop (List.mem_of_mem_take (List.mem_of_getElem? h)))
-
-theorem width_swapValues (swap : Swap)
-    (h : swap.values.1.width = 1 ∧ swap.values.2.width = 1) (index : Nat) :
-    (if index = 0 then swap else .none).values.1.width = 1 ∧
-      (if index = 0 then swap else .none).values.2.width = 1 := by
-  split
-  · exact h
-  · exact ⟨rfl, rfl⟩
-
 /-- **One block of a hash.** Compressing block `index` outputs the chaining value of the words
 of the chaining value and the block. -/
-theorem hashBlock_spec (region : Nat) (P : Array Nat) (message : List Value) (length blocks : Nat)
-    (swap : Swap) (cv : Vector Value 8) (index : Nat) (hcv : ∀ k : Fin 8, cv[k].width = 32)
-    (hmsg : ∀ v ∈ message, v.width = 32)
-    (hswap : swap.values.1.width = 1 ∧ swap.values.2.width = 1) :
+theorem hashBlock_spec (region : Nat) (P : Array Nat) (message : List (Value 32))
+    (length blocks : Nat) (swap : Swap) (cv : Vector (Value 32) 8) (index : Nat) :
     StatementSpec (Frame region P) (hashBlock region message length blocks swap cv index)
-      (fun _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
-      (fun r F vec pubBits =>
-        wordsOf F vec pubBits r =
-          _root_.Blake3.chainingValue (wordsOf F vec pubBits cv)
-            (swapBlock (F.eval vec pubBits (if index = 0 then swap else .none).values.2 0)
-              (F.eval vec pubBits (if index = 0 then swap else .none).values.1 0)
-              (wordsOf F vec pubBits (blockValues message index)))
-            0 (wordOf F vec pubBits (Value.constant 32 (blockLength length blocks index)))
-            (wordOf F vec pubBits (Value.constant 32 (blockFlags index blocks)))) := by
+      (fun _ _ t => Frame region P t)
+      (fun r F vec pubBits => wordsOf F vec pubBits r =
+        _root_.Blake3.chainingValue (wordsOf F vec pubBits cv)
+          (swapBlock (F.eval vec pubBits (if index = 0 then swap else .none).values.2.expr 0)
+            (F.eval vec pubBits (if index = 0 then swap else .none).values.1.expr 0)
+            (wordsOf F vec pubBits (blockValues message index)))
+          0 (BitVec.ofNat 32 (blockLength length blocks index))
+          (BitVec.ofNat 32 (blockFlags index blocks))) := by
   unfold hashBlock
-  refine StatementSpec.mono (StatementSpec.bind (compress_spec region P cv _ _ _ _ hcv
-    (width_blockValues message hmsg index) rfl rfl (width_swapValues swap hswap index))
-    fun outputs => StatementSpec.pure (pre := _) _) (fun _ h => h) ?_ ?_
-  · rintro s r u - - ⟨outputs, t, ⟨hF, hlen, hw⟩, rfl, rfl⟩
-    refine ⟨hF, fun k => ?_⟩
-    have hk : k.val < outputs.length := by rw [hlen]; exact k.isLt
-    simp only [Fin.getElem_fin, Vector.getElem_ofFn]
-    rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk, Option.getD_some]
-    exact hw _ (List.getElem_mem hk)
-  · rintro s r F vec pubBits - - - ⟨outputs, hc, rfl⟩
-    rw [← hc]
-    apply Vector.ext; intro k hk
-    simp
+  refine Logic.mono (compress_spec region P _ _ _ _ _) (fun _ h => h) (fun _ _ _ _ _ h => h) ?_
+  rintro s r F ⟨vec, pubBits⟩ - - - h
+  rw [h, wordOf_constant, wordOf_constant]
 
 /-- **A hash.** Hashing a message of at most one chunk outputs the chaining value after its
 blocks, each compressed from the one before. -/
-theorem hash_spec (region : Nat) (P : Array Nat) (key : Vector Value 8) (message : List Value)
-    (length : Nat) (swap : Swap) (hkey : ∀ k : Fin 8, key[k].width = 32)
-    (hmsg : ∀ v ∈ message, v.width = 32)
-    (hswap : swap.values.1.width = 1 ∧ swap.values.2.width = 1) :
+theorem hash_spec (region : Nat) (P : Array Nat) (key : Vector (Value 32) 8)
+    (message : List (Value 32)) (length : Nat) (swap : Swap) :
     StatementSpec (Frame region P) (hash region key message length swap)
-      (fun _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
-      (fun r F vec pubBits =>
-        wordsOf F vec pubBits r = (List.range ((length + 63) / 64)).foldl
-          (fun cv index => _root_.Blake3.chainingValue cv
-            (swapBlock (F.eval vec pubBits (if index = 0 then swap else .none).values.2 0)
-              (F.eval vec pubBits (if index = 0 then swap else .none).values.1 0)
-              (wordsOf F vec pubBits (blockValues message index)))
-            0 (wordOf F vec pubBits (Value.constant 32
-              (blockLength length ((length + 63) / 64) index)))
-            (wordOf F vec pubBits (Value.constant 32 (blockFlags index ((length + 63) / 64)))))
-          (wordsOf F vec pubBits key)) := by
+      (fun _ _ t => Frame region P t)
+      (fun r F vec pubBits => wordsOf F vec pubBits r = (List.range ((length + 63) / 64)).foldl
+        (fun cv index => _root_.Blake3.chainingValue cv
+          (swapBlock (F.eval vec pubBits (if index = 0 then swap else .none).values.2.expr 0)
+            (F.eval vec pubBits (if index = 0 then swap else .none).values.1.expr 0)
+            (wordsOf F vec pubBits (blockValues message index)))
+          0 (BitVec.ofNat 32 (blockLength length ((length + 63) / 64) index))
+          (BitVec.ofNat 32 (blockFlags index ((length + 63) / 64))))
+        (wordsOf F vec pubBits key)) := by
   unfold hash
-  exact StatementSpec.foldlM (Frame region P) (fun cv => ∀ k : Fin 8, cv[k].width = 32)
-    (fun r F vec pubBits => wordsOf F vec pubBits r)
-    (fun F vec pubBits cv index => _root_.Blake3.chainingValue cv
-      (swapBlock (F.eval vec pubBits (if index = 0 then swap else .none).values.2 0)
-        (F.eval vec pubBits (if index = 0 then swap else .none).values.1 0)
-        (wordsOf F vec pubBits (blockValues message index)))
-      0 (wordOf F vec pubBits (Value.constant 32 (blockLength length ((length + 63) / 64) index)))
-      (wordOf F vec pubBits (Value.constant 32 (blockFlags index ((length + 63) / 64)))))
-    (fun cv index hcv => hashBlock_spec region P message length _ swap cv index hcv hmsg hswap)
-    _ key hkey
-
-theorem wordOf_constant (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (n : Nat) :
-    wordOf F vec pubBits (Value.constant 32 n) = BitVec.ofNat 32 n := by
-  apply BitVec.eq_of_getLsbD_eq; intro i hi
-  rw [BitVec.getLsbD_ofNat]
-  simp [wordOf, LinearExpression.eval, Value.constant, hi]
-
-theorem eval_constant (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (w n row : Nat) :
-    F.eval vec pubBits (Value.constant w n) row = n.testBit row := by
-  simp [LinearExpression.eval, Value.constant]
+  refine Logic.mono (Logic.foldlM (Frame region P) (fun _ => True) _
+    (fun r F (e : (InvocationVector → Bits) × (Nat → Bits)) => wordsOf F e.1 e.2 r) _
+    (fun cv index _ _ => Logic.mono (hashBlock_spec region P message length _ swap cv index)
+      (fun _ h => h) (fun _ _ _ _ _ h => ⟨h, trivial⟩) (fun _ _ _ _ _ _ _ h => h)) key trivial)
+    (fun _ h => h) (fun _ _ _ _ _ h => h.1) (fun _ _ _ _ _ _ _ h => h)
 
 /-- The block of two 8-word halves. -/
-theorem blockValues_halves (x y : Vector Value 8) (j : Nat) (hj : j < 16) :
+theorem blockValues_halves (x y : Vector (Value 32) 8) (j : Nat) (hj : j < 16) :
     (blockValues (x.toList ++ y.toList) 0)[j] =
       if h : j < 8 then x[j] else y[j - 8]'(by omega) := by
   unfold blockValues
@@ -784,7 +640,7 @@ theorem blockValues_halves (x y : Vector Value 8) (j : Nat) (hj : j < 16) :
 
 /-- The words of the block of two 8-word halves. -/
 theorem wordsOf_blockValues_halves (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (x y : Vector Value 8) :
+    (pubBits : Nat → Bits) (x y : Vector (Value 32) 8) :
     wordsOf F vec pubBits (blockValues (x.toList ++ y.toList) 0) =
       Vector.ofFn fun j : Fin 16 => if h : j.val < 8 then (wordsOf F vec pubBits x)[j.val]
         else (wordsOf F vec pubBits y)[j.val - 8] := by
@@ -797,93 +653,89 @@ theorem wordsOf_blockValues_halves (F : StatementBuilder) (vec : InvocationVecto
 
 /-- **A Merkle node.** Its words are the node above the child's and the sibling's, in the order
 the bit says. -/
-theorem merkleNode_spec (region : Nat) (P : Array Nat) (key child sibling : Vector Value 8)
-    (bit : Value)
-    (hkey : ∀ k : Fin 8, key[k].width = 32) (hchild : ∀ k : Fin 8, child[k].width = 32)
-    (hsibling : ∀ k : Fin 8, sibling[k].width = 32) (hbit : bit.width = 1) :
+theorem merkleNode_spec (region : Nat) (P : Array Nat) (key child sibling : Vector (Value 32) 8)
+    (bit : Value 1) :
     StatementSpec (Frame region P) (merkleNode region key child sibling bit)
-      (fun _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
+      (fun _ _ t => Frame region P t)
       (fun r F vec pubBits => wordsOf F vec pubBits r =
-        if F.eval vec pubBits bit 0 then
+        if F.eval vec pubBits bit.expr 0 then
           keyedNode (wordsOf F vec pubBits key) (wordsOf F vec pubBits sibling)
             (wordsOf F vec pubBits child)
         else
           keyedNode (wordsOf F vec pubBits key) (wordsOf F vec pubBits child)
             (wordsOf F vec pubBits sibling)) := by
-  have hmsg : ∀ v ∈ child.toList ++ sibling.toList, v.width = 32 := by
-    intro v hv
-    rcases List.mem_append.mp hv with h | h <;>
-      obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp h <;> simp at hi
-    · simpa using hchild ⟨i, hi⟩
-    · simpa using hsibling ⟨i, hi⟩
-  refine StatementSpec.mono (hash_spec region P key _ 64 (.wide bit) hkey hmsg ⟨hbit, rfl⟩)
-    (fun _ h => h) (fun _ _ _ _ _ h => h) ?_
-  rintro s r F vec pubBits - - - h
+  refine Logic.mono (hash_spec region P key _ 64 (.wide bit)) (fun _ h => h)
+    (fun _ _ _ _ _ h => h) ?_
+  rintro s r F ⟨vec, pubBits⟩ - - - h
+  simp only at h ⊢
   rw [h]
   have hflags : blockFlags 0 1 = 27 := by decide
   simp only [show (64 + 63) / 64 = 1 from rfl, List.range_one, List.foldl_cons, List.foldl_nil,
     ↓reduceIte, Swap.values, eval_constant, Nat.zero_testBit, blockLength, Nat.zero_add,
-    Nat.zero_mul, Nat.sub_zero, hflags, wordOf_constant, wordsOf_blockValues_halves,
-    swapBlock_halves]
-  cases F.eval vec pubBits bit 0 <;> simp [keyedNode_eq]
+    Nat.zero_mul, Nat.sub_zero, hflags, wordsOf_blockValues_halves, swapBlock_halves]
+  cases F.eval vec pubBits bit.expr 0 <;> simp [keyedNode_eq]
 
 /-- One layer of a Merkle root over words: the node above `node` and the sibling, in the order
 the bit says. -/
-def rootStep (F : StatementBuilder) (vec : InvocationVector → Bits) (pubBits : Nat → Bits)
-    (node : Vector (BitVec 32) 8) (layer : Vector Value 8 × Vector Value 8 × Value) :
-    Vector (BitVec 32) 8 :=
-  if F.eval vec pubBits layer.2.2 0 then
-    keyedNode (wordsOf F vec pubBits layer.1) (wordsOf F vec pubBits layer.2.1) node
-  else keyedNode (wordsOf F vec pubBits layer.1) node (wordsOf F vec pubBits layer.2.1)
+def layerStep (node : Vector (BitVec 32) 8)
+    (layer : Vector (BitVec 32) 8 × Vector (BitVec 32) 8 × Bool) : Vector (BitVec 32) 8 :=
+  if layer.2.2 then keyedNode layer.1 layer.2.1 node else keyedNode layer.1 node layer.2.1
 
-/-- **A Merkle root.** Its words are the leaf's, hashed up the path layer by layer. -/
-theorem merkleRoot_spec (region : Nat) (P : Array Nat) (keys : List (Vector Value 8))
-    (leaf : Vector Value 8) (path : List (Vector Value 8 × Value))
-    (hkeys : ∀ key ∈ keys, ∀ k : Fin 8, key[k].width = 32)
-    (hleaf : ∀ k : Fin 8, leaf[k].width = 32)
-    (hpath : ∀ p ∈ path, (∀ k : Fin 8, p.1[k].width = 32) ∧ p.2.width = 1) :
+/-- The tree's layers from height `l`, each a key, sibling and bit, hash `x` to the Merkle root
+from there, if each key is its layer's and each bit is its position's. -/
+theorem foldl_layers (pos : Nat) :
+    ∀ (layers : List (Vector (BitVec 32) 8 × Vector (BitVec 32) 8 × Bool)) (l : Nat)
+      (x : Vector (BitVec 32) 8),
+      (∀ i (h : i < layers.length),
+        layers[i].1 = Transaction.domainKey (Transaction.nodeDomain (l + i)) ∧
+        layers[i].2.2 = pos.testBit (l + i)) →
+      layers.foldl layerStep x = Transaction.merkleRootFrom l x pos (layers.map (·.2.1))
+  | [], _, _, _ => rfl
+  | (key, sibling, bit) :: rest, l, x, h => by
+    obtain ⟨hk, hb⟩ := h 0 (by simp)
+    simp only [List.getElem_cons_zero, Nat.add_zero] at hk hb
+    subst hk hb
+    rw [List.foldl_cons, List.map_cons, Transaction.merkleRootFrom, foldl_layers pos rest (l + 1)]
+    · cases pos.testBit l <;> rfl
+    · intro i hi
+      have := h (i + 1) (by simpa using hi)
+      simpa [Nat.add_assoc, Nat.add_comm 1 i] using this
+
+/-- **A Merkle root.** Its words are the transaction statement's Merkle root above the leaf's,
+with the siblings' words as the path, if each layer's key is the domain key of its height and
+each bit is its position's bit of `pos`. -/
+theorem merkleRoot_spec {n : Nat} (region : Nat) (P : Array Nat)
+    (keys : Vector (Vector (Value 32) 8) n) (leaf : Vector (Value 32) 8)
+    (path : Vector (Vector (Value 32) 8 × Value 1) n) :
     StatementSpec (Frame region P) (merkleRoot region keys leaf path)
-      (fun _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
-      (fun r F vec pubBits => wordsOf F vec pubBits r =
-        (keys.zip path).foldl (rootStep F vec pubBits) (wordsOf F vec pubBits leaf)) := by
+      (fun _ _ t => Frame region P t)
+      (fun r F vec pubBits => ∀ pos : Nat, (∀ l (h : l < n),
+          wordsOf F vec pubBits keys[l] = Transaction.domainKey (Transaction.nodeDomain l) ∧
+          pos.testBit l = F.eval vec pubBits path[l].2.expr 0) →
+        wordsOf F vec pubBits r = Transaction.merkleRoot (wordsOf F vec pubBits leaf) pos
+          (path.toList.map fun layer => wordsOf F vec pubBits layer.1)) := by
   unfold merkleRoot
-  have hlayer : ∀ layer ∈ keys.zip path, (∀ k : Fin 8, layer.1[k].width = 32) ∧
-      (∀ k : Fin 8, layer.2.1[k].width = 32) ∧ layer.2.2.width = 1 := by
-    intro layer hl
-    obtain ⟨key, sibling, bit⟩ := layer
-    have hk := List.of_mem_zip hl
-    exact ⟨hkeys key hk.1, (hpath _ hk.2).1, (hpath _ hk.2).2⟩
-  -- Fold over the layers that remain, each known to be one of the path's.
-  suffices ∀ layers : List (Vector Value 8 × Vector Value 8 × Value),
-      (∀ layer ∈ layers, (∀ k : Fin 8, layer.1[k].width = 32) ∧
-      (∀ k : Fin 8, layer.2.1[k].width = 32) ∧ layer.2.2.width = 1) →
-      ∀ node : Vector Value 8, (∀ k : Fin 8, node[k].width = 32) →
-      StatementSpec (Frame region P)
-        (layers.foldlM (fun node (key, sibling, bit) =>
-          merkleNode region key node sibling bit) node)
-        (fun _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
-        (fun r F vec pubBits => wordsOf F vec pubBits r =
-          layers.foldl (rootStep F vec pubBits) (wordsOf F vec pubBits node)) from
-    this _ hlayer leaf hleaf
-  intro layers
-  induction layers with
-  | nil => intro _ node hnode s hs hF; exact ⟨hs, .refl s, ⟨hF, hnode⟩, fun _ _ _ _ _ => rfl⟩
-  | cons layer rest ih =>
-    intro hl node hnode
-    obtain ⟨key, sibling, bit⟩ := layer
-    obtain ⟨hk, hs, hb⟩ := hl _ List.mem_cons_self
-    rw [List.foldlM_cons]
-    refine StatementSpec.mono (StatementSpec.bind
-      (Rf := fun _ _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
-      (ψ := fun node' r F vec pubBits => wordsOf F vec pubBits r =
-        rest.foldl (rootStep F vec pubBits) (wordsOf F vec pubBits node'))
-      (merkleNode_spec region P key node sibling bit hk hnode hs hb) fun node' => ?_)
-      (fun _ h => h) ?_ ?_
-    · intro t hwf ⟨_, _, _, hF, hnode'⟩
-      exact ih (fun l h => hl l (List.mem_cons_of_mem _ h)) node' hnode' t hwf hF
-    · rintro s r u - - ⟨_, _, _, hu⟩; exact hu
-    · rintro s r F vec pubBits - - - ⟨node', e₁, e₂⟩
-      rw [e₂, e₁, List.foldl_cons]
-      rfl
+  -- Each layer, as words.
+  let words (F : StatementBuilder) (e : (InvocationVector → Bits) × (Nat → Bits))
+      (layer : Vector (Value 32) 8 × Vector (Value 32) 8 × Value 1) :=
+    (wordsOf F e.1 e.2 layer.1, wordsOf F e.1 e.2 layer.2.1, F.eval e.1 e.2 layer.2.2.expr 0)
+  refine Logic.mono (Logic.foldlM (Frame region P) (fun _ => True) _
+    (fun r F (e : (InvocationVector → Bits) × (Nat → Bits)) => wordsOf F e.1 e.2 r)
+    (fun F e node layer => layerStep node (words F e layer))
+    (fun node layer _ _ => Logic.mono (merkleNode_spec region P layer.1 node layer.2.1 layer.2.2)
+      (fun _ h => h) (fun _ _ _ _ _ h => ⟨h, trivial⟩) (fun _ _ _ _ _ _ _ h => h)) leaf trivial)
+    (fun _ h => h) (fun _ _ _ _ _ h => h.1) ?_
+  rintro s r F ⟨vec, pubBits⟩ - - - h pos hlayers
+  simp only at h ⊢
+  rw [h, ← List.foldl_map (f := words F (vec, pubBits)), Transaction.merkleRoot,
+    foldl_layers pos _ 0]
+  · congr 1
+    apply List.ext_getElem (by simp)
+    intro l h₁ h₂
+    simp [words]
+  · intro i hi
+    simp only [List.length_map, List.length_zip, Vector.length_toList, Nat.min_self] at hi
+    obtain ⟨hk, hb⟩ := hlayers i hi
+    simp [words, hk, hb]
 
 end Gadgets.Blake3
