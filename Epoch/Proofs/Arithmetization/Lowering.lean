@@ -567,21 +567,6 @@ theorem Forall₂.compose {α β γ : Type} {R : α → β → Prop} {S : β →
   | _, _, _, .nil, .nil => .nil
   | _, _, _, .cons hab rest, .cons hbc rest' => .cons ⟨_, hab, hbc⟩ (rest.compose rest')
 
-/-- The bits of invocation vector `v` that witness `W` of `C` holds, read with the layout of
-`S`'s chip; zero if `C` has no such invocation. -/
-def vectorBits (S : Statement) (C : ChipSystem) (W : Witness C.wordLog) (v : InvocationVector) :
-    Bits :=
-  if h : v.region < C.regions.size then
-    if hi : v.invocation < C.regions[v.region].invocations then
-      (S.regions[v.region]!).chip.decode (C.sliceWitness W ⟨v.region, h⟩ ⟨v.invocation, hi⟩)
-        v.committed
-    else fun _ => false
-  else fun _ => false
-
-/-- The bits of public value `id`, or zero if there is no such public word. -/
-def publicBits (C : ChipSystem) (pub : PublicInput C.publicWords) (id : Nat) : Bits :=
-  if h : id < C.publicWords then fun i => (pub ⟨id, h⟩).getLsbD i else fun _ => false
-
 theorem size_chipRegions (S : Statement) : S.chipRegions.size = S.regions.size := by
   simp [Statement.chipRegions]
 
@@ -651,7 +636,7 @@ theorem Statement.lower_sound (S : Statement) {C : ChipSystem} (hC : S.lower = s
     have h := holds_of_eq (chipRegions_chip S r hr') hrows _ (hchips ⟨r, hr'⟩ ⟨inv, hi'⟩)
     have hv : (fun id => vectorBits S _ W ⟨r, inv, id⟩) =
         (S.regions[r]!).chip.decode (ChipSystem.sliceWitness _ W ⟨r, hr'⟩ ⟨inv, hi'⟩) := by
-      funext id; simp only [vectorBits, hr', hi', ↓reduceDIte]
+      funext id; simp only [vectorBits, hr', hi', ↓reduceDIte]; rfl
     rw [hv]; exact h
   · -- Every copy constraint holds: its check is zero.
     intro c hc row h64
@@ -742,5 +727,22 @@ theorem Statement.lower_sound (S : Statement) {C : ChipSystem} (hC : S.lower = s
       simp only at h1 h2 h3
       subst h1 h2 h3
       simp [publicBits, hword]
+
+/-- A lowered statement has one public word per public value. -/
+theorem Statement.lower_publicWords (S : Statement) {C : ChipSystem} (hC : S.lower = some C) :
+    C.publicWords = S.publicWidths.size := by
+  unfold Statement.lower at hC
+  by_cases hfit : S.regions.all (·.chip.RowsFit) = true
+  case neg => simp [hfit] at hC
+  simp only [hfit, ↓reduceIte] at hC
+  cases hl : S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) with
+  | none => simp [hl] at hC
+  | some l =>
+  simp only [hl] at hC
+  unfold checkedSystem at hC
+  split at hC
+  case isFalse => contradiction
+  cases hC
+  rfl
 
 end Arithmetization

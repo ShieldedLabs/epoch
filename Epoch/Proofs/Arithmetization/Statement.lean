@@ -237,17 +237,6 @@ def groundVal (vec : InvocationVector → Bits) (pubBits : Nat → Bits) : Origi
   | .publicValue id => pubBits id
   | .privateInput _ => fun _ => false
 
-/-- The bits of an origin in the statement `s` builds: a private input's are those of the
-invocation vector it lives in, or zero if it lives in none. -/
-def StatementBuilder.val (s : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) : Origin → Bits
-  | .invocation v => vec v
-  | .publicValue id => pubBits id
-  | .privateInput id =>
-    match s.home? id with
-    | some home => vec home
-    | none => fun _ => false
-
 /-- The bits of a linear expression. -/
 def LinearExpression.eval (val : Origin → Bits) (e : LinearExpression) : Bits :=
   fun row => termsAt val e.terms row ^^ e.constant.testBit row
@@ -651,14 +640,14 @@ theorem run_publishOne (value : Value) (s : StatementBuilder) :
 theorem publishOne_spec (pre : StatementBuilder → Prop) (value : Value) :
     StatementSpec pre (publishOne value)
       (fun s id t => id = s.publicWidths.size ∧
-        t.publicWidths.size = s.publicWidths.size + 1 ∧ t.privateInputs = s.privateInputs ∧
+        t.publicWidths = s.publicWidths.push value.width ∧ t.privateInputs = s.privateInputs ∧
         t.regions = s.regions)
       (fun id F vec pubBits => ∀ row < 64, row < value.width →
         pubBits id row = F.eval vec pubBits value row) := by
   intro s hs _
   rw [run_publishOne]
   refine ⟨hs, ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩,
-    by simp, fun _ _ h => h, List.prefix_refl _⟩, ⟨rfl, by simp, rfl, rfl⟩,
+    by simp, fun _ _ h => h, List.prefix_refl _⟩, ⟨rfl, rfl, rfl, rfl⟩,
     fun F vec pubBits hG hH row h64 hw => ?_⟩
   refine finish_publicOutput F vec pubBits hH.2 ?_ h64 hw
   obtain ⟨t, ht⟩ := hG.publicOutputs
@@ -669,7 +658,7 @@ theorem publishOne_spec (pre : StatementBuilder → Prop) (value : Value) :
 theorem publicOutput_spec (pre : StatementBuilder → Prop) :
     ∀ values : List Value, StatementSpec pre (publicOutput values)
       (fun s ids t => ids = (List.range values.length).map (s.publicWidths.size + ·) ∧
-        t.publicWidths.size = s.publicWidths.size + values.length ∧
+        t.publicWidths.toList = s.publicWidths.toList ++ values.map (·.width) ∧
         t.privateInputs = s.privateInputs ∧ t.regions = s.regions)
       (fun ids F vec pubBits => ∀ k (hi : k < ids.length) (hv : k < values.length), ∀ row < 64,
         row < values[k].width → pubBits ids[k] row = F.eval vec pubBits values[k] row)
@@ -677,16 +666,16 @@ theorem publicOutput_spec (pre : StatementBuilder → Prop) :
     intro s hs _
     have : (publicOutput []).run s = ([], s) := rfl
     rw [this]
-    exact ⟨hs, .refl s, ⟨rfl, rfl, rfl, rfl⟩, fun _ _ _ _ _ k hk => absurd hk (by simp)⟩
+    exact ⟨hs, .refl s, ⟨rfl, by simp, rfl, rfl⟩, fun _ _ _ _ _ k hk => absurd hk (by simp)⟩
   | v :: vs => by
     rw [publicOutput_eq, List.mapM_cons, ← publicOutput_eq]
     refine StatementSpec.mono (StatementSpec.bind (publishOne_spec pre v) fun id =>
       StatementSpec.bind (publicOutput_spec _ vs) fun ids =>
         StatementSpec.pure (pre := _) (id :: ids)) (fun _ h => h) ?_ ?_
     · rintro s r u - - ⟨id, t, ⟨rfl, ht, htp, htr⟩, ids, u', ⟨rfl, hu, hup, hur⟩, rfl, rfl⟩
-      refine ⟨?_, by rw [hu, ht]; simp; omega, hup.trans htp, hur.trans htr⟩
+      refine ⟨?_, by rw [hu, ht]; simp, hup.trans htp, hur.trans htr⟩
       simp only [List.length_cons, List.range_succ_eq_map, List.map_cons, Nat.add_zero,
-        List.map_map, ht]
+        List.map_map, ht, Array.size_push]
       congr 1
       apply List.map_congr_left; intro k _; simp; omega
     · rintro s r F vec pubBits - - - ⟨id, hid, ids, hids, rfl⟩ k hk hv row h64 hw

@@ -252,6 +252,17 @@ def StatementBuilder.resolveOrigin (s : StatementBuilder) : Origin → Origin
 def StatementBuilder.resolve (s : StatementBuilder) (e : LinearExpression) : LinearExpression :=
   { e with terms := normalize (e.terms.map fun p => { p with source := s.resolveOrigin p.source }) }
 
+/-- The bits of an origin in the statement `s` builds: a private input's are those of the
+invocation vector it lives in, or zero if it lives in none. -/
+def StatementBuilder.val (s : StatementBuilder) (vec : InvocationVector → Bits)
+    (pubBits : Nat → Bits) : Origin → Bits
+  | .invocation v => vec v
+  | .publicValue id => pubBits id
+  | .privateInput id =>
+    match s.home? id with
+    | some home => vec home
+    | none => fun _ => false
+
 /-- A copy constraint from normalized terms, split into committed and public placements. -/
 def copyConstraint (terms : List (Placement Origin)) (constant : Nat) : CopyConstraint where
   committed := terms.filterMap fun p => match p.source with

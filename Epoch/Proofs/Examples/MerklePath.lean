@@ -5,17 +5,21 @@ import Epoch.Proofs.Arithmetization.Lowering
 /-!
 # Soundness of the Merkle path
 
-At every depth `n` and on every public input `pub`, every witness that satisfies the Merkle path
-chip system holds a leaf, position and Merkle path whose root, as the transaction statement
-defines it, is the root `pub` states (`spec_of_satisfies`), and `pub` is that root's one encoding
-(`encodePublic_rootOf`). Together, `sound_of_satisfies`; as a reduction, `sound`.
+At every depth `n`, for every chip system `C` the statement lowers to, and on every root, every
+witness that satisfies `C` on the root's public input holds a leaf, position and path whose
+Merkle root, as the transaction statement defines it, is that root (`sound`). A public input `C`
+accepts is the encoding of the root it states (`encodePublic_rootOf`).
+
+The proof is the statement program's: lowering is sound for every statement, the program's
+specification follows from `merkleRoot_spec`, and what is left is to read the tree's layers as
+the transaction statement's Merkle root.
 -/
 
 namespace Examples.MerklePath
 
 open R1CS Arithmetization Gadgets.Blake3 Transaction
 
-/-! ## The statement -/
+/-! ## The tree -/
 
 theorem testBit_posOf : ∀ (bs : List Bool) (l : Nat) (h : l < bs.length),
     (posOf bs).testBit l = bs[l] := by
@@ -31,370 +35,285 @@ theorem testBit_posOf : ∀ (bs : List Bool) (l : Nat) (h : l < bs.length),
         cases b <;> simp [posOf] <;> omega]
       exact ih l (by simpa using h)
 
-/-! ## The tree, unfolded -/
+/-- One layer of the tree: the node above `node` and the sibling, in the order the bit says. -/
+def layerStep (node : Digest) (layer : Digest × Digest × Bool) : Digest :=
+  if layer.2.2 then keyedNode layer.1 layer.2.1 node else keyedNode layer.1 node layer.2.1
 
-/-- A node is one compression of the two children under the layer's key. -/
-theorem nodeHash_eq (l : Nat) (left right : Digest) :
-    nodeHash l left right =
-      _root_.Blake3.chainingValue (domainKey (nodeDomain l))
-        (_root_.Blake3.block (left.toList ++ right.toList)) 0 64#32 0x1B#32 := by
-  simp only [nodeHash, _root_.Blake3.hashWords, _root_.Blake3.chunkBlocks]
-  rfl
+/-- The tree's layers from height `l`, each a key, sibling and bit, hash `x` to the Merkle root
+from there, if each key is its layer's and each bit is its position's. -/
+theorem foldl_layers (pos : Nat) :
+    ∀ (layers : List (Digest × Digest × Bool)) (l : Nat) (x : Digest),
+      (∀ i (h : i < layers.length), layers[i].1 = domainKey (nodeDomain (l + i)) ∧
+        layers[i].2.2 = pos.testBit (l + i)) →
+      layers.foldl layerStep x = merkleRootFrom l x pos (layers.map (·.2.1))
+  | [], _, _, _ => rfl
+  | (key, sibling, bit) :: rest, l, x, h => by
+    obtain ⟨hk, hb⟩ := h 0 (by simp)
+    simp only [List.getElem_cons_zero, Nat.add_zero] at hk hb
+    subst hk hb
+    rw [List.foldl_cons, List.map_cons, merkleRootFrom, foldl_layers pos rest (l + 1)]
+    · cases pos.testBit l <;> rfl
+    · intro i hi
+      have := h (i + 1) (by simpa using hi)
+      simpa [Nat.add_assoc, Nat.add_comm 1 i] using this
 
-/-! ## The tree, layer by layer -/
+/-! ## The program -/
 
-/-- If each layer's output is the node above its child and sibling, in the order its bit says,
-and each layer's child is the output below, the Merkle root is the last output. -/
-theorem merkleRoot_chain {n : Nat} [NeZero n] (child sib out : Fin n → Digest)
-    (bit : Fin n → Bool)
-    (hL : ∀ l, out l =
-      if bit l then nodeHash l (sib l) (child l) else nodeHash l (child l) (sib l))
-    (hC : ∀ l (h : l + 1 < n), child ⟨l + 1, h⟩ = out ⟨l, by omega⟩) :
-    merkleRoot (child 0) (posOf (List.ofFn bit)) (List.ofFn sib) = out (last n) := by
-  have hn := Nat.pos_of_ne_zero (NeZero.ne n)
-  have hdrop : ∀ j (hj : j < n),
-      (List.ofFn sib).drop j = sib ⟨j, hj⟩ :: (List.ofFn sib).drop (j + 1) := by
-    intro j hj
-    rw [List.drop_eq_getElem_cons (by simpa using hj)]
-    simp
-  have hbit : ∀ j (hj : j < n), (posOf (List.ofFn bit)).testBit j = bit ⟨j, hj⟩ := by
-    intro j hj
-    rw [testBit_posOf _ j (by simpa using hj)]
-    simp
-  -- After layer `j`, the root is the root above output `j` with the rest of the path.
-  have step : ∀ j (hj : j < n),
-      merkleRoot (child 0) (posOf (List.ofFn bit)) (List.ofFn sib) =
-        merkleRootFrom (j + 1) (out ⟨j, hj⟩) (posOf (List.ofFn bit))
-          ((List.ofFn sib).drop (j + 1)) := by
-    intro j
-    induction j with
-    | zero =>
-      intro hj
-      have h0 : (0 : Fin n) = ⟨0, hj⟩ := Fin.ext (by simp)
-      rw [Transaction.merkleRoot, ← List.drop_zero (l := List.ofFn sib), hdrop 0 hj, merkleRootFrom,
-        hbit 0 hj, hL ⟨0, hj⟩, h0]
-      rfl
-    | succ j ih =>
-      intro hj
-      rw [ih (by omega), hdrop (j + 1) hj, merkleRootFrom, hbit (j + 1) hj, hL ⟨j + 1, hj⟩,
-        hC j hj]
-  rw [step (n - 1) (by omega), show n - 1 + 1 = n from by omega,
-    List.drop_of_length_le (by simp), merkleRootFrom]
-  rfl
+/-- What one layer's private inputs are: a sibling and a bit, the 9 private inputs from the
+count `k` they start at. -/
+def LayerAt (k : Nat) (layer : Vector Value 8 × Value) : Prop :=
+  (∀ i : Fin 8, layer.1[i] = .whole 32 (.privateInput (k + i))) ∧
+    layer.2 = .whole 1 (.privateInput (k + 8))
 
-/-! ## Ports and checks -/
+theorem layerInputs_spec (pre : StatementBuilder → Prop) :
+    StatementSpec pre layerInputs
+      (fun s layer t => t.privateInputs.size = s.privateInputs.size + 9 ∧
+        t.publicWidths = s.publicWidths ∧ LayerAt s.privateInputs.size layer)
+      (fun _ _ _ _ => True) := by
+  unfold layerInputs
+  refine StatementSpec.mono (StatementSpec.bind (privateInputs_spec pre 32 8) fun sibling =>
+    StatementSpec.bind (privateInputs_spec _ 1 1) fun bit =>
+      StatementSpec.pure (pre := _) (sibling, bit[0])) (fun _ h => h) ?_
+    (fun _ _ _ _ _ _ _ _ _ => trivial)
+  rintro s r u - - ⟨sibling, t, ⟨hs, ht, htp⟩, bit, u', ⟨hb, hu, hup⟩, rfl, rfl⟩
+  refine ⟨by rw [hu, ht], hup.trans htp, fun i => hs i, ?_⟩
+  simpa [ht] using hb 0
 
-theorem ports_length : ports.length = 27 := by simp [ports]
+/-- The statement after the compression region. -/
+def afterNew : StatementBuilder := (Gadgets.Blake3.new.run {}).2
 
-/-- Port `p`. -/
-def portAt (p : Fin 27) : PortSpec := ports[p.val]'(by rw [ports_length]; exact p.isLt)
+theorem afterNew_frame : Frame 0 0 0 afterNew :=
+  ⟨⟨by decide, rfl⟩, rfl, rfl⟩
 
-theorem portAt_eq (p : Fin 27) : portAt p = portOf p := by
-  simp only [portAt, ports, List.getElem_ofFn]
+theorem afterNew_wf : afterNew.WF :=
+  (addRegion_spec (fun _ => True) "blake3 compression" compressionChip {}
+    (fun _ h => absurd h (by simp)) trivial).1
 
-theorem ports_lane_low (p : Fin 27) : (portAt p).lane = 0 ∧ (portAt p).low = 0 := by
-  rw [portAt_eq]; unfold portOf
-  repeat' split
-  all_goals exact ⟨rfl, rfl⟩
+theorem built_eq (n : Nat) : built n = ((body n 0).run afterNew).2 := rfl
 
-theorem port_cv (k : Fin 8) : portAt ⟨cvPort k, cvPort_lt k⟩ = vectorPort (cvId k) := by
-  rw [portAt_eq]; simp [portOf, cvPort]
-theorem port_output (k : Fin 8) :
-    portAt ⟨outputPort k, outputPort_lt k⟩ = vectorPort (outputId k) := by
-  rw [portAt_eq]; unfold portOf
-  have := k.isLt
-  have h₁ : ¬ (11 + 2 * k.val < 8) := by omega
-  have h₂ : 11 + 2 * k.val ≠ 8 := by omega
-  have h₃ : 11 + 2 * k.val ≠ 9 := by omega
-  have h₄ : 11 + 2 * k.val ≠ 10 := by omega
-  have h₅ : (11 + 2 * k.val - 11) % 2 = 0 := by omega
-  simp only [outputPort, h₁, h₂, h₃, h₄, h₅, ↓reduceDIte, ↓reduceIte]
-  congr 2
-  exact Fin.ext (show (11 + 2 * k.val - 11) / 2 = k.val by omega)
-theorem port_block (k : Fin 8) :
-    portAt ⟨blockPort k, blockPort_lt k⟩ = vectorPort (childId k) := by
-  rw [portAt_eq]; unfold portOf
-  have := k.isLt
-  have h₁ : ¬ (12 + 2 * k.val < 8) := by omega
-  have h₂ : 12 + 2 * k.val ≠ 8 := by omega
-  have h₃ : 12 + 2 * k.val ≠ 9 := by omega
-  have h₄ : 12 + 2 * k.val ≠ 10 := by omega
-  have h₅ : ¬ (12 + 2 * k.val - 11) % 2 = 0 := by omega
-  simp only [blockPort, childId, h₁, h₂, h₃, h₄, h₅, ↓reduceDIte, ↓reduceIte]
-  congr 2
-  exact Fin.ext (show (12 + 2 * k.val - 12) / 2 = k.val by omega)
-theorem port_blockLength : portAt ⟨blockLengthPort, by decide⟩ = vectorPort blockLengthId := by
-  rw [portAt_eq]; rfl
-theorem port_flags : portAt ⟨flagsPort, by decide⟩ = vectorPort flagsId := by
-  rw [portAt_eq]; rfl
-theorem port_narrow : portAt ⟨narrowPort, by decide⟩ = vectorPort swapNarrowId 1 := by
-  rw [portAt_eq]; rfl
-
-theorem pack64_false : pack64 (fun _ => false) = 0#64 :=
-  BitVec.eq_of_getLsbD_eq fun i hi => by rw [getLsbD_pack64 _ ⟨i, hi⟩]; simp
-
-theorem evalLocalOperand_const {m : Nat} (pub : PublicInput m) (c : Nat) :
-    evalLocalOperand pub ({ lanes := fun _ => #[], const := BitVec.ofNat 64 c } : LocalOperand m) =
-      BitVec.ofNat 64 c := by
-  show pack64 (fun _ => Array.foldl _ false #[]) ^^^ _ = _
-  simp only [Array.foldl_empty, pack64_false, BitVec.zero_xor]
-
-theorem evalLocalOperand_publicWord {m : Nat} (pub : PublicInput m) (j : Fin m) {i : Nat}
-    (hi : i < 32) :
-    (evalLocalOperand pub
-      ({ lanes := fun k => if k.val < 32 then #[⟨j, k⟩] else #[], const := 0 } :
-        LocalOperand m)).getLsbD i = (pub j).getLsbD i := by
-  simp only [evalLocalOperand, BitVec.getLsbD_xor]
-  rw [getLsbD_pack64 _ ⟨i, by omega⟩]
-  simp only [hi, ↓reduceIte]
-  rw [← Array.foldl_toList]
-  simp [BitVec.getLsbD_eq_getElem (show i < 64 by omega)]
-
-/-- Bit `i` of the high-bits operand, from bit 32 up, is bit `i` of the public word. -/
-theorem evalLocalOperand_highBits (pub : PublicInput 8) (j : Fin 8) {i : Nat} (hlo : 32 ≤ i)
-    (hi : i < 64) :
-    (evalLocalOperand pub (highBitsOperand j)).getLsbD i = (pub j).getLsbD i := by
-  simp only [highBitsOperand, evalLocalOperand, BitVec.getLsbD_xor]
-  rw [getLsbD_pack64 _ ⟨i, hi⟩]
-  simp only [hlo, ↓reduceIte]
-  rw [← Array.foldl_toList]
-  simp [BitVec.getLsbD_eq_getElem hi]
-
-section Depth
-
-variable {n : Nat} [NeZero n]
-
-theorem evalPort_unfold (W : R1CS.Witness (system n).wordLog) (l : Fin n) (p : Fin 27) :
-    (system n).evalPort W (portRef n l p) =
-      evalLocalOperand
-        ((system n).sliceWitness W ⟨0, by simp [system, regions]⟩ ⟨l.val, l.isLt⟩)
-        (chip.io ⟨p.val, by show p.val < ports.length; rw [ports_length]; exact p.isLt⟩) := rfl
-
-/-- Bit `k` of a port is bit `k` of its committed vector, below the port's length. -/
-theorem evalPort_bit (W : R1CS.Witness (system n).wordLog) (l : Fin n) (p : Fin 27) {k : Nat}
-    (hk : k < 64) :
-    ((system n).evalPort W (portRef n l p)).getLsbD k =
-      (decide (k < (portAt p).length) && committed W l (portAt p).id k) := by
-  obtain ⟨hlane, hlow⟩ := ports_lane_low p
-  rw [evalPort_unfold]
-  refine (lower_io_getLsbD compressionChip "blake3 compression" ports _
-    ⟨p.val, by rw [ports_length]; exact p.isLt⟩ hk).trans ?_
-  change (decide ((portAt p).lane ≤ k ∧ k < (portAt p).lane + (portAt p).length) &&
-    compressionChip.decode _ (portAt p).id ((portAt p).low + (k - (portAt p).lane))) = _
-  rw [hlane, hlow]
-  simp only [Nat.zero_le, true_and, Nat.zero_add, Nat.sub_zero]
-  rfl
-
-/-- A port whose check pins it to the constant `c` reads `c`. -/
-theorem constCheck_spec {pub : PublicInput 8} {W : R1CS.Witness (system n).wordLog} {l : Fin n}
-    {p : Fin 27} {c : Nat} (h : (system n).evalIOCheck pub W (constCheck n l p c) = 0#64) :
-    (system n).evalPort W (portRef n l p) = BitVec.ofNat 64 c :=
-  (ChipSystem.evalPort_eq_public (system n) h).trans (evalLocalOperand_const _ _)
-
-/-- Two ports joined by a check read the same word. -/
-theorem linkCheck_spec {pub : PublicInput 8} {W : R1CS.Witness (system n).wordLog} {l : Nat}
-    {hl : l + 1 < n} {k : Fin 8} (h : (system n).evalIOCheck pub W (linkCheck n l hl k) = 0#64) :
-    (system n).evalPort W (portRef n ⟨l, by omega⟩ ⟨outputPort k, outputPort_lt k⟩) =
-      (system n).evalPort W (portRef n ⟨l + 1, hl⟩ ⟨blockPort k, blockPort_lt k⟩) :=
-  ChipSystem.evalPort_eq_of_pair (system n) h
-
-/-- A port whose check reads public word `j` holds it in its low 32 bits. -/
-theorem rootCheck_spec {pub : PublicInput 8} {W : R1CS.Witness (system n).wordLog} {k : Fin 8}
-    (h : (system n).evalIOCheck pub W (rootCheck n k) = 0#64) {i : Nat} (hi : i < 32) :
-    ((system n).evalPort W (portRef n (last n) ⟨outputPort k, outputPort_lt k⟩)).getLsbD i =
-      (pub k).getLsbD i := by
-  rw [ChipSystem.evalPort_eq_public (system n) h]
-  exact evalLocalOperand_publicWord pub k hi
-
-/-- A 32-bit port's word, from its port value. -/
-theorem word_of_port {W : R1CS.Witness (system n).wordLog} {l : Fin n} {p : Fin 27} {id : Nat}
-    (hp : portAt p = vectorPort id) :
-    toWord 32 (committed W l id) = ((system n).evalPort W (portRef n l p)).setWidth 32 := by
-  apply BitVec.eq_of_getLsbD_eq; intro i hi
-  rw [BitVec.getLsbD_setWidth, evalPort_bit W l p (by omega), hp]
-  simp [hi, vectorPort]
-
-theorem word_of_const {W : R1CS.Witness (system n).wordLog} {l : Fin n} {p : Fin 27} {id c : Nat}
-    (hp : portAt p = vectorPort id)
-    (hc : (system n).evalPort W (portRef n l p) = BitVec.ofNat 64 c) :
-    toWord 32 (committed W l id) = BitVec.ofNat 32 c := by
-  rw [word_of_port hp, hc]
-  apply BitVec.eq_of_getLsbD_eq; intro i hi
-  simp [hi]
-
-/-! ## Membership of the checks -/
-
-theorem mem_ioChecks_of_inv (l : Fin n) {c : IOCheck 8 (regions n)}
-    (h : c ∈ invocationChecks n l) : c ∈ (system n).ioChecks.toList := by
-  show c ∈ ioChecks n
-  exact List.mem_append_left _
-    (List.mem_append_left _ (List.mem_flatMap.mpr ⟨l, List.mem_finRange l, h⟩))
-
-omit [NeZero n] in
-theorem mem_cv (l : Fin n) (k : Fin 8) :
-    constCheck n l ⟨cvPort k, cvPort_lt k⟩ (keyWord l k) ∈ invocationChecks n l := by
-  simp only [invocationChecks]
-  exact List.mem_append_left _
-    (List.mem_append_left _ (List.mem_map.mpr ⟨k, List.mem_finRange k, rfl⟩))
-
-omit [NeZero n] in
-theorem mem_tail (l : Fin n) :
-    constCheck n l ⟨blockLengthPort, by decide⟩ 64 ∈ invocationChecks n l ∧
-      constCheck n l ⟨flagsPort, by decide⟩ keyedFlags ∈ invocationChecks n l ∧
-      constCheck n l ⟨narrowPort, by decide⟩ 0 ∈ invocationChecks n l := by
-  simp only [invocationChecks]
-  exact ⟨List.mem_append_right _ (by simp), List.mem_append_right _ (by simp),
-    List.mem_append_right _ (by simp)⟩
-
-omit [NeZero n] in
-theorem mem_link (l : Nat) (h : l + 1 < n) (k : Fin 8) :
-    linkCheck n l h k ∈ invocationChecks n ⟨l + 1, h⟩ := by
-  simp only [invocationChecks]
-  exact List.mem_append_left _
-    (List.mem_append_right _ (List.mem_map.mpr ⟨k, List.mem_finRange k, rfl⟩))
-
-theorem mem_root (k : Fin 8) : rootCheck n k ∈ (system n).ioChecks.toList := by
-  show rootCheck n k ∈ ioChecks n
-  exact List.mem_append_left _
-    (List.mem_append_right _ (List.mem_map.mpr ⟨k, List.mem_finRange k, rfl⟩))
-
-theorem mem_highBits (k : Fin 8) : highBitsCheck n k ∈ (system n).ioChecks.toList := by
-  show highBitsCheck n k ∈ ioChecks n
-  exact List.mem_append_right _ (List.mem_map.mpr ⟨k, List.mem_finRange k, rfl⟩)
-
-/-! ## One layer -/
-
-/-- What one invocation computes, given the checks that pin its inputs: the node above its
-child and sibling, in the order its position bit says. -/
-theorem layer {W : R1CS.Witness (system n).wordLog} {l : Fin n}
-    (hHolds : compressionChip.Holds (committed W l))
-    (hcv : ∀ k : Fin 8, toWord 32 (committed W l (cvId k)) = (domainKey (nodeDomain l))[k])
-    (hlen : toWord 32 (committed W l blockLengthId) = 64#32)
-    (hflags : toWord 32 (committed W l flagsId) = 0x1B#32)
-    (hnarrow : committed W l swapNarrowId 0 = false) :
-    (Vector.ofFn fun k => toWord 32 (committed W l (outputId k))) =
-      (if committed W l swapWideId 0 then
-        nodeHash l (Vector.ofFn fun k => toWord 32 (committed W l (siblingId k)))
-          (Vector.ofFn fun k => toWord 32 (committed W l (childId k)))
-      else
-        nodeHash l (Vector.ofFn fun k => toWord 32 (committed W l (childId k)))
-          (Vector.ofFn fun k => toWord 32 (committed W l (siblingId k)))) := by
-  have hblock : (Vector.ofFn fun j : Fin 16 => toWord 32 (committed W l (blockId j))) =
-      Vector.ofFn fun j : Fin 16 =>
-        if h : j.val < 8 then
-          (Vector.ofFn fun k => toWord 32 (committed W l (childId k)))[j.val]
-        else
-          (Vector.ofFn fun k =>
-            toWord 32 (committed W l (siblingId k)))[j.val - 8]'(by omega) := by
-    apply Vector.ext; intro j hj
-    simp only [Vector.getElem_ofFn, childId, siblingId]
-    split
-    · rfl
-    · congr 3; ext; simp; omega
-  have hkey : (Vector.ofFn fun k => toWord 32 (committed W l (cvId k))) =
-      domainKey (nodeDomain l) := by
+/-- What the program builds, in every statement it grows into: the root's words, which are the
+public values, are the Merkle root of the leaf's words with the path's, each private input read
+where it lives. -/
+theorem body_spec (n : Nat) :
+    let F := ((body n 0).run afterNew).2
+    F.publicWidths.toList = List.replicate 8 32 ∧
+      ∀ F' vec pubBits, F.Grows F' → F'.Holds vec pubBits →
+        ∃ root : Vector Value 8,
+          (∀ k : Fin 8, ∀ row < 32, pubBits k row = F'.eval vec pubBits root[k] row) ∧
+          wordsOf F' vec pubBits root =
+            ((List.range n).map nodeKey |>.zip ((List.range n).map fun l =>
+              ((Vector.ofFn fun i : Fin 8 => (LinearExpression.whole 32
+                (.privateInput (8 + 9 * l + i)) : Value)),
+               (LinearExpression.whole 1 (.privateInput (8 + 9 * l + 8)) : Value)))).foldl
+              (rootStep F' vec pubBits)
+              (wordsOf F' vec pubBits (Vector.ofFn fun i : Fin 8 =>
+                (LinearExpression.whole 32 (.privateInput i) : Value))) := by
+  intro F
+  -- The leaf: private inputs 0 to 7.
+  obtain ⟨w₂, g₂, ⟨hleaf, hc₂, hp₂⟩, -⟩ :=
+    privateInputs_spec (Frame 0 0 0) 32 8 afterNew afterNew_wf afterNew_frame
+  generalize hp₂' : (privateInputs 8 32).run afterNew = p₂ at w₂ g₂ hleaf hc₂ hp₂
+  -- The path: 9 private inputs per layer.
+  have hI₂ : p₂.2.HasRegion 0 compressionChip ∧ p₂.2.publicWidths.size = 0 :=
+    ⟨afterNew_frame.1.grow g₂, by rw [hp₂]; rfl⟩
+  obtain ⟨w₃, g₃, ⟨hI₃, hc₃, hlen₃, hpath⟩, -⟩ :=
+    StatementSpec.mapM (fun s => s.HasRegion 0 compressionChip ∧ s.publicWidths.size = 0)
+      (·.privateInputs.size) 9 (fun _ k layer => LayerAt k layer)
+      (fun _ => StatementSpec.mono (layerInputs_spec _) (fun _ h => h)
+        (fun _ _ _ hI hG ⟨hc, hp, hl⟩ => ⟨⟨hI.1.grow hG, by rw [hp]; exact hI.2⟩, hc, hl⟩)
+        (fun _ _ _ _ _ _ _ _ h => h))
+      (List.range n) p₂.2 w₂ hI₂
+  generalize hp₃' : ((List.range n).mapM fun _ => layerInputs).run p₂.2 = p₃
+    at w₃ g₃ hI₃ hc₃ hlen₃ hpath
+  -- The root.
+  have hkeys : ∀ key ∈ (List.range n).map nodeKey, ∀ k : Fin 8, key[k].width = 32 := by
+    intro key hk k
+    obtain ⟨l, -, rfl⟩ := List.mem_map.mp hk
+    simp [nodeKey, Value.constant]
+  have hleafw : ∀ k : Fin 8, p₂.1[k].width = 32 := by
+    intro k; rw [hleaf k]; rfl
+  have hpathw : ∀ p ∈ p₃.1, (∀ k : Fin 8, p.1[k].width = 32) ∧ p.2.width = 1 := by
+    intro p hp
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hp
+    obtain ⟨hs, hb⟩ := hpath i hi (by rw [hlen₃] at hi; simpa using hi)
+    exact ⟨fun k => by rw [hs k]; rfl, by rw [hb]; rfl⟩
+  have hF₃ : Frame 0 0 (8 + 9 * n) p₃.2 :=
+    ⟨hI₃.1, hI₃.2, by
+      rw [hc₃, hc₂, show afterNew.privateInputs.size = 0 from rfl, List.length_range]⟩
+  obtain ⟨w₄, g₄, ⟨hF₄, hroot⟩, sem₄⟩ :=
+    merkleRoot_spec 0 0 (8 + 9 * n) _ p₂.1 p₃.1 hkeys hleafw hpathw p₃.2 w₃ hF₃
+  generalize hp₄' : (merkleRoot 0 ((List.range n).map nodeKey) p₂.1 p₃.1).run p₃.2 = p₄
+    at w₄ g₄ hF₄ hroot sem₄
+  -- The root made public: public values 0 to 7.
+  obtain ⟨-, g₅, ⟨hids, hc₅, -, -⟩, sem₅⟩ :=
+    publicOutput_spec (fun _ => True) p₄.1.toList p₄.2 w₄ trivial
+  have hF : F = ((publicOutput p₄.1.toList).run p₄.2).2 := by
+    rw [← hp₄', ← hp₃', ← hp₂']
+    rfl
+  have hpub0 : p₄.2.publicWidths.size = 0 := hF₄.2.1
+  have hp20 : p₂.2.privateInputs.size = 8 := by
+    rw [hc₂, show afterNew.privateInputs.size = 0 from rfl]
+  have hleafEq : p₂.1 = Vector.ofFn fun i : Fin 8 =>
+      (LinearExpression.whole 32 (.privateInput i) : Value) := by
     apply Vector.ext; intro i hi
-    simpa using hcv ⟨i, hi⟩
-  rw [compression_sound _ hHolds, hblock, hnarrow, swapBlock_halves, hkey, hlen, hflags]
-  cases committed W l swapWideId 0 <;> simp [nodeHash_eq]
-
-end Depth
+    have := hleaf ⟨i, hi⟩
+    simp only [show afterNew.privateInputs.size = 0 from rfl, Nat.zero_add, Fin.getElem_fin] at this
+    simp [this]
+  have hpathEq : p₃.1 = (List.range n).map fun l =>
+      ((Vector.ofFn fun i : Fin 8 => (LinearExpression.whole 32
+        (.privateInput (8 + 9 * l + i)) : Value)),
+       (LinearExpression.whole 1 (.privateInput (8 + 9 * l + 8)) : Value)) := by
+    apply List.ext_getElem (by rw [hlen₃]; simp)
+    intro k h₁ h₂
+    obtain ⟨hs, hb⟩ := hpath k h₁ (by rw [hlen₃] at h₁; exact h₁)
+    rw [hp20] at hs hb
+    simp only [List.getElem_map, List.getElem_range]
+    refine Prod.ext ?_ hb
+    apply Vector.ext; intro i hi
+    have := hs ⟨i, hi⟩
+    simp only [Fin.getElem_fin] at this
+    simp [this]
+  refine ⟨?_, fun F' vec pubBits hG hH => ⟨p₄.1, ?_, ?_⟩⟩
+  · have h0 : p₄.2.publicWidths.toList = [] := List.eq_nil_of_length_eq_zero (by simpa using hpub0)
+    rw [hF, hc₅, h0, List.nil_append]
+    apply List.eq_replicate_iff.mpr ⟨by simp, fun b hb => ?_⟩
+    obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hb
+    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hv
+    simpa using hroot ⟨i, by simpa using hi⟩
+  · intro k row hrow
+    have hids' : ((publicOutput p₄.1.toList).run p₄.2).1 = List.range 8 := by
+      rw [hids, hpub0]; simp
+    have := sem₅ F' vec pubBits (hF ▸ hG) hH k (by rw [hids']; simp) (by simp) row (by omega)
+      (by have := hroot k; simp only [Fin.getElem_fin] at this; simp [this]; omega)
+    simp only [hids', List.getElem_range, Vector.getElem_toList] at this
+    exact this
+  · rw [sem₄ F' vec pubBits (g₅.trans (hF ▸ hG)) hH, hleafEq, hpathEq]
 
 /-! ## Soundness -/
 
-variable (n : Nat) [NeZero n]
-
-/-- Every witness that satisfies the chip system on public input `pub` holds a leaf, position
-and path whose Merkle root, as the transaction statement defines it, is the root `pub` states. -/
-theorem spec_of_satisfies (pub : PublicInput (system n).publicWords)
-    (W : R1CS.Witness (system n).wordLog) (hsat : (system n).Satisfies pub W) :
-    Spec n (rootOf n pub) (extract n W) := by
-  obtain ⟨hchips, hchecks⟩ := ((system n).satisfies_iff pub W).mp hsat
-  -- Each invocation's constraints hold.
-  have hHolds : ∀ l : Fin n, compressionChip.Holds (committed W l) := fun l =>
-    lower_sound compressionChip "blake3 compression" ports compression_rowsFit _
-      (hchips ⟨0, by simp [system, regions]⟩ ⟨l.val, l.isLt⟩)
-  have check := fun c (hc : c ∈ (system n).ioChecks.toList) => hchecks c hc
-  -- What the checks pin.
-  have hcv : ∀ (l : Fin n) (k : Fin 8),
-      toWord 32 (committed W l (cvId k)) = (domainKey (nodeDomain l))[k] := by
-    intro l k
-    rw [word_of_const (port_cv k) (constCheck_spec (check _ (mem_ioChecks_of_inv l (mem_cv l k))))]
-    simp [keyWord]
-  have htail : ∀ l : Fin n, toWord 32 (committed W l blockLengthId) = 64#32 ∧
-      toWord 32 (committed W l flagsId) = 0x1B#32 ∧ committed W l swapNarrowId 0 = false := by
-    intro l
-    obtain ⟨m₁, m₂, m₃⟩ := mem_tail l
-    refine ⟨word_of_const port_blockLength
-        (constCheck_spec (check _ (mem_ioChecks_of_inv l m₁))),
-      (word_of_const port_flags (constCheck_spec (check _ (mem_ioChecks_of_inv l m₂)))).trans
-        (by decide), ?_⟩
-    have := congrArg (·.getLsbD 0) (constCheck_spec (check _ (mem_ioChecks_of_inv l m₃)))
-    rw [evalPort_bit W l _ (by decide), port_narrow] at this
-    simpa [vectorPort] using this
-  -- The layers.
-  simp only [Spec, extract, Vector.toList_ofFn]
-  refine (merkleRoot_chain
-    (fun l => Vector.ofFn fun k => toWord 32 (committed W l (childId k)))
-    (fun l => Vector.ofFn fun k => toWord 32 (committed W l (siblingId k)))
-    (fun l => Vector.ofFn fun k => toWord 32 (committed W l (outputId k)))
-    (fun l => committed W l swapWideId 0)
-    (fun l => layer (hHolds l) (hcv l) (htail l).1 (htail l).2.1 (htail l).2.2)
-    (fun l hl => by
-      apply Vector.ext; intro k hk
-      simp only [Vector.getElem_ofFn]
-      have h :=
-        linkCheck_spec (check _ (mem_ioChecks_of_inv ⟨l + 1, hl⟩ (mem_link l hl ⟨k, hk⟩)))
-      rw [word_of_port (port_block ⟨k, hk⟩), word_of_port (port_output ⟨k, hk⟩)]
-      exact congrArg (·.setWidth 32) h.symm)).trans ?_
-  -- The last output is the root.
-  apply Vector.ext; intro k hk
-  apply BitVec.eq_of_getLsbD_eq; intro i hi
-  have h := rootCheck_spec (check _ (mem_root ⟨k, hk⟩)) hi
-  rw [evalPort_bit W (last n) _ (by omega), port_output ⟨k, hk⟩] at h
-  simp only [vectorPort, show i < 32 from hi, decide_true, Bool.true_and] at h
-  simp [h, rootOf, hi]
+/-- A private input reads the same whatever the public values. -/
+theorem val_privateInput (F : StatementBuilder) (vec : InvocationVector → Bits)
+    (p q : Nat → Bits) (id : Nat) :
+    F.val vec p (.privateInput id) = F.val vec q (.privateInput id) :=
   rfl
 
-theorem rootOf_encodePublic (root : Digest) : rootOf n (encodePublic n root) = root := by
+theorem wordsOf_nodeKey (F : StatementBuilder) (vec : InvocationVector → Bits)
+    (pubBits : Nat → Bits) (l : Nat) :
+    wordsOf F vec pubBits (nodeKey l) = domainKey (nodeDomain l) := by
   apply Vector.ext; intro k hk
-  apply BitVec.eq_of_getLsbD_eq; intro i hi
-  simp [rootOf, encodePublic, hi]
+  simp [wordsOf, nodeKey, wordOf_constant]
 
-/-- A satisfiable public input is the encoding of the root it states: the checks pin each public
-word's high 32 bits to zero. -/
-theorem encodePublic_rootOf (pub : PublicInput (system n).publicWords)
-    (W : R1CS.Witness (system n).wordLog) (hsat : (system n).Satisfies pub W) :
-    encodePublic n (rootOf n pub) = pub := by
-  obtain ⟨-, hchecks⟩ := ((system n).satisfies_iff pub W).mp hsat
+/-- The words of private inputs `base` to `base + 7`, as whole 32-bit values. -/
+theorem wordsOf_private (F : StatementBuilder) (vec : InvocationVector → Bits)
+    (pubBits : Nat → Bits) (base : Nat) :
+    wordsOf F vec pubBits (Vector.ofFn fun i : Fin 8 =>
+        (LinearExpression.whole 32 (.privateInput (base + i)) : Value)) =
+      Vector.ofFn fun i : Fin 8 => toWord 32 (F.val vec pubBits (.privateInput (base + i))) := by
+  apply Vector.ext; intro k hk
+  simp only [wordsOf, Vector.getElem_ofFn, Fin.getElem_fin]
+  exact toWord_congr fun i hi => eval_whole _ _ _ _ _ hi
+
+/-- **Soundness of the Merkle path, at every depth.** For every chip system `C` the statement
+lowers to, every witness that satisfies `C` on the public input of `root` decodes to a leaf,
+position and path whose Merkle root, as the transaction statement defines it, is `root`. -/
+theorem sound (n : Nat) (C : ChipSystem) (hC : (statement n).lower = some C) :
+    (reduction n C).Sound (Spec n) := by
+  intro root W hsat
+  refine ⟨extract n C W, rfl, ?_⟩
+  obtain ⟨hchips, hcopies, -⟩ := Statement.lower_sound _ hC (encodePublic C root) W hsat
+  have hH : (built n).Holds (vectorBits (statement n) C W) (publicBits C (encodePublic C root)) :=
+    ⟨hchips, hcopies⟩
+  obtain ⟨hwidths, sem⟩ := body_spec n
+  rw [← built_eq] at hwidths sem
+  have hsize : (built n).publicWidths.size = 8 := by
+    simpa using congrArg List.length hwidths
+  obtain ⟨rootV, hpub, hwords⟩ := sem (built n) _ _ (.refl _) hH
+  have hpw : C.publicWords = 8 := (Statement.lower_publicWords _ hC).trans hsize
+  -- The root's words are `root`.
+  have hroot : wordsOf (built n) (vectorBits (statement n) C W) (publicBits C (encodePublic C root))
+      rootV = root := by
+    apply Vector.ext; intro k hk
+    simp only [wordsOf, Vector.getElem_ofFn]
+    apply BitVec.eq_of_getLsbD_eq; intro row hrow
+    rw [getLsbD_toWord, decide_eq_true hrow, Bool.true_and]
+    refine (hpub ⟨k, hk⟩ row hrow).symm.trans ?_
+    simp [publicBits, hpw, hk, encodePublic, hrow, List.getD_eq_getElem?_getD]
+    intro _; omega
+  -- The layers, as words.
+  generalize hF : built n = F at hroot hwords
+  have hstep : ∀ (L : List (Vector Value 8 × Vector Value 8 × Value)) x,
+      L.foldl (rootStep F (vectorBits (statement n) C W) (publicBits C (encodePublic C root))) x =
+        (L.map fun layer => (wordsOf F (vectorBits (statement n) C W)
+            (publicBits C (encodePublic C root)) layer.1,
+          wordsOf F (vectorBits (statement n) C W) (publicBits C (encodePublic C root)) layer.2.1,
+          F.eval (vectorBits (statement n) C W) (publicBits C (encodePublic C root))
+            layer.2.2 0)).foldl
+          layerStep x := by
+    intro L x; rw [List.foldl_map]; rfl
+  -- The leaf, siblings and bits are the private inputs, read where they live.
+  have hval : ∀ id, privateBits n C W id = F.val (vectorBits (statement n) C W)
+      (publicBits C (encodePublic C root)) (.privateInput id) := by
+    intro id; rw [← hF]; unfold privateBits; exact val_privateInput _ _ _ _ id
+  have hleafE : (extract n C W).leaf = wordsOf F (vectorBits (statement n) C W)
+      (publicBits C (encodePublic C root))
+      (Vector.ofFn fun i : Fin 8 => (LinearExpression.whole 32 (.privateInput i) : Value)) := by
+    rw [show (fun i : Fin 8 => (LinearExpression.whole 32 (.privateInput i.val) : Value)) =
+      fun i : Fin 8 => (LinearExpression.whole 32 (.privateInput (0 + i.val)) : Value) by
+        funext i; rw [Nat.zero_add], wordsOf_private]
+    apply Vector.ext; intro k hk
+    simp only [extract, Vector.getElem_ofFn, hval, Nat.zero_add]
+  show Transaction.merkleRoot _ _ _ = root
+  rw [← hroot, hwords, hstep, Transaction.merkleRoot,
+    foldl_layers (posOf (extract n C W).bits.toList) _ 0, hleafE]
+  · congr 1
+    apply List.ext_getElem (by simp)
+    intro l h₁ h₂
+    simp only [List.length_map, List.length_zip, List.length_range, Nat.min_self] at h₂
+    simp only [List.getElem_map, List.getElem_zip, List.getElem_range]
+    rw [wordsOf_private]
+    apply Vector.ext; intro k hk
+    simp only [extract, Vector.toList_ofFn, List.getElem_ofFn, Vector.getElem_ofFn, hval]
+  · -- Each layer's key is its domain's, and its bit is the position's.
+    intro i h
+    simp only [List.length_map, List.length_zip, List.length_range, Nat.min_self] at h
+    simp only [List.getElem_map, List.getElem_zip, List.getElem_range, Nat.zero_add]
+    refine ⟨wordsOf_nodeKey _ _ _ i, ?_⟩
+    rw [eval_whole _ _ _ _ _ (by decide), testBit_posOf _ _ (by simpa using h)]
+    simp only [extract, Vector.toList_ofFn, List.getElem_ofFn, hval]
+
+/-- **A root has one public input.** Every public input on which a chip system the statement
+lowers to is satisfiable is the encoding of the root it states: lowering pins each public word's
+bits above the root word's 32 to zero. -/
+theorem encodePublic_rootOf (n : Nat) (C : ChipSystem) (hC : (statement n).lower = some C)
+    (pub : PublicInput C.publicWords) (W : R1CS.Witness C.wordLog) (hsat : C.Satisfies pub W) :
+    encodePublic C (rootOf C pub) = pub := by
+  obtain ⟨-, -, hpins⟩ := Statement.lower_sound _ hC pub W hsat
+  obtain ⟨hwidths, -⟩ := body_spec n
+  rw [← built_eq] at hwidths
+  have hsize : (statement n).publicWidths.size = 8 := by
+    show (built n).publicWidths.size = 8
+    simpa using congrArg List.length hwidths
+  have hpw : C.publicWords = 8 := (Statement.lower_publicWords _ hC).trans hsize
   funext j
+  have hj : j.val < 8 := hpw ▸ j.isLt
   apply BitVec.eq_of_getLsbD_eq; intro i hi
-  have hj : j.val < 8 := j.isLt
   by_cases hlo : i < 32
-  · simp [encodePublic, rootOf, hlo, hi]
-  · have h : evalLocalOperand (numWords := 8) pub (highBitsOperand ⟨j.val, hj⟩) = 0#64 :=
-      hchecks _ (mem_highBits ⟨j.val, hj⟩)
-    have h' := (evalLocalOperand_highBits pub ⟨j.val, hj⟩ (by omega) hi).symm.trans
-      (congrArg (·.getLsbD i) h)
-    simp only [BitVec.getLsbD_eq_getElem hi, BitVec.getElem_zero] at h'
-    simp [encodePublic, rootOf, hlo, hi]
-    exact h'
-
-/-- **Soundness of the Merkle path, at every depth and on every public input.** Every witness
-that satisfies the chip system on public input `pub` holds a leaf, position and path whose
-Merkle root, as the transaction statement defines it, is a root `pub` encodes. -/
-theorem sound_of_satisfies (pub : PublicInput (system n).publicWords)
-    (W : R1CS.Witness (system n).wordLog) (hsat : (system n).Satisfies pub W) :
-    ∃ root, pub = encodePublic n root ∧ Spec n root (extract n W) :=
-  ⟨rootOf n pub, (encodePublic_rootOf n pub W hsat).symm, spec_of_satisfies n pub W hsat⟩
-
-/-- **Soundness of the Merkle path, as a reduction.** Every witness that satisfies the chip
-system on the public input encoding `root` decodes to a leaf, position and path whose Merkle
-root is `root`. -/
-theorem sound : (reduction n).Sound (Spec n) := fun root W hsat =>
-  ⟨extract n W, rfl, rootOf_encodePublic n root ▸ spec_of_satisfies n _ W hsat⟩
+  · simp [encodePublic, rootOf, publicWord, hj, hlo, List.getD_eq_getElem?_getD]
+    intro _; omega
+  · have hw : (statement n).publicWidths[j.val]! = 32 := by
+      have := congrArg (·[j.val]?) hwidths
+      change (built n).publicWidths.toList[j.val]? = _ at this
+      simp only [Array.getElem?_toList, List.getElem?_replicate, hj, ↓reduceIte] at this
+      rw [getElem!_pos _ _ (by rw [hsize]; exact hj)]
+      exact Option.some.inj ((Array.getElem?_eq_getElem _).symm.trans this)
+    have := hpins j.val (by rw [hsize]; exact hj) i (by rw [hw]; omega) hi
+    simp only [publicBits, j.isLt, ↓reduceDIte] at this
+    simp only [encodePublic, BitVec.getLsbD_setWidth, this]
+    simp [BitVec.getLsbD_of_ge _ i (by omega : 32 ≤ i)]
 
 /-- The statement's note commitment tree has depth 32. -/
-theorem sound_depth32 : (reduction 32).Sound (Spec 32) := sound 32
+theorem sound_depth32 (C : ChipSystem) (hC : (statement 32).lower = some C) :
+    (reduction 32 C).Sound (Spec 32) :=
+  sound 32 C hC
 
 end Examples.MerklePath

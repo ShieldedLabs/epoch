@@ -10,25 +10,35 @@ Lean, which are checked by compiled code, and which do not exist yet.
    example, `Epoch/Transaction/Tree.lean` defines `merkleRoot`, and `Epoch/Blake3.lean` defines
    BLAKE3. The BLAKE3 definition is tested against the published test vectors in
    `Epoch/Tests/Blake3Vectors.lean`.
-2. **Circuit to specification (proved).** The circuit is a `ChipSystem` `C`, as defined in
-   `Epoch/R1CS.lean`. A soundness theorem shows that every witness satisfying `C` on a public
-   input holds a witness meeting the specification for the statement that public input states.
-   For the Merkle path, `Examples.MerklePath.sound_of_satisfies` covers every public input, not
-   only those the reduction encodes: a satisfiable public input is the encoding of some root,
-   because the system pins each public word's bits above the root word's 32 to zero, and the
-   witness meets the specification for that root.
-   `Examples.MerklePath.sound` is the same result as Joseph's `Reduction.Sound`. These proofs are
-   about Lean objects only. A Lean copy of the
-   circuit builder produces each chip's IR; the kernel checks once per chip that it is well
-   formed and that its rows fit, in one linear pass each; and `lower_sound` lowers the IR to
-   `C`'s chips for every chip. All of this is kernel-checked and uses only the standard axioms.
+2. **Circuit to specification (proved).** The circuit is a statement program in Lean, which
+   mirrors the Rust one line for line, and the `ChipSystem` `C` it lowers to, as defined in
+   `Epoch/R1CS.lean`. The proof has three layers, each proved once and reused:
+   - **Lowering** (`Epoch/Proofs/Arithmetization`). `Statement.lower_sound` holds for every
+     statement: if `C` is satisfied, every invocation's chip constraints hold on its vectors,
+     every copy constraint holds, and each public word's bits above its value's width are zero.
+     `lower_sound` does the same for every chip, and the specifications of the statement
+     builder's operations say what the copy constraints mean: each call's inputs equal the
+     values passed, and each public output its value.
+   - **Gadgets** (`Epoch/Proofs/Gadgets`). A Lean copy of the chip builder produces each chip's
+     IR, and the chip's proof is about that program; the kernel checks once per chip that it is
+     well formed, and that its interface is as calls bind it. The BLAKE3 gadgets' specifications
+     (`compress_spec`, `hash_spec`, `merkleNode_spec`, `merkleRoot_spec`) build on the chip's.
+   - **Statements** (`Epoch/Proofs/Examples`). A statement's proof composes its program's
+     specification from the gadgets', and reads it as the statement's specification.
+
+   For the Merkle path, `Examples.MerklePath.sound` is Joseph's `Reduction.Sound`, for every
+   depth and every `C` the statement lowers to, and `encodePublic_rootOf` says each public input
+   `C` accepts is the encoding of the root it states. No proof evaluates a statement, so their
+   cost does not grow with the circuit. All of this is kernel-checked and uses only the standard
+   axioms.
 3. **Lean circuit to Rust circuit (checked by compiled code).** `lake exe check-merkle-path`
-   checks that the `ChipSystem` the Rust builder exports equals `C`, field by field, and rejects
-   any JSON field it does not expect. It also checks a test vector: the Lean specification
-   against the `blake3` crate, the Lean public-input encoding against the public words of Rust's
-   witness, and that Rust's witness satisfies `C` as Joseph's `System.check` decides. The last
-   shows `C` is satisfiable, so step 2 is not vacuous. CI runs this check at depths 32 and 5.
-   Rust's builder, IR and lowering are therefore not trusted.
+   lowers the Lean statement and checks that `C` exists, that its chips' rows fit them, and that
+   it equals the `ChipSystem` the Rust builder exports, field by field, rejecting any JSON field
+   it does not expect. It also checks a test vector: the Lean specification against the `blake3`
+   crate, the Lean public-input encoding against the public words of Rust's witness, and that
+   Rust's witness satisfies `C` as Joseph's `System.check` decides. The last shows `C` is
+   satisfiable, so step 2 is not vacuous. CI runs this check at depths 32 and 5. Rust's builder,
+   IR and lowering are therefore not trusted.
 4. **Rust circuit to verifier (not built yet).** Nothing yet says that the verifier checks
    exactly `C`, because there is no prover or verifier yet. This link plays the role that
    comparing verifying keys plays for Plonk. It needs three things:

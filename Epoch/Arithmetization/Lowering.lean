@@ -307,4 +307,26 @@ def Statement.lower (S : Statement) : Option ChipSystem :=
     | none => none
   else none
 
+/-! ## What a witness holds -/
+
+/-- The bits of invocation vector `v` that witness `W` of `C` holds, read with the layout of
+`S`'s chip; zero if `C` has no such invocation. -/
+def vectorBits (S : Statement) (C : ChipSystem) (W : Witness C.wordLog) (v : InvocationVector) :
+    Bits :=
+  if h : v.region < C.regions.size then
+    if hi : v.invocation < C.regions[v.region].invocations then
+      (S.regions[v.region]!).chip.decode (C.regions[v.region].sliceWitness W ⟨v.invocation, hi⟩
+        (C.regionsFit _ (Array.getElem_mem_toList h)))
+        v.committed
+    else fun _ => false
+  else fun _ => false
+
+/-- The bits of public value `id`, or zero if there is no such public word. -/
+def publicBits (C : ChipSystem) (pub : PublicInput C.publicWords) (id : Nat) : Bits :=
+  if h : id < C.publicWords then fun i => (pub ⟨id, h⟩).getLsbD i else fun _ => false
+
+/-- The low 32 bits of public word `j`, or zero if there is no such word. -/
+def publicWord (C : ChipSystem) (pub : PublicInput C.publicWords) (j : Nat) : BitVec 32 :=
+  if h : j < C.publicWords then (pub ⟨j, h⟩).setWidth 32 else 0
+
 end Arithmetization
