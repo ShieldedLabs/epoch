@@ -89,11 +89,33 @@ Lean, which are checked by compiled code, and which do not exist yet.
   words, each holding one 32-bit word in its low half. This is the slice's own layout, not the
   specification's encoding of the statement's public input as bytes. The system pins the high
   halves to zero, so each root has one public input.
+- **Statement operations the transaction needs.** The Lean statement builder mirrors only what
+  the Merkle path uses: private inputs, calls and public outputs. The transaction also needs
+  public inputs, `xor`, `slice`, `concat`, `assert_zero` and `assert_equal`, and `finish`'s list
+  of assertions; each needs its operation, its place in `finish` and the lowering, and its
+  specification. Its chips (value checks, and the control, lane and link chips of spend
+  authority) need the chip builder's remaining operations, such as `assert_equal_where`.
+- **Hashes as BLAKE3.** `hash_spec` states a hash as the chaining value after its blocks; only
+  the 64-byte Merkle node is tied to `Blake3.hashWords` (`keyedNode_eq`). The transaction hashes
+  messages of 32, 43, 64 and 104 bytes, so it needs `hash_spec` as `hashWords` for any length up
+  to a chunk, and Rust's `keyed_hash`, which asserts the unused bytes of a partial last word are
+  zero, mirrored with that assertion.
 - **Words, not bytes.** The tree's specification hashes 32-bit words. No lemma yet links it to
   the specification's byte-level BLAKE3; the test vector checks the two agree on one input.
 - **Extraction.** `Reduction.Sound.decode_extracted` and `badEvent_imp` are one-line
   logical steps: there is no model of an extractor, its probability of success, or its running
   time.
+
+## Known costs of extending it
+
+- **Widths.** A value's width is not part of its type, so a specification that needs one, such
+  as a call's input widths matching its chip's, takes it as a hypothesis, and each program
+  carries its results' widths through `StatementSpec.bindP`. With values of 1, 32 and 64 bits and
+  slices, these side conditions grow with the transaction; carrying widths in the specifications'
+  well-formedness, or in `Value`'s type, would remove most of them.
+- **Lean-only instances.** Lowering fails, as Rust's `finish` panics, if a private input lives in
+  no call input; the other checks Rust's `finish` makes are not mirrored, so a statement CI never
+  exports could lower in Lean where Rust would reject it. The proofs hold for it all the same.
 
 ## Outside the chain
 
