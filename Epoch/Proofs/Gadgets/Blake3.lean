@@ -498,10 +498,10 @@ theorem keyedNode_eq (key left right : Vector (BitVec 32) 8) :
 
 /-! ## In a statement -/
 
-/-- What the BLAKE3 gadgets keep: the compression region is `region`, and there are `kp` public
-values and `kv` private inputs. -/
-def Frame (region kp kv : Nat) (s : StatementBuilder) : Prop :=
-  s.HasRegion region compressionChip ∧ s.publicWidths.size = kp ∧ s.privateInputs.size = kv
+/-- What the BLAKE3 gadgets keep: the compression region is `region`, and the public values,
+whose widths are `P`, are unchanged. -/
+def Frame (region : Nat) (P : Array Nat) (s : StatementBuilder) : Prop :=
+  s.HasRegion region compressionChip ∧ s.publicWidths = P
 
 /-- The 32-bit word a value holds, in a finished statement. -/
 abbrev wordOf (F : StatementBuilder) (vec : InvocationVector → Bits) (pubBits : Nat → Bits)
@@ -533,12 +533,12 @@ theorem inputIds_block (k : Fin 16) : inputIds[8 + k.val]? = some (blockId k) :=
 /-- **One compression, in a statement.** A call to the compression region outputs the chaining
 value of the words passed: the chaining value, the block swapped by the swap bits, the block
 length and the flags. -/
-theorem compress_spec (region kp kv : Nat) (cv : Vector Value 8) (block : Vector Value 16)
+theorem compress_spec (region : Nat) (P : Array Nat) (cv : Vector Value 8) (block : Vector Value 16)
     (bl fl : Value) (swap : Swap) (hcv : ∀ k : Fin 8, cv[k].width = 32)
     (hblock : ∀ k : Fin 16, block[k].width = 32) (hbl : bl.width = 32) (hfl : fl.width = 32)
     (hswap : swap.values.1.width = 1 ∧ swap.values.2.width = 1) :
-    StatementSpec (Frame region kp kv) (call region (callInputs cv block bl fl swap))
-      (fun _ outs t => Frame region kp kv t ∧ outs.length = 8 ∧ ∀ o ∈ outs, o.width = 32)
+    StatementSpec (Frame region P) (call region (callInputs cv block bl fl swap))
+      (fun _ outs t => Frame region P t ∧ outs.length = 8 ∧ ∀ o ∈ outs, o.width = 32)
       (fun outs F vec pubBits =>
         (Vector.ofFn fun k : Fin 8 => wordOf F vec pubBits (outs.getD k.val default)) =
           _root_.Blake3.chainingValue (wordsOf F vec pubBits cv)
@@ -575,8 +575,8 @@ theorem compress_spec (region kp kv : Nat) (cv : Vector Value 8) (block : Vector
       Option.map_some] at e1 e2
     exact Option.some.inj (e1.trans e2.symm)
   case hR =>
-    rintro s outs t ⟨hreg, hkp, hkv⟩ hG ⟨hp, hs, -, houts⟩
-    refine ⟨⟨hreg.grow hG, by rw [hp]; exact hkp, by rw [hs]; exact hkv⟩,
+    rintro s outs t ⟨hreg, hP⟩ hG ⟨hp, -, -, houts⟩
+    refine ⟨⟨hreg.grow hG, hp.trans hP⟩,
       by rw [houts]; simp [hlenO], ?_⟩
     rw [houts]; intro o ho
     obtain ⟨n, hn, rfl⟩ := List.mem_map.mp ho
@@ -698,12 +698,12 @@ theorem width_swapValues (swap : Swap)
 
 /-- **One block of a hash.** Compressing block `index` outputs the chaining value of the words
 of the chaining value and the block. -/
-theorem hashBlock_spec (region kp kv : Nat) (message : List Value) (length blocks : Nat)
+theorem hashBlock_spec (region : Nat) (P : Array Nat) (message : List Value) (length blocks : Nat)
     (swap : Swap) (cv : Vector Value 8) (index : Nat) (hcv : ∀ k : Fin 8, cv[k].width = 32)
     (hmsg : ∀ v ∈ message, v.width = 32)
     (hswap : swap.values.1.width = 1 ∧ swap.values.2.width = 1) :
-    StatementSpec (Frame region kp kv) (hashBlock region message length blocks swap cv index)
-      (fun _ r t => Frame region kp kv t ∧ ∀ k : Fin 8, r[k].width = 32)
+    StatementSpec (Frame region P) (hashBlock region message length blocks swap cv index)
+      (fun _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
       (fun r F vec pubBits =>
         wordsOf F vec pubBits r =
           _root_.Blake3.chainingValue (wordsOf F vec pubBits cv)
@@ -713,7 +713,7 @@ theorem hashBlock_spec (region kp kv : Nat) (message : List Value) (length block
             0 (wordOf F vec pubBits (Value.constant 32 (blockLength length blocks index)))
             (wordOf F vec pubBits (Value.constant 32 (blockFlags index blocks)))) := by
   unfold hashBlock
-  refine StatementSpec.mono (StatementSpec.bind (compress_spec region kp kv cv _ _ _ _ hcv
+  refine StatementSpec.mono (StatementSpec.bind (compress_spec region P cv _ _ _ _ hcv
     (width_blockValues message hmsg index) rfl rfl (width_swapValues swap hswap index))
     fun outputs => StatementSpec.pure (pre := _) _) (fun _ h => h) ?_ ?_
   · rintro s r u - - ⟨outputs, t, ⟨hF, hlen, hw⟩, rfl, rfl⟩
@@ -729,12 +729,12 @@ theorem hashBlock_spec (region kp kv : Nat) (message : List Value) (length block
 
 /-- **A hash.** Hashing a message of at most one chunk outputs the chaining value after its
 blocks, each compressed from the one before. -/
-theorem hash_spec (region kp kv : Nat) (key : Vector Value 8) (message : List Value)
+theorem hash_spec (region : Nat) (P : Array Nat) (key : Vector Value 8) (message : List Value)
     (length : Nat) (swap : Swap) (hkey : ∀ k : Fin 8, key[k].width = 32)
     (hmsg : ∀ v ∈ message, v.width = 32)
     (hswap : swap.values.1.width = 1 ∧ swap.values.2.width = 1) :
-    StatementSpec (Frame region kp kv) (hash region key message length swap)
-      (fun _ r t => Frame region kp kv t ∧ ∀ k : Fin 8, r[k].width = 32)
+    StatementSpec (Frame region P) (hash region key message length swap)
+      (fun _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
       (fun r F vec pubBits =>
         wordsOf F vec pubBits r = (List.range ((length + 63) / 64)).foldl
           (fun cv index => _root_.Blake3.chainingValue cv
@@ -746,7 +746,7 @@ theorem hash_spec (region kp kv : Nat) (key : Vector Value 8) (message : List Va
             (wordOf F vec pubBits (Value.constant 32 (blockFlags index ((length + 63) / 64)))))
           (wordsOf F vec pubBits key)) := by
   unfold hash
-  exact StatementSpec.foldlM (Frame region kp kv) (fun cv => ∀ k : Fin 8, cv[k].width = 32)
+  exact StatementSpec.foldlM (Frame region P) (fun cv => ∀ k : Fin 8, cv[k].width = 32)
     (fun r F vec pubBits => wordsOf F vec pubBits r)
     (fun F vec pubBits cv index => _root_.Blake3.chainingValue cv
       (swapBlock (F.eval vec pubBits (if index = 0 then swap else .none).values.2 0)
@@ -754,7 +754,7 @@ theorem hash_spec (region kp kv : Nat) (key : Vector Value 8) (message : List Va
         (wordsOf F vec pubBits (blockValues message index)))
       0 (wordOf F vec pubBits (Value.constant 32 (blockLength length ((length + 63) / 64) index)))
       (wordOf F vec pubBits (Value.constant 32 (blockFlags index ((length + 63) / 64)))))
-    (fun cv index hcv => hashBlock_spec region kp kv message length _ swap cv index hcv hmsg hswap)
+    (fun cv index hcv => hashBlock_spec region P message length _ swap cv index hcv hmsg hswap)
     _ key hkey
 
 theorem wordOf_constant (F : StatementBuilder) (vec : InvocationVector → Bits)
@@ -797,11 +797,12 @@ theorem wordsOf_blockValues_halves (F : StatementBuilder) (vec : InvocationVecto
 
 /-- **A Merkle node.** Its words are the node above the child's and the sibling's, in the order
 the bit says. -/
-theorem merkleNode_spec (region kp kv : Nat) (key child sibling : Vector Value 8) (bit : Value)
+theorem merkleNode_spec (region : Nat) (P : Array Nat) (key child sibling : Vector Value 8)
+    (bit : Value)
     (hkey : ∀ k : Fin 8, key[k].width = 32) (hchild : ∀ k : Fin 8, child[k].width = 32)
     (hsibling : ∀ k : Fin 8, sibling[k].width = 32) (hbit : bit.width = 1) :
-    StatementSpec (Frame region kp kv) (merkleNode region key child sibling bit)
-      (fun _ r t => Frame region kp kv t ∧ ∀ k : Fin 8, r[k].width = 32)
+    StatementSpec (Frame region P) (merkleNode region key child sibling bit)
+      (fun _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
       (fun r F vec pubBits => wordsOf F vec pubBits r =
         if F.eval vec pubBits bit 0 then
           keyedNode (wordsOf F vec pubBits key) (wordsOf F vec pubBits sibling)
@@ -815,7 +816,7 @@ theorem merkleNode_spec (region kp kv : Nat) (key child sibling : Vector Value 8
       obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp h <;> simp at hi
     · simpa using hchild ⟨i, hi⟩
     · simpa using hsibling ⟨i, hi⟩
-  refine StatementSpec.mono (hash_spec region kp kv key _ 64 (.wide bit) hkey hmsg ⟨hbit, rfl⟩)
+  refine StatementSpec.mono (hash_spec region P key _ 64 (.wide bit) hkey hmsg ⟨hbit, rfl⟩)
     (fun _ h => h) (fun _ _ _ _ _ h => h) ?_
   rintro s r F vec pubBits - - - h
   rw [h]
@@ -836,13 +837,13 @@ def rootStep (F : StatementBuilder) (vec : InvocationVector → Bits) (pubBits :
   else keyedNode (wordsOf F vec pubBits layer.1) node (wordsOf F vec pubBits layer.2.1)
 
 /-- **A Merkle root.** Its words are the leaf's, hashed up the path layer by layer. -/
-theorem merkleRoot_spec (region kp kv : Nat) (keys : List (Vector Value 8))
+theorem merkleRoot_spec (region : Nat) (P : Array Nat) (keys : List (Vector Value 8))
     (leaf : Vector Value 8) (path : List (Vector Value 8 × Value))
     (hkeys : ∀ key ∈ keys, ∀ k : Fin 8, key[k].width = 32)
     (hleaf : ∀ k : Fin 8, leaf[k].width = 32)
     (hpath : ∀ p ∈ path, (∀ k : Fin 8, p.1[k].width = 32) ∧ p.2.width = 1) :
-    StatementSpec (Frame region kp kv) (merkleRoot region keys leaf path)
-      (fun _ r t => Frame region kp kv t ∧ ∀ k : Fin 8, r[k].width = 32)
+    StatementSpec (Frame region P) (merkleRoot region keys leaf path)
+      (fun _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
       (fun r F vec pubBits => wordsOf F vec pubBits r =
         (keys.zip path).foldl (rootStep F vec pubBits) (wordsOf F vec pubBits leaf)) := by
   unfold merkleRoot
@@ -857,10 +858,10 @@ theorem merkleRoot_spec (region kp kv : Nat) (keys : List (Vector Value 8))
       (∀ layer ∈ layers, (∀ k : Fin 8, layer.1[k].width = 32) ∧
       (∀ k : Fin 8, layer.2.1[k].width = 32) ∧ layer.2.2.width = 1) →
       ∀ node : Vector Value 8, (∀ k : Fin 8, node[k].width = 32) →
-      StatementSpec (Frame region kp kv)
+      StatementSpec (Frame region P)
         (layers.foldlM (fun node (key, sibling, bit) =>
           merkleNode region key node sibling bit) node)
-        (fun _ r t => Frame region kp kv t ∧ ∀ k : Fin 8, r[k].width = 32)
+        (fun _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
         (fun r F vec pubBits => wordsOf F vec pubBits r =
           layers.foldl (rootStep F vec pubBits) (wordsOf F vec pubBits node)) from
     this _ hlayer leaf hleaf
@@ -873,10 +874,10 @@ theorem merkleRoot_spec (region kp kv : Nat) (keys : List (Vector Value 8))
     obtain ⟨hk, hs, hb⟩ := hl _ List.mem_cons_self
     rw [List.foldlM_cons]
     refine StatementSpec.mono (StatementSpec.bind
-      (Rf := fun _ _ r t => Frame region kp kv t ∧ ∀ k : Fin 8, r[k].width = 32)
+      (Rf := fun _ _ r t => Frame region P t ∧ ∀ k : Fin 8, r[k].width = 32)
       (ψ := fun node' r F vec pubBits => wordsOf F vec pubBits r =
         rest.foldl (rootStep F vec pubBits) (wordsOf F vec pubBits node'))
-      (merkleNode_spec region kp kv key node sibling bit hk hnode hs hb) fun node' => ?_)
+      (merkleNode_spec region P key node sibling bit hk hnode hs hb) fun node' => ?_)
       (fun _ h => h) ?_ ?_
     · intro t hwf ⟨_, _, _, hF, hnode'⟩
       exact ih (fun l h => hl l (List.mem_cons_of_mem _ h)) node' hnode' t hwf hF

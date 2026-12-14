@@ -612,9 +612,10 @@ theorem Statement.lower_sound (S : Statement) {C : ChipSystem} (hC : S.lower = s
     (∀ j, j < S.publicWidths.size → ∀ i, S.publicWidths[j]! ≤ i → i < 64 →
       publicBits C pub j i = false) := by
   unfold Statement.lower at hC
-  by_cases hfit : S.regions.all (·.chip.RowsFit) = true
-  case neg => simp [hfit] at hC
-  simp only [hfit, ↓reduceIte] at hC
+  by_cases hfit : S.privatesHomed = true ∧ S.regions.all (·.chip.RowsFit) = true
+  case neg => simp only [hfit, ↓reduceIte, reduceCtorEq] at hC
+  simp only [hfit, and_self, ↓reduceIte] at hC
+  replace hfit := hfit.2
   cases hl : S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) with
   | none => simp [hl] at hC
   | some l =>
@@ -732,9 +733,10 @@ theorem Statement.lower_sound (S : Statement) {C : ChipSystem} (hC : S.lower = s
 theorem Statement.lower_publicWords (S : Statement) {C : ChipSystem} (hC : S.lower = some C) :
     C.publicWords = S.publicWidths.size := by
   unfold Statement.lower at hC
-  by_cases hfit : S.regions.all (·.chip.RowsFit) = true
-  case neg => simp [hfit] at hC
-  simp only [hfit, ↓reduceIte] at hC
+  by_cases hfit : S.privatesHomed = true ∧ S.regions.all (·.chip.RowsFit) = true
+  case neg => simp only [hfit, ↓reduceIte, reduceCtorEq] at hC
+  simp only [hfit, and_self, ↓reduceIte] at hC
+  replace hfit := hfit.2
   cases hl : S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) with
   | none => simp [hl] at hC
   | some l =>
