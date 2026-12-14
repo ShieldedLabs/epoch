@@ -7,7 +7,8 @@ A Lean mirror of the Rust `ChipBuilder`: each operation appends the same express
 committed vectors and AND constraints, in the same order, so that a circuit written here
 produces the same `Chip` as its Rust original. Proofs reason about the builder program, and a
 compiled check compares the lowered chip with the one Rust exports. Placement is not the
-builder's concern: `Chip.layout` computes it afterwards, as Rust's `ChipLayout` does.
+builder's concern: `Epoch/Arithmetization/Layout.lean` computes it afterwards, as Rust's
+`ChipLayout` does.
 
 The state holds its lists last element first, so that each operation is one cons.
 -/

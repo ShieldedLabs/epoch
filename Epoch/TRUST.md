@@ -11,8 +11,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
    BLAKE3. The BLAKE3 definition is tested against the published test vectors in
    `Epoch/Tests/Blake3Vectors.lean`.
 2. **Circuit to specification (proved).** The circuit is a statement program in Lean, which
-   mirrors the Rust one line for line, and the `ChipSystem` `C` it lowers to, as defined in
-   `Epoch/R1CS.lean`. The proof has three layers, each proved once and reused:
+   mirrors the Rust one operation for operation, and the `ChipSystem` `C` it lowers to, as
+   defined in `Epoch/R1CS.lean`. The proof has three layers, each proved once and reused:
    - **Lowering** (`Epoch/Proofs/Arithmetization`). `Statement.lower_sound` holds for every
      statement: if `C` is satisfied, every invocation's chip constraints hold on its vectors,
      every copy constraint holds, and each public word's bits above its value's width are zero.
@@ -26,19 +26,23 @@ Lean, which are checked by compiled code, and which do not exist yet.
    - **Statements** (`Epoch/Proofs/Examples`). A statement's proof composes its program's
      specification from the gadgets', and reads it as the statement's specification.
 
-   For the Merkle path, `Examples.MerklePath.sound` is Joseph's `Reduction.Sound`, for every
-   depth and every `C` the statement lowers to, and `encodePublic_rootOf` says each public input
-   `C` accepts is the encoding of the root it states. No proof evaluates a statement, so their
-   cost does not grow with the circuit. All of this is kernel-checked and uses only the standard
+   For the Merkle path, `Examples.MerklePath.sound` is `Reduction.Sound` (`Epoch/R1CS.lean`), for
+   every depth and every `C` the statement lowers to, and `encodePublic_rootOf` says each public
+   input `C` accepts is the encoding of the root it states. No proof evaluates a statement, so their
+   cost does not grow with the number of invocations. The kernel does evaluate each chip once, to
+   check it is well formed and its interface is as calls bind it, so that cost grows with the
+   chip's size; chips are fixed size. All of this is kernel-checked and uses only the standard
    axioms.
 3. **Lean circuit to Rust circuit (checked by compiled code).** `lake exe check-merkle-path`
    lowers the Lean statement and checks that `C` exists, that its chips' rows fit them, and that
    it equals the `ChipSystem` the Rust builder exports, field by field, rejecting any JSON field
    it does not expect. It also checks a test vector: the Lean specification against the `blake3`
    crate, the Lean public-input encoding against the public words of Rust's witness, and that
-   Rust's witness satisfies `C` as Joseph's `System.check` decides. The last shows `C` is
+   Rust's witness satisfies `C` as `System.check` (`Epoch/R1CS.lean`) decides. The last shows `C` is
    satisfiable, so step 2 is not vacuous. CI runs this check at depths 32 and 5. Rust's builder,
-   IR and lowering are therefore not trusted.
+   IR and lowering are therefore not trusted for the systems CI exports: the Merkle path at those
+   depths, built by the export example. The transaction's export must come from
+   `crates/transaction` itself.
 4. **Rust circuit to verifier (not built yet).** Nothing yet says that the verifier checks
    exactly `C`, because there is no prover or verifier yet. This link plays the role that
    comparing verifying keys plays for Plonk. It needs three things:
@@ -78,15 +82,16 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **Pieces of the transaction, not the transaction.** The Merkle path system is a slice for
   testing the method, not literally part of the transaction circuit. The transaction requires
   the root to equal the anchor only when the value is nonzero, which needs a conditional check
-  built from gates, and no theorem yet says that placing a system inside a larger one keeps its
-  soundness.
+  built from gates. Placing the Merkle path inside a larger statement is covered: its
+  specification holds in every statement its program grows into (`StatementSpec`). What is
+  missing is the transaction's program and its other chips.
 - **The public input layout.** The Merkle path system takes the root as eight 64-bit public
   words, each holding one 32-bit word in its low half. This is the slice's own layout, not the
   specification's encoding of the statement's public input as bytes. The system pins the high
   halves to zero, so each root has one public input.
 - **Words, not bytes.** The tree's specification hashes 32-bit words. No lemma yet links it to
   the specification's byte-level BLAKE3; the test vector checks the two agree on one input.
-- **Extraction.** Joseph's `Reduction.Sound.decode_extracted` and `badEvent_imp` are one-line
+- **Extraction.** `Reduction.Sound.decode_extracted` and `badEvent_imp` are one-line
   logical steps: there is no model of an extractor, its probability of success, or its running
   time.
 
