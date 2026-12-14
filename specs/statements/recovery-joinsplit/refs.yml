@@ -39,6 +39,23 @@ ZIP209:
   date: 2019
   serial-number: ZIP 209
 
+  url: https://zips.z.cash/zip-0209
+
+ZIP229:
+  type: report
+  title: Version 6 Transaction Format
+  author: ["Hopwood, Daira-Emma", "Nuttycombe, Kris", "Ojha, Dev", "Bowe, Sean"]
+  date: 2026
+  serial-number: ZIP 229
+  url: https://zips.z.cash/zip-0229
+
+ZIP244:
+  type: report
+  title: Transaction Identifier Non-Malleability
+  author: ["Nuttycombe, Kris", "Hopwood, Daira-Emma", "Grigg, Jack"]
+  date: 2021
+  serial-number: ZIP 244
+  url: https://zips.z.cash/zip-0244
 RFC7693:
   type: report
   title: The BLAKE2 Cryptographic Hash and Message Authentication Code (MAC)

@@ -343,9 +343,9 @@ The sighash is the signature digest of the transaction: a hash of its effecting 
 
 - $nf_i$ for both inputs, and $cmxn(j)$ and all note-encryption data for both outputs;
 - $vbal$;
-- the rest of the transaction's effecting data: its header fields, transparent part and other pools.
+- every header field, and the effecting data of the transparent part and of every other pool, as in the signature digest of @ZIP244 and @ZIP229.
 
-It cannot depend on the proof.
+It MUST NOT depend on the proof or on $anchor$. As for Ironwood in version 6 transactions @ZIP229, the anchor belongs to the authorizing data, so a prover can prove again against a newer anchor without changing the sighash or the transaction identifier. The proof still binds the anchor, which is a public input.
 
 == Prover requirements <sec:prover>
 
@@ -417,7 +417,7 @@ Version 0 is the statement of @sec:statement as written. It is the IronwoodJoinS
 
 #block(sticky: true)[*Open.*]
 
-+ The transaction format and the consensus rules for a Recovery JoinSplit (@sec:consensus), including the byte encoding of the sighash and whether it covers the anchor (@sec:sighash).
++ The transaction format and the consensus rules for a Recovery JoinSplit (@sec:consensus), including the byte encoding of the sighash (@sec:sighash).
 + What an output's memo and ciphertext need @PQZcash. The statement says nothing about note encryption.
 + Privacy against an adversary who can find discrete logarithms (@sec:claims).
 
