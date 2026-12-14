@@ -40,8 +40,8 @@ theorem wordsOf_nodeKey (F : StatementBuilder) (e : Assignment) (l : Nat) :
 /-! ## The program -/
 
 /-- One layer's private inputs keep the frame. -/
-theorem layerInputs_spec (blake3 : Nat) (P : Array Nat) :
-    StatementSpec (Frame blake3 P) layerInputs (fun _ _ t => Frame blake3 P t)
+theorem layerInputs_spec (regions : List (Nat × Arithmetization.Chip)) (P : Array Nat) :
+    StatementSpec (Frame regions P) layerInputs (fun _ _ t => Frame regions P t)
       (fun _ _ _ => True) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold layerInputs
@@ -56,7 +56,7 @@ public values have widths `P`, the program adds the root's 8 public values, of 3
 every statement it grows into, each holds its word of the Merkle root of the leaf's words with
 the path's, at any position whose bits are the path's. -/
 theorem body_spec (n blake3 : Nat) (P : Array Nat) :
-    StatementSpec (Frame blake3 P) (body n blake3)
+    StatementSpec (Frame [(blake3, compressionChip)] P) (body n blake3)
       (fun _ h t => h.root = (List.range 8).map (P.size + ·) ∧
         t.publicWidths.toList = P.toList ++ List.replicate 8 32)
       (fun h F e => ∀ pos : Nat,
@@ -68,9 +68,10 @@ theorem body_spec (n blake3 : Nat) (P : Array Nat) :
   unfold body
   refine Logic.step (privateInputs_spec _ 32 8) wf hF fun leaf t wf g ⟨_, _, hp⟩ => ?_
   have hF := hF.grow g hp
-  refine Logic.step (Logic.ofFnM (Frame blake3 P) fun _ => layerInputs_spec blake3 P) wf hF
+  refine Logic.step (Logic.ofFnM _ fun _ => layerInputs_spec [(blake3, compressionChip)] P) wf hF
     fun path t wf _ hF => ?_
-  refine Logic.step (merkleRoot_spec blake3 P _ leaf path) wf hF fun root t wf _ hF => ?_
+  refine Logic.step (merkleRoot_spec blake3 (List.mem_singleton_self _) P _ leaf path) wf hF
+    fun root t wf _ hF => ?_
   refine Logic.step (publicOutput_spec (fun _ => True) root.toList) wf trivial
     fun ids t wf _ ⟨hids, hp, _, _⟩ => ?_
   refine Logic.done wf ⟨by rw [hids, hF.2]; simp, by rw [hp, hF.2]; simp⟩ ?_
@@ -84,8 +85,8 @@ theorem body_spec (n blake3 : Nat) (P : Array Nat) :
 /-- The statement after the compression region. -/
 def afterNew : StatementBuilder := (Gadgets.Blake3.new.run {}).2
 
-theorem afterNew_frame : Frame 0 #[] afterNew :=
-  ⟨⟨by decide, rfl⟩, rfl⟩
+theorem afterNew_frame : Frame [(0, compressionChip)] #[] afterNew :=
+  ⟨fun _ h => (List.mem_singleton.mp h) ▸ ⟨by decide, rfl⟩, rfl⟩
 
 theorem afterNew_wf : afterNew.WF :=
   (addRegion_spec (fun _ => True) "blake3 compression" compressionChip {}

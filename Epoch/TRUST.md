@@ -132,6 +132,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
   construction. Its call's specification reads each segment with `wordsOf_of_inputs`,
   `wordOf_of_input` or `bit_of_input`, and its outputs with `wordsOf_outputs`, and applies the
   chip's theorem.
+- **Gadgets share one frame.** A gadget's specification asks of the statement a `Frame`: the
+  regions it calls exist with their chips, and the public values are unchanged. Each gadget
+  asks only that its own region is listed, so gadgets of different chips compose with no
+  conversion.
 - **A chip's theorem comes from its program's.** `ChipSpec.holds` gives a well-formed chip's
   program specification whenever its constraints hold, and `Input.word`, `Input.bit`,
   `words_of_inputs` and `Output.word` read its named inputs and outputs as the chip's vectors.

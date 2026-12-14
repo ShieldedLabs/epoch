@@ -385,6 +385,18 @@ theorem StatementBuilder.HasRegion.grow {region : Nat} {chip : Chip} {s t : Stat
     (h : s.HasRegion region chip) (hG : s.Grows t) : t.HasRegion region chip :=
   ⟨Nat.lt_of_lt_of_le h.1 hG.regions, (hG.region region h.1).1.trans h.2⟩
 
+/-- What gadgets need of a statement and keep: each region of `regions` exists with its chip,
+and the public values have widths `P`. Each gadget asks only that its own region is listed, so
+gadgets of different chips share one frame. -/
+def Frame (regions : List (Nat × Chip)) (P : Array Nat) (s : StatementBuilder) : Prop :=
+  (∀ rc ∈ regions, s.HasRegion rc.1 rc.2) ∧ s.publicWidths = P
+
+/-- The frame holds in a state that grows from one where it holds, with the same public values. -/
+theorem Frame.grow {regions : List (Nat × Chip)} {P : Array Nat} {s t : StatementBuilder}
+    (h : Frame regions P s) (g : s.Grows t) (hp : t.publicWidths = s.publicWidths) :
+    Frame regions P t :=
+  ⟨fun rc hrc => (h.1 rc hrc).grow g, hp.trans h.2⟩
+
 /-! ## Values as words -/
 
 /-- The `w`-bit word a value holds, in a finished statement. -/
