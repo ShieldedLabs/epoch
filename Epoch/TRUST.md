@@ -14,13 +14,16 @@ Lean, which are checked by compiled code, and which do not exist yet.
    mirrors the Rust one operation for operation, and the `ChipSystem` `C` it lowers to, as
    defined in `Epoch/R1CS.lean`. The proof has three layers, each proved once and reused:
    - **Lowering** (`Epoch/Proofs/Arithmetization`). Chip and statement programs share one
-     program logic (`Program.lean`: `Logic.Spec` and its combinators). `Statement.lower_sound`
+     program logic (`Program.lean`: `Logic.Spec`, proved by walking a program one step per
+     line). Chip vectors and statement values carry their width in their type, so neither
+     programs nor proofs carry width facts. `Statement.lower_sound`
      holds for every statement: if `C` is satisfied, every invocation's chip constraints hold on
      its vectors, every copy constraint holds, and each public word's bits above its value's
      width are zero (`Statement.publicInput_canonical`). `lower_sound` does the same for every
      chip, and the specifications of the statement builder's operations say what the copy
-     constraints mean: through a chip's interface table (`callChip_spec`), each call's inputs
-     equal the values passed and its outputs are typed, and each public output is its value.
+     constraints mean: through a chip's interface (`callChip_spec`), each call's inputs equal
+     the values passed, one segment of the interface at a time, and its outputs are the
+     invocation's; and each public output is its value.
    - **Gadgets** (`Epoch/Proofs/Gadgets`). A Lean copy of the chip builder produces each chip's
      IR, and the chip's proof is about that program; the kernel checks once per chip that it is
      well formed, and that its interface is as calls bind it. The BLAKE3 gadgets' specifications
@@ -111,12 +114,6 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## Known costs of extending it
 
-- **Widths in the chip builder.** Statement values carry their width in their type
-  (`Value w`), so statement programs and their proofs need no width facts, and a call's widths
-  are checked once per chip, by its interface table. Chip-builder vectors (`Vec`) still carry
-  their width at run time, so a chip's proof threads width facts through its program, as the
-  compression chip's does; the transaction's chips would each do so again, which typing `Vec` by
-  width would remove.
 - **Lean-only instances.** Lowering fails, as Rust's `finish` panics, if a private input lives in
   no call input; the other checks Rust's `finish` makes are not mirrored, so a statement CI never
   exports could lower in Lean where Rust would reject it. The proofs hold for it all the same.

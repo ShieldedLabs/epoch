@@ -25,6 +25,57 @@ theorem Forall₂.append {α β : Type} {R : α → β → Prop} :
   | _, _, _, _, .nil, h => h
   | _, _, _, _, .cons hab rest, h => .cons hab (rest.append h)
 
+theorem forall₂_cons_iff {α β : Type} {R : α → β → Prop} {a : α} {b : β} {l : List α}
+    {l' : List β} : Forall₂ R (a :: l) (b :: l') ↔ R a b ∧ Forall₂ R l l' :=
+  ⟨fun | .cons h t => ⟨h, t⟩, fun ⟨h, t⟩ => .cons h t⟩
+
+theorem Forall₂.length_eq {α β : Type} {R : α → β → Prop} :
+    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → l.length = l'.length
+  | _, _, .nil => rfl
+  | _, _, .cons _ rest => by simp [rest.length_eq]
+
+theorem Forall₂.getElem {α β : Type} {R : α → β → Prop} :
+    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → ∀ k (h₁ : k < l.length) (h₂ : k < l'.length),
+      R l[k] l'[k]
+  | _, _, .nil, _, h₁, _ => absurd h₁ (by simp)
+  | _, _, .cons hab rest, 0, _, _ => hab
+  | _, _, .cons _ rest, k + 1, h₁, h₂ =>
+    rest.getElem k (by simpa using h₁) (by simpa using h₂)
+
+theorem forall₂_of_getElem {α β : Type} {R : α → β → Prop} :
+    ∀ {l : List α} {l' : List β}, l.length = l'.length →
+      (∀ k (h₁ : k < l.length) (h₂ : k < l'.length), R l[k] l'[k]) → Forall₂ R l l'
+  | [], [], _, _ => .nil
+  | [], _ :: _, h, _ => absurd h (by simp)
+  | _ :: _, [], h, _ => absurd h (by simp)
+  | _ :: _, _ :: _, h, hR =>
+    .cons (hR 0 (by simp) (by simp)) (forall₂_of_getElem (by simpa using h)
+      fun k h₁ h₂ => hR (k + 1) (by simpa using h₁) (by simpa using h₂))
+
+/-- Lists related element by element, split after a first part of equal lengths. -/
+theorem Forall₂.split {α β : Type} {R : α → β → Prop} :
+    ∀ {l₁ l₂ : List α} {l₁' l₂' : List β}, l₁.length = l₁'.length →
+      Forall₂ R (l₁ ++ l₂) (l₁' ++ l₂') → Forall₂ R l₁ l₁' ∧ Forall₂ R l₂ l₂'
+  | [], _, [], _, _, h => ⟨.nil, h⟩
+  | [], _, _ :: _, _, hl, _ => absurd hl (by simp)
+  | _ :: _, _, [], _, hl, _ => absurd hl (by simp)
+  | _ :: _, _, _ :: _, _, hl, .cons hab rest =>
+    let ⟨h₁, h₂⟩ := rest.split (by simpa using hl); ⟨.cons hab h₁, h₂⟩
+
+theorem forall₂_map_left_iff {α β γ : Type} {R : γ → β → Prop} {f : α → γ} :
+    ∀ {l : List α} {l' : List β}, Forall₂ R (l.map f) l' ↔ Forall₂ (fun a b => R (f a) b) l l'
+  | [], [] => ⟨fun _ => .nil, fun _ => .nil⟩
+  | [], _ :: _ => ⟨fun h => (nomatch h), fun h => (nomatch h)⟩
+  | _ :: _, [] => ⟨fun h => (nomatch h), fun h => (nomatch h)⟩
+  | _ :: _, _ :: _ => by simp only [List.map_cons, forall₂_cons_iff, forall₂_map_left_iff]
+
+theorem forall₂_map_right_iff {α β γ : Type} {R : α → γ → Prop} {f : β → γ} :
+    ∀ {l : List α} {l' : List β}, Forall₂ R l (l'.map f) ↔ Forall₂ (fun a b => R a (f b)) l l'
+  | [], [] => ⟨fun _ => .nil, fun _ => .nil⟩
+  | [], _ :: _ => ⟨fun h => (nomatch h), fun h => (nomatch h)⟩
+  | _ :: _, [] => ⟨fun h => (nomatch h), fun h => (nomatch h)⟩
+  | _ :: _, _ :: _ => by simp only [List.map_cons, forall₂_cons_iff, forall₂_map_right_iff]
+
 theorem forall₂_of_mapM_eq_some {α β : Type} {f : α → Option β} :
     ∀ {l : List α} {l' : List β}, l.mapM f = some l' → Forall₂ (fun a b => f a = some b) l l'
   | [], l', h => by simp at h; subst h; exact .nil

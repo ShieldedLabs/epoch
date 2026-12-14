@@ -69,9 +69,8 @@ theorem body_spec (n blake3 : Nat) (P : Array Nat) :
   unfold body
   refine Logic.step (privateInputs_spec _ 32 8) wf hF fun leaf t wf g ⟨_, _, hp⟩ => ?_
   have hF := hF.grow g hp
-  refine Logic.step (Logic.ofFnM (Frame blake3 P) (P := fun _ _ => True) fun _ =>
-      Logic.mono (layerInputs_spec blake3 P) (fun _ h => h) (fun _ _ _ _ _ h => ⟨h, trivial⟩)
-        (fun _ _ _ _ _ _ _ h => h)) wf hF fun path t wf _ ⟨hF, _⟩ => ?_
+  refine Logic.step (Logic.ofFnM (Frame blake3 P) fun _ => layerInputs_spec blake3 P) wf hF
+    fun path t wf _ hF => ?_
   refine Logic.step (merkleRoot_spec blake3 P _ leaf path) wf hF fun root t wf _ hF => ?_
   refine Logic.step (publicOutput_spec (fun _ => True) root.toList) wf trivial
     fun ids t wf _ ⟨hids, hp, _, _⟩ => ?_

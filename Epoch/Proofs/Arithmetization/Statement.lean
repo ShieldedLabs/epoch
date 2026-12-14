@@ -486,25 +486,23 @@ theorem privateInputs_spec (pre : StatementBuilder → Prop) (w : Nat) :
     simp only [privateInputs, Vector.ofFnM_zero]
     exact ⟨hs, StatementBuilder.Grows.refl s, ⟨fun i => i.elim0, rfl, rfl⟩, fun _ _ _ _ => trivial⟩
   | n + 1 => by
-    intro s hs hp
     have hsplit : privateInputs (n + 1) w = (do
         let as ← privateInputs n w
         let a ← privateInput w
         Pure.pure (as.push a)) := by
       simp only [privateInputs]; rw [Vector.ofFnM_succ]
+    refine Logic.Spec.intro fun s wf hp => ?_
     rw [hsplit]
-    have h := Logic.bind (privateInputs_spec pre w n) fun as =>
-      Logic.bind (privateInput_spec _ w) fun a => Logic.pure (pre := _) (as.push a)
-    obtain ⟨w', g, ⟨as, t, ⟨has, ht, htp⟩, a, u, ⟨ha, hu, hup⟩, hr, rfl⟩, -⟩ := h s hs hp
-    refine ⟨w', g, ⟨fun i => ?_, ?_, ?_⟩, fun _ _ _ _ => trivial⟩
-    · rw [hr]
-      refine Fin.lastCases ?_ (fun j => ?_) i
-      · simp [ha, ht]
-      · have := has j
-        simp only [Fin.getElem_fin, Fin.val_castSucc] at this ⊢
-        rw [Vector.getElem_push_lt j.isLt]; exact this
-    · rw [hu, ht]; omega
-    · rw [hup, htp]
+    refine Logic.step (privateInputs_spec pre w n) wf hp fun as t wf _ ⟨has, ht, htp⟩ => ?_
+    refine Logic.step (privateInput_spec (fun _ => True) w) wf trivial
+      fun a u wf _ ⟨ha, hu, hup⟩ => ?_
+    refine Logic.done wf ⟨fun i => ?_, by rw [hu, ht]; omega, by rw [hup, htp]⟩
+      fun _ _ _ _ _ _ => trivial
+    refine Fin.lastCases ?_ (fun j => ?_) i
+    · simp [ha, ht]
+    · have := has j
+      simp only [Fin.getElem_fin, Fin.val_castSucc] at this ⊢
+      rw [Vector.getElem_push_lt j.isLt]; exact this
 
 theorem run_addRegion (name : String) (chip : Chip) (s : StatementBuilder) :
     (addRegion name chip).run s =
@@ -574,19 +572,19 @@ theorem publicOutput_spec (pre : StatementBuilder → Prop) {w : Nat} :
     exact ⟨hs, StatementBuilder.Grows.refl s, ⟨rfl, by simp, rfl, rfl⟩,
       fun _ _ _ _ k hk => absurd hk (by simp)⟩
   | v :: vs => by
+    refine Logic.Spec.intro fun s wf hp => ?_
     rw [publicOutput_eq, List.mapM_cons, ← publicOutput_eq]
-    refine Logic.mono (Logic.bind (publishOne_spec pre v.expr) fun id =>
-      Logic.bind (publicOutput_spec _ vs) fun ids =>
-        Logic.pure (pre := _) (id :: ids)) (fun _ h => h) ?_ ?_
-    · rintro s r u - - ⟨id, t, ⟨rfl, ht, htp, htr⟩, ids, u', ⟨rfl, hu, hup, hur⟩, rfl, rfl⟩
-      refine ⟨?_, by rw [hu, ht]; simp [v.width_eq, List.replicate_succ], hup.trans htp,
-        hur.trans htr⟩
+    refine Logic.step (publishOne_spec pre v.expr) wf hp fun id t wf _ ⟨hid, ht, htp, htr⟩ => ?_
+    refine Logic.step (publicOutput_spec (fun _ => True) vs) wf trivial
+      fun ids u wf _ ⟨hids, hu, hup, hur⟩ => ?_
+    refine Logic.done wf ⟨?_, by rw [hu, ht]; simp [v.width_eq, List.replicate_succ],
+      hup.trans htp, hur.trans htr⟩ fun F e _ _ hid hids k hk hv row h64 hw => ?_
+    · rw [hids, hid, ht, Array.size_push]
       simp only [List.length_cons, List.range_succ_eq_map, List.map_cons, Nat.add_zero,
-        List.map_map, ht, Array.size_push]
+        List.map_map]
       congr 1
       apply List.map_congr_left; intro k _; simp; omega
-    · rintro s r F e - - - ⟨id, hid, ids, hids, rfl⟩ k hk hv row h64 hw
-      cases k with
+    · cases k with
       | zero => exact hid row h64 (by rw [v.width_eq]; exact hw)
       | succ k => exact hids k (by simpa using hk) (by simpa using hv) row h64 hw
 
@@ -827,68 +825,179 @@ theorem call_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
 
 /-! ## Calls through a chip's interface -/
 
-/-- A chip's interface: each input's and output's committed vector and width, in declaration
-order. -/
-structure Interface where
-  inputs  : List (Nat × Nat)
-  outputs : List (Nat × Nat)
+/-- A run of a chip's inputs or outputs of one width: their committed vectors, in order. -/
+structure Segment where
+  width : Nat
+  ids   : List Nat
   deriving DecidableEq
 
-/-- The interface of `chip`. A chip's proof checks it equals a stated table once, in the kernel. -/
-def Chip.interface (chip : Chip) : Interface where
-  inputs  := chip.inputs.map fun n => (n.id, chip.committedWidth n.id)
-  outputs := chip.outputs.map fun n => (n.id, chip.committedWidth n.id)
+/-- Each committed vector of `segments`, with its width, in order. -/
+def Segment.flatten (segments : List Segment) : List (Nat × Nat) :=
+  segments.flatMap fun g => g.ids.map (·, g.width)
+
+/-- A chip's interface: its inputs and its outputs, in declaration order, in segments. A call
+passes one list of values per input segment. -/
+structure Interface where
+  inputs  : List Segment
+  outputs : List Segment
+  deriving DecidableEq
+
+/-- `I` is `chip`'s interface. A chip's proof checks this once, in the kernel. -/
+def Interface.Of (I : Interface) (chip : Chip) : Prop :=
+  chip.inputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.inputs ∧
+  chip.outputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.outputs
+
+instance (I : Interface) (chip : Chip) : Decidable (I.Of chip) := by
+  unfold Interface.Of; infer_instance
 
 /-- The outputs of invocation `inv` of region `region`, as interface `I` lists them. -/
 def Interface.outputValues (I : Interface) (region inv : Nat) : List LinearExpression :=
-  I.outputs.map fun (id, w) => .whole w (.invocation ⟨region, inv, id⟩)
+  (Segment.flatten I.outputs).map fun (id, w) => .whole w (.invocation ⟨region, inv, id⟩)
 
-/-- **A call, through its chip's interface.** With one input per interface input, of its width:
-the outputs are the new invocation's, its chip's constraints hold on its vectors, and each input
-vector equals the value passed, below its width. -/
+/-- Vector `id` of invocation `inv` of region `region` equals `x` below width `w`, in `F`. -/
+def InputIs (F : StatementBuilder) (vec : InvocationVector → Bits) (pubBits : Nat → Bits)
+    (region inv w id : Nat) (x : LinearExpression) : Prop :=
+  ∀ row < w, row < 64 → vec ⟨region, inv, id⟩ row = F.eval vec pubBits x row
+
+/-- Segments related to lists of values one by one, flattened, are related element by element. -/
+theorem forall₂_flatten {R : Nat × Nat → LinearExpression → Prop} :
+    ∀ {segments : List Segment} {args : List (List LinearExpression)},
+      Forall₂ (fun g xs => g.ids.length = xs.length) segments args →
+      (Forall₂ R (Segment.flatten segments) args.flatten ↔
+        Forall₂ (fun g xs => Forall₂ (fun id x => R (id, g.width) x) g.ids xs) segments args)
+  | _, _, .nil => ⟨fun _ => .nil, fun _ => .nil⟩
+  | g :: _, xs :: _, .cons hlen rest => by
+    simp only [Segment.flatten, List.flatMap_cons, List.flatten_cons] at rest ⊢
+    have hl : (g.ids.map (·, g.width)).length = xs.length := by simpa using hlen
+    constructor
+    · intro h
+      obtain ⟨h₁, h₂⟩ := h.split hl
+      refine .cons ?_ ((forall₂_flatten rest).mp h₂)
+      have := (forall₂_map_left_iff (R := R) (f := (·, g.width))).mp h₁
+      exact this
+    · intro h
+      obtain ⟨h₁, h₂⟩ := forall₂_cons_iff.mp h
+      exact Forall₂.append (forall₂_map_left_iff.mpr h₁) ((forall₂_flatten rest).mpr h₂)
+
+/-- Values of the widths of segments one by one, flattened, have the flattened widths. -/
+theorem map_width_flatten :
+    ∀ {segments : List Segment} {args : List (List LinearExpression)},
+      Forall₂ (fun g xs => xs.map (·.width) = g.ids.map fun _ => g.width) segments args →
+      args.flatten.map (·.width) = (Segment.flatten segments).map Prod.snd
+  | _, _, .nil => rfl
+  | _, _, .cons h rest => by
+    simp only [List.flatten_cons, List.map_append, h, Segment.flatten, List.flatMap_cons,
+      List.map_map, Function.comp_def]
+    rw [map_width_flatten rest]
+    simp [Segment.flatten]
+
+/-- **A call, through its chip's interface.** With one list of values per input segment, of its
+widths: the outputs are the new invocation's, its chip's constraints hold on its vectors, and
+each input vector equals its value, below its width, segment by segment. -/
 theorem callChip_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip) (I : Interface)
-    (hI : chip.interface = I) (inputs : List LinearExpression)
+    (hI : I.Of chip) (args : List (List LinearExpression))
     (hpre : ∀ s, pre s → s.HasRegion region chip)
-    (hw : inputs.map (·.width) = I.inputs.map (·.2)) :
-    StatementSpec pre (call region inputs)
+    (hw : Forall₂ (fun g xs => xs.map (·.width) = g.ids.map fun _ => g.width) I.inputs args) :
+    StatementSpec pre (call region args.flatten)
       (fun s outs t => t.publicWidths = s.publicWidths ∧
         t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size ∧
         outs = I.outputValues region (s.regions[region]!).invocations)
       (fun outs F vec pubBits => ∃ inv, outs = I.outputValues region inv ∧
         chip.Holds (fun id => vec ⟨region, inv, id⟩) ∧
-        ∀ k (h₁ : k < I.inputs.length) (h₂ : k < inputs.length), ∀ row < 64,
-          row < I.inputs[k].2 →
-          vec ⟨region, inv, I.inputs[k].1⟩ row = F.eval vec pubBits inputs[k] row) := by
-  subst hI
-  simp only [Chip.interface] at hw
-  have hlen : inputs.length = chip.inputs.length := by simpa using congrArg List.length hw
-  refine Logic.mono (call_spec pre region chip inputs hpre hlen fun k h₁ h₂ => ?_)
+        Forall₂ (fun g xs => Forall₂ (InputIs F vec pubBits region inv g.width) g.ids xs)
+          I.inputs args) := by
+  have hcount : Forall₂ (fun g xs => g.ids.length = xs.length) I.inputs args :=
+    hw.imp fun g xs h => by simpa using (congrArg List.length h).symm
+  -- The widths, flattened, are the chip's input widths.
+  have hwidths : args.flatten.map (·.width) =
+      chip.inputs.map fun n => chip.committedWidth n.id := by
+    rw [map_width_flatten hw, ← hI.1, List.map_map]; rfl
+  have hlen : args.flatten.length = chip.inputs.length := by
+    have := congrArg List.length hwidths
+    simp only [List.length_map] at this
+    exact this
+  have hflat : chip.inputs.length = (Segment.flatten I.inputs).length := by
+    simpa using congrArg List.length hI.1
+  refine Logic.mono (call_spec pre region chip args.flatten hpre hlen fun k h₁ h₂ => ?_)
     (fun _ h => h) ?_ ?_
-  · have := congrArg (·[k]?) hw
-    simp only [List.map_map, List.getElem?_map, List.getElem?_eq_getElem h₂,
-      List.getElem?_eq_getElem h₁, Option.map_some, Option.some.injEq] at this
+  · have := congrArg (·[k]?) hwidths
+    simp only [List.getElem?_map, List.getElem?_eq_getElem h₂, List.getElem?_eq_getElem h₁,
+      Option.map_some, Option.some.injEq] at this
     exact this
   · rintro s outs t - - ⟨hp, hs, hr, houts⟩
-    exact ⟨hp, hs, hr, by rw [houts]; simp [Interface.outputValues, Chip.interface]⟩
+    exact ⟨hp, hs, hr, by rw [houts, Interface.outputValues, ← hI.2]; simp⟩
   · rintro s outs F e - - - ⟨inv, houts, hholds, hinputs⟩
-    refine ⟨inv, by rw [houts]; simp [Interface.outputValues, Chip.interface], hholds,
-      fun k h₁ h₂ row h64 hrow => ?_⟩
-    simp only [Chip.interface, List.length_map] at h₁
-    simp only [Chip.interface, List.getElem_map] at hrow ⊢
-    exact hinputs k h₁ h₂ row h64 hrow
+    refine ⟨inv, by rw [houts, Interface.outputValues, ← hI.2]; simp, hholds, ?_⟩
+    refine (forall₂_flatten (R := fun p x => InputIs F e.1 e.2 region inv p.2 p.1 x)
+      hcount).mp (forall₂_of_getElem (by omega) fun k h₁ h₂ => ?_)
+    have hk : k < chip.inputs.length := by omega
+    have hentry : (Segment.flatten I.inputs)[k] =
+        (chip.inputs[k].id, chip.committedWidth chip.inputs[k].id) := by
+      simp only [← hI.1, List.getElem_map]
+    rw [hentry]
+    exact fun row hrow h64 => hinputs k hk h₂ row h64 hrow
 
-/-- The outputs of a call through interface `I` whose first `m` outputs have width `w`, as
-`outputsAs` types them: output `k` is the invocation's vector `I.outputs[k].1`. -/
-theorem outputsAs_outputValues (I : Interface) (region inv w m : Nat)
-    (hm : m ≤ I.outputs.length) (hw : ∀ k (h : k < m), (I.outputs[k]'(by omega)).2 = w)
-    (k : Fin m) :
-    (outputsAs w m (I.outputValues region inv))[k].expr =
-      .whole w (.invocation ⟨region, inv, (I.outputs[k.val]'(by omega)).1⟩) := by
-  have hk : k.val < I.outputs.length := by omega
-  have hwk := hw k.val k.isLt
-  simp only [outputsAs, Fin.getElem_fin, Vector.getElem_ofFn, List.getD_eq_getElem?_getD,
-    Interface.outputValues,
-    List.getElem?_map, List.getElem?_eq_getElem hk, Option.map_some, Option.getD_some,
-    Value.ofExpr, LinearExpression.whole, hwk, ↓reduceDIte]
+/-- Values passed for a segment of `n` vectors of `w` bits have its widths. -/
+theorem widths_of_values {w n : Nat} (xs : Vector (Value w) n) (ids : Fin n → Nat) :
+    (xs.toList.map (·.expr)).map (·.width) = (List.ofFn ids).map fun _ => w := by
+  apply List.ext_getElem (by simp)
+  intro k _ _
+  simp [Value.width_eq]
+
+/-- A value passed for a segment of one vector of `w` bits has its width. -/
+theorem widths_of_value {w : Nat} (x : Value w) (id : Nat) :
+    [x.expr].map (·.width) = [id].map fun _ => w := by
+  simp [Value.width_eq]
+
+/-- A segment of input vectors `ids k` equal to values `xs`: their words are the vectors'. -/
+theorem wordsOf_of_inputs {F : StatementBuilder} {vec : InvocationVector → Bits}
+    {pubBits : Nat → Bits} {region inv w n : Nat} (ids : Fin n → Nat) (xs : Vector (Value w) n)
+    (hw : w ≤ 64)
+    (h : Forall₂ (InputIs F vec pubBits region inv w) (List.ofFn ids) (xs.toList.map (·.expr))) :
+    wordsOf F vec pubBits xs = Vector.ofFn fun k => toWord w (vec ⟨region, inv, ids k⟩) := by
+  apply Vector.ext; intro k hk
+  have := h.getElem k (by simpa using hk) (by simpa using hk)
+  simp only [List.getElem_ofFn, List.getElem_map, Vector.getElem_toList] at this
+  simp only [wordsOf, wordOf, Vector.getElem_ofFn]
+  exact toWord_congr fun i hi => (this i hi (by omega)).symm
+
+/-- An input vector `id` equal to `w`-bit value `x`: its word is the vector's. -/
+theorem InputIs.wordOf {F : StatementBuilder} {vec : InvocationVector → Bits}
+    {pubBits : Nat → Bits} {region inv w id : Nat} {x : Value w} (hw : w ≤ 64)
+    (h : InputIs F vec pubBits region inv w id x.expr) :
+    wordOf F vec pubBits x = toWord w (vec ⟨region, inv, id⟩) :=
+  toWord_congr fun i hi => (h i hi (by omega)).symm
+
+/-- An input vector `id` equal to bit `x`: its bit is the vector's. -/
+theorem InputIs.bit {F : StatementBuilder} {vec : InvocationVector → Bits} {pubBits : Nat → Bits}
+    {region inv id : Nat} {x : Value 1} (h : InputIs F vec pubBits region inv 1 id x.expr) :
+    F.eval vec pubBits x.expr 0 = vec ⟨region, inv, id⟩ 0 :=
+  (h 0 (by decide) (by decide)).symm
+
+/-- Output `k` of a call, as `outputsAs` types it, is the call's output `k`, if that has the
+width. -/
+theorem outputsAs_expr {w n : Nat} {outs : List LinearExpression} (k : Nat) (hk : k < n)
+    (hk' : k < outs.length) (hw : outs[k].width = w) : (outputsAs w n outs)[k].expr = outs[k] := by
+  simp only [outputsAs, Vector.getElem_ofFn, List.getD_eq_getElem?_getD,
+    List.getElem?_eq_getElem hk', Option.getD_some, Value.ofExpr, dite_eq_left hw]
+
+/-- The outputs of a call whose first output segment is `n` vectors `ids k` of `w` bits, as
+`outputsAs` types them: their words are the vectors'. -/
+theorem wordsOf_outputsAs (F : StatementBuilder) (vec : InvocationVector → Bits)
+    (pubBits : Nat → Bits) {I : Interface} {region inv w n : Nat} (ids : Fin n → Nat)
+    {rest : List Segment} (hI : I.outputs = ⟨w, List.ofFn ids⟩ :: rest) :
+    wordsOf F vec pubBits (outputsAs w n (I.outputValues region inv)) =
+      Vector.ofFn fun k => toWord w (vec ⟨region, inv, ids k⟩) := by
+  apply Vector.ext; intro k hk
+  have hk' : k < (I.outputValues region inv).length := by
+    simp [Interface.outputValues, Segment.flatten, hI]; omega
+  have hentry : (I.outputValues region inv)[k] =
+      .whole w (.invocation ⟨region, inv, ids ⟨k, hk⟩⟩) := by
+    simp only [Interface.outputValues, Segment.flatten, hI, List.flatMap_cons, List.getElem_map]
+    rw [List.getElem_append_left (by simpa using hk)]
+    simp
+  simp only [wordsOf, wordOf, Vector.getElem_ofFn, Fin.getElem_fin]
+  rw [outputsAs_expr k hk hk' (by rw [hentry]; rfl), hentry]
+  exact toWord_congr fun i hi => eval_whole _ _ _ _ _ hi
 
 end Arithmetization

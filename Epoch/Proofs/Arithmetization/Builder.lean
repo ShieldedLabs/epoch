@@ -258,10 +258,7 @@ theorem foldlM {δ : Type} {f : β → γ → BuilderM β}
     (h : ∀ acc x, Spec (f acc x) (fun r F v => μ r F v = step F v (μ acc F v) x)) :
     ∀ (xs : List γ) (init : β),
       Spec (xs.foldlM f init) (fun r F v => μ r F v = xs.foldl (step F v) (μ init F v)) :=
-  fun xs init => Logic.mono (Logic.foldlM (fun _ => True) (fun _ => True) xs μ step
-    (fun acc x _ _ => Logic.mono (h acc x) (fun _ _ => trivial)
-      (fun _ _ _ _ _ _ => ⟨trivial, trivial⟩) (fun _ _ _ _ _ _ _ h => h)) init trivial)
-    (fun _ h => h) (fun _ _ _ _ _ _ => trivial) (fun _ _ _ _ _ _ _ h => h)
+  fun xs init => Logic.foldlM (fun _ => True) xs μ step (fun acc x _ => h acc x) init
 
 end Spec
 
