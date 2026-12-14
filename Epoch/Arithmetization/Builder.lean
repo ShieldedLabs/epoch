@@ -1,4 +1,4 @@
-import Epoch.Circuit.IR
+import Epoch.Arithmetization.IR
 
 /-!
 # Chip builder
@@ -12,7 +12,7 @@ builder's concern: `Chip.layout` computes it afterwards, as Rust's `ChipLayout` 
 The state holds its lists last element first, so that each operation is one cons.
 -/
 
-namespace Circuit
+namespace Arithmetization
 
 /-- A vector of the chip being built: an expression position and its width. -/
 structure Vec where
@@ -155,4 +155,4 @@ def wrappingAddXor (x y mask : Vec) : BuilderM (Vec × Vec) := do
 
 end Builder
 
-end Circuit
+end Arithmetization

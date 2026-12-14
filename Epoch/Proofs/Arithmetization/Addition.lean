@@ -1,4 +1,4 @@
-import Epoch.Circuit.IR
+import Epoch.Arithmetization.IR
 
 /-!
 # Addition rows
@@ -12,7 +12,7 @@ when the committed sum is the sum. With `s` committed and `carry = x ⊕ y ⊕ s
 ```
 -/
 
-namespace Circuit
+namespace Arithmetization
 
 open BitVec
 
@@ -100,4 +100,4 @@ theorem additionRows_iff {w : Nat} (hw : 2 ≤ w) (x y s : Bits) :
       simp only [htop, ite_false, Bool.and_false, Bool.xor_false, hmod]
       rw [bit 0 (by omega), hc0]
 
-end Circuit
+end Arithmetization

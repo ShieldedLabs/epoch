@@ -1,5 +1,5 @@
-import Epoch.Circuit.Blake3
-import Epoch.Circuit.Lowering
+import Epoch.Gadgets.Blake3
+import Epoch.Arithmetization.Lowering
 import Epoch.Transaction.Tree
 
 /-!
@@ -19,9 +19,9 @@ The public input is the root, one 32-bit word per 64-bit public word. The system
 word's high 32 bits to zero, so a root has one public input.
 -/
 
-namespace Circuit.MerklePath
+namespace Examples.MerklePath
 
-open R1CS Circuit.Blake3
+open R1CS Arithmetization Gadgets.Blake3
 
 /-- The least `k` with `n ≤ 2 ^ k`: the size Rust gives `n` items, as
 `n.next_power_of_two().trailing_zeros()`. -/
@@ -233,4 +233,4 @@ def reduction : Reduction (system n).toSystem Digest (PathWitness n) where
   encodeWitness := fun _ _ _ => 0
   decodeWitness := fun _ W => some (extract n W)
 
-end Circuit.MerklePath
+end Examples.MerklePath

@@ -1,4 +1,4 @@
-import Epoch.Circuit.Lowering
+import Epoch.Arithmetization.Lowering
 import Epoch.Proofs.R1CS
 
 /-!
@@ -8,7 +8,7 @@ If the gates of `chip.lower` hold on an invocation's words, the AND constraints 
 the committed vectors those words hold (`Chip.decode`).
 -/
 
-namespace Circuit
+namespace Arithmetization
 
 open R1CS
 
@@ -276,4 +276,4 @@ theorem lower_sound (chip : Chip) (name : String) (ports : List PortSpec)
   rw [← ka, ← kb, ← kc]
   exact hlane
 
-end Circuit
+end Arithmetization

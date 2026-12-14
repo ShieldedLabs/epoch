@@ -1,6 +1,6 @@
 import Lean.Data.Json
-import Epoch.Circuit.MerklePath
-import Epoch.Proofs.Circuit.MerklePath
+import Epoch.Examples.MerklePath
+import Epoch.Proofs.Examples.MerklePath
 
 /-!
 # Check the Merkle path system against Rust
@@ -8,7 +8,7 @@ import Epoch.Proofs.Circuit.MerklePath
 `lake exe check-merkle-path <depth> <system.json> <vector.json>` checks two things that tie the Lean
 proofs to the Rust circuit, and exits non-zero on any difference:
 
-- The chip system that `export_merkle_path` writes equals `Circuit.MerklePath.system`: the
+- The chip system that `export_merkle_path` writes equals `Examples.MerklePath.system`: the
   shape, every region and its chip (every gate operand and port), and every I/O check, with
   every array's length checked before its elements.
 - For the test vector it writes, the Lean specification's `merkleRoot` gives the root the
@@ -21,9 +21,9 @@ unchecked. This program, Lean's compiler and its JSON parser are trusted: they r
 kernel. Rust's witness generation is not part of soundness, which holds for every witness.
 -/
 
-open Lean Circuit R1CS
+open Lean Arithmetization R1CS Examples
 
-namespace Circuit.Check
+namespace Check
 
 abbrev Out := ExceptT String (StateM (Array String))
 
@@ -127,11 +127,11 @@ def checkVector (n : Nat) [NeZero n] (json : Json) : Out Unit := do
   let W : R1CS.Witness C.wordLog := fun i => BitVec.ofNat 64 witness[i.val]!
   unless C.toSystem.check pub W do fail "Rust's witness does not satisfy the system"
 
-end Circuit.Check
+end Check
 
 /-- Check the depth-`n` system and test vector. -/
-def Circuit.Check.run (n : Nat) [NeZero n] (system vector : Json) : IO UInt32 := do
-  let checks := Circuit.Check.checkSystem n system *> Circuit.Check.checkVector n vector
+def Check.run (n : Nat) [NeZero n] (system vector : Json) : IO UInt32 := do
+  let checks := Check.checkSystem n system *> Check.checkVector n vector
   let (result, errs) := checks.run.run #[]
   if let .error e := result then IO.eprintln s!"error: {e}"; return 1
   IO.println s!"mismatches: {errs.size} {errs.toList.take 10}"
@@ -146,4 +146,4 @@ def main (args : List String) : IO UInt32 := do
   match depth with
   | 0 | 1 => IO.eprintln "the depth is at least 2: at depth 1 Rust numbers the ports differently"
              return 2
-  | d + 2 => Circuit.Check.run (d + 2) system vector
+  | d + 2 => Check.run (d + 2) system vector

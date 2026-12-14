@@ -1,4 +1,4 @@
-import Epoch.Circuit.IR
+import Epoch.Arithmetization.IR
 import Epoch.R1CS
 
 /-!
@@ -22,7 +22,7 @@ and overlapping or out-of-range columns only restrict which assignment that is, 
 chip's proofs derive holds for every assignment satisfying its constraints.
 -/
 
-namespace Circuit
+namespace Arithmetization
 
 open R1CS
 
@@ -207,4 +207,4 @@ def Chip.decode (chip : Chip) {numWords : Nat} (words : Fin numWords → Word) :
     Nat → Bits :=
   fun id i => columnBit words (chip.column id + i)
 
-end Circuit
+end Arithmetization

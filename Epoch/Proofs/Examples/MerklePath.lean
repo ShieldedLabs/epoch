@@ -1,6 +1,6 @@
-import Epoch.Circuit.MerklePath
-import Epoch.Proofs.Circuit.Blake3
-import Epoch.Proofs.Circuit.Lowering
+import Epoch.Examples.MerklePath
+import Epoch.Proofs.Gadgets.Blake3
+import Epoch.Proofs.Arithmetization.Lowering
 
 /-!
 # Soundness of the Merkle path
@@ -11,9 +11,9 @@ defines it, is the root `pub` states (`spec_of_satisfies`), and `pub` is that ro
 (`encodePublic_rootOf`). Together, `sound_of_satisfies`; as a reduction, `sound`.
 -/
 
-namespace Circuit.MerklePath
+namespace Examples.MerklePath
 
-open R1CS Circuit.Blake3 Transaction
+open R1CS Arithmetization Gadgets.Blake3 Transaction
 
 /-! ## The statement -/
 
@@ -477,4 +477,4 @@ theorem sound : (reduction n).Sound (Spec n) := fun root W hsat =>
 /-- The statement's note commitment tree has depth 32. -/
 theorem sound_depth32 : (reduction 32).Sound (Spec 32) := sound 32
 
-end Circuit.MerklePath
+end Examples.MerklePath

@@ -1,5 +1,5 @@
-import Epoch.Circuit.Builder
-import Epoch.Proofs.Circuit.Addition
+import Epoch.Arithmetization.Builder
+import Epoch.Proofs.Arithmetization.Addition
 
 /-!
 # Specifications of builder programs
@@ -20,7 +20,7 @@ Specifications compose: `Spec.bind` for one program after another, `Spec.ofFnM` 
 programs and `Spec.foldlM` for a program run over a list. A chip's proof is a chain of these.
 -/
 
-namespace Circuit
+namespace Arithmetization
 
 open Builder
 
@@ -626,4 +626,4 @@ theorem wrappingAddXor_spec (x y mask : Vec) (w : Nat) (hx : x.width = w) (hy : 
     show toWord w (F.val v stored.expr) = _
     rw [← e, hsum, toWord_xor, BitVec.xor_assoc, BitVec.xor_self, BitVec.xor_zero]
 
-end Circuit
+end Arithmetization
