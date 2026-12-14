@@ -589,14 +589,12 @@ This appendix is informative. Each item follows from @sec:definitions and @sec:s
 + *Canonical field elements.* Wherever a field element is hashed or compared, its bits are those of its representative below $q$. This covers $ak$, $nk$, $rho$, $psi$ and $cmx$, both coordinates of a point in $rep$, and the four field elements of the public input string, whose 256 bits are all compared.
 + *Private points.* $gd^old$ and $gd^new$ satisfy the curve equation. $pkd^new$ satisfies it or is $OO$. No point has a zero coordinate, so a pair of zeros can stand for $OO$.
 + *Parity.* Bit 255 of $rep((x, y))$ is the low bit of the representative of $y$ below $q$.
-+ *Sinsemilla.* Both additions of every chunk carry the check that the $x$-coordinates differ. No separate check that an operand is the identity is needed.
++ *Sinsemilla.* Both additions of every chunk carry the check that the $x$-coordinates differ. No separate check that an operand is the identity is needed. A circuit with complete additions, as in revision `a838768` of @PQZcash, accepts a witness with an exceptional message (decision 1 of @sec:open). The vector of @app:vector has none.
 + *Scalars.* $ask$, $rivke$, $rivki$ and $rcm$ range over $[0, r)$, $ivk$ over $[1, q)$ and the scalar of a nullifier over $[0, q)$. Each multiplication has to equal $[k] P$ over its whole range, including $k = 0$. Incomplete additions inside a multiplication are sound where the range of the scalar rules out their exceptional cases @PQZcash.
 + *Identities.* $akP = OO$ and $ivk = 0$ are rejected. A note commitment, and the sum in a nullifier, may be $OO$, and its extraction is then 0.
 + *Nullifier.* $Poseidon(nk, rho) + psi$ is reduced modulo $q$, not modulo $r$.
 + *Dummy inputs.* The test $v^old = 0$ is on all 64 bits, and it waives only @sec:st-merkle.
 + *Path.* $pos$ has exactly 32 bits. Bit $l$ orders the children at height $l$, under the key of `node.`$l$.
 + *Balance.* The two sides of @sec:st-value differ by less than $2^66$ in absolute value, so equality modulo $2^66$, with $vbal$ sign-extended, is equivalent. Equality modulo $2^64$ is not.
-
-*This repository.* The Lean statement `lean/Spec/RecoveryJoinSplit.lean` and the frames of `lean/Circuit/JoinSplit.lean` follow revision `a838768` of @PQZcash. They define the relation of @sec:statement except for decision 1 of @sec:open: they evaluate Sinsemilla with complete additions, so they accept a witness with an exceptional message. The fixtures of this repository contain none, and satisfy both. The vector of @app:vector is `fixtures/joinsplit-hinoki`.
 
 #bibliography("refs.yml", title: [References], style: "ieee")
