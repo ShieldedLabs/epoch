@@ -132,6 +132,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
   construction. Its call's specification reads each segment with `wordsOf_of_inputs`,
   `wordOf_of_input` or `bit_of_input`, and its outputs with `wordsOf_outputs`, and applies the
   chip's theorem.
+- **A chip's theorem comes from its program's.** `ChipSpec.holds` gives a well-formed chip's
+  program specification whenever its constraints hold, and `Input.word`, `Input.bit`,
+  `words_of_inputs` and `Output.word` read its named inputs and outputs as the chip's vectors.
 - **Nothing evaluates a program.** Chips, a statement's built state and its handles are
   `@[irreducible]`, each with an `_eq` lemma proved in its defining module. Proofs never use
   `rfl`, `show` or `decide` against them; the kernel evaluates each chip only for its

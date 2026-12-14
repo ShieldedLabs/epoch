@@ -591,6 +591,60 @@ theorem toWord_and (w : Nat) (f g : Bits) :
 theorem toWord_ofNat (w c : Nat) : toWord w (fun i => c.testBit i) = BitVec.ofNat w c :=
   BitVec.eq_of_getLsbD_eq fun i _ => by rw [getLsbD_toWord, BitVec.getLsbD_ofNat]
 
+/-! ## A chip's theorem from its program's -/
+
+/-- **A chip satisfies its program's specification.** If `chip` is what `prog` builds and is
+well formed, then whenever its constraints hold on `v`, the specification of `prog` holds of
+its result in the state it finishes as. -/
+theorem ChipSpec.holds {α : Type} {prog : BuilderM α} {φ : α → BuildState → (Nat → Bits) → Prop}
+    (h : ChipSpec prog φ) {chip : Chip} (hchip : (prog.run {}).2.finish = chip)
+    (hwf : chip.WellFormed = true) (v : Nat → Bits) (hv : chip.Holds v) :
+    ∃ F : BuildState, F.finish = chip ∧ φ (prog.run {}).1 F v := by
+  obtain ⟨-, -, -, sem⟩ := h {} ⟨rfl, rfl⟩ trivial
+  -- The final state, kept opaque so that nothing evaluates the builder program.
+  generalize (prog.run {}).2 = F at sem hchip
+  subst hchip
+  exact ⟨F, rfl, sem F v (Grows.refl _)
+    ⟨readsEarlier_of_wellFormed F hwf, (holds_finish F v).mp hv⟩⟩
+
+section Names
+
+variable {F : BuildState} {chip : Chip} {v : Nat → Bits} {w : Nat}
+
+/-- An input of the state a chip finishes as: its word is the chip's input's. -/
+theorem BuildState.Input.word {name : String} {x : Vec w} (h : F.Input v name x)
+    (hF : F.finish = chip) (hwf : chip.WellFormed = true) :
+    F.word v x = toWord w (v (chip.input name)) := by
+  show toWord w (F.val v x.expr) = _
+  rw [h.val_eq (hF ▸ hwf), hF]
+
+/-- A one-bit input of the state a chip finishes as: its bit is the chip's input's. -/
+theorem BuildState.Input.bit {name : String} {x : Vec 1} (h : F.Input v name x)
+    (hF : F.finish = chip) (hwf : chip.WellFormed = true) :
+    F.val v x.expr 0 = v (chip.input name) 0 := by
+  rw [h.val_eq (hF ▸ hwf), hF]
+
+/-- Inputs `name_0` onward of the state a chip finishes as: their words are the chip's
+inputs'. -/
+theorem BuildState.words_of_inputs {n : Nat} {name : String} {xs : Vector (Vec w) n}
+    (h : ∀ k : Fin n, F.Input v (name ++ "_" ++ toString k.val) xs[k]) (hF : F.finish = chip)
+    (hwf : chip.WellFormed = true) :
+    (Vector.ofFn fun k : Fin n => F.word v xs[k]) =
+      Vector.ofFn fun k : Fin n => toWord w (v (chip.input (name ++ "_" ++ toString k.val))) := by
+  apply Vector.ext; intro k hk
+  simp only [Vector.getElem_ofFn]
+  exact (h ⟨k, hk⟩).word hF hwf
+
+/-- An output of the state a chip finishes as: the chip's output's word is its. -/
+theorem BuildState.Output.word {name : String} {x : Vec w} (h : F.Output v name x)
+    (hF : F.finish = chip) (hwf : chip.WellFormed = true) :
+    toWord w (v (chip.output name)) = F.word v x := by
+  have e := h.val_eq (hF ▸ hwf)
+  rw [hF] at e
+  exact toWord_congr fun i hi => e i hi
+
+end Names
+
 /-! ## Additions -/
 
 /-- `wrappingAdd x y` is `x + y` modulo `2 ^ w`. -/

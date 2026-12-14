@@ -184,8 +184,8 @@ theorem swapIf_spec (bit : Vec 1) (pairs : List (Fin 16 × Fin 16)) (st : Vector
 
 /-- The inputs are the chip's named inputs. -/
 def Inputs.Named (inp : Inputs) (F : BuildState) (v : Nat → Bits) : Prop :=
-  (∀ k : Fin 8, F.Input v ("chaining_value_" ++ toString k.val) inp.cv[k]) ∧
-  (∀ k : Fin 16, F.Input v ("block_" ++ toString k.val) inp.block[k]) ∧
+  (∀ k : Fin 8, F.Input v ("chaining_value" ++ "_" ++ toString k.val) inp.cv[k]) ∧
+  (∀ k : Fin 16, F.Input v ("block" ++ "_" ++ toString k.val) inp.block[k]) ∧
   F.Input v "block_length" inp.blockLength ∧ F.Input v "flags" inp.flags ∧
   F.Input v "swap_wide" inp.swapWide ∧ F.Input v "swap_narrow" inp.swapNarrow
 
@@ -305,53 +305,24 @@ theorem compression_sound (v : Nat → Bits) (h : compressionChip.Holds v) :
         (swapBlock (v swapNarrowId 0) (v swapWideId 0)
           (Vector.ofFn fun j => toWord 32 (v (blockId j))))
         0 (toWord 32 (v blockLengthId)) (toWord 32 (v flagsId)) := by
-  -- The final state, kept opaque so that nothing evaluates the builder program.
-  obtain ⟨-, -, -, sem⟩ := compressionProgram_spec {} ⟨rfl, rfl⟩ trivial
-  have hchip : (compressionProgram.run {}).2.finish = compressionChip := compressionChip_eq.symm
-  generalize (compressionProgram.run {}).2 = F at sem hchip
-  have hwf : F.finish.WellFormed = true := hchip ▸ compressionChip_wellFormed
-  have hS : F.Sat v := (holds_finish F v).mp (hchip ▸ h)
-  obtain ⟨st, inp, hnamed, hrounds, houts⟩ :=
-    sem F v (Grows.refl _) ⟨readsEarlier_of_wellFormed F hwf, hS⟩
-  obtain ⟨hcv, hblock, hlen, hflags, hwide, hnarrow⟩ := hnamed
-  -- The inputs are the chip's named inputs.
-  have word_input : ∀ {name : String} {x : Vec 32}, F.Input v name x →
-      F.word v x = toWord 32 (v (compressionChip.input name)) := fun hx => by
-    show toWord 32 (F.val v _) = _
-    rw [hx.val_eq hwf, hchip]
-  have bit_input : ∀ {name : String} {x : Vec 1}, F.Input v name x →
-      F.val v x.expr 0 = v (compressionChip.input name) 0 := fun hx => by
-    rw [hx.val_eq hwf, hchip]
-  have ecv : (Vector.ofFn fun k => F.word v inp.cv[k]) =
-      Vector.ofFn fun k => toWord 32 (v (cvId k)) := by
-    apply Vector.ext; intro k hk
-    simp only [Vector.getElem_ofFn]
-    exact word_input (hcv ⟨k, hk⟩)
-  have eblock : (Vector.ofFn fun j => F.word v inp.block[j]) =
-      Vector.ofFn fun j => toWord 32 (v (blockId j)) := by
-    apply Vector.ext; intro j hj
-    simp only [Vector.getElem_ofFn]
-    exact word_input (hblock ⟨j, hj⟩)
-  have elen : F.word v inp.blockLength = toWord 32 (v blockLengthId) := word_input hlen
-  have eflags : F.word v inp.flags = toWord 32 (v flagsId) := word_input hflags
-  have ewide : F.val v inp.swapWide.expr 0 = v swapWideId 0 := bit_input hwide
-  have enarrow : F.val v inp.swapNarrow.expr 0 = v swapNarrowId 0 := bit_input hnarrow
-  rw [ecv, eblock, elen, eflags, ewide, enarrow] at hrounds
-  -- The outputs are the chip's named outputs.
+  obtain ⟨F, hF, st, inp, ⟨hcv, hblock, hlen, hflags, hwide, hnarrow⟩, hrounds, houts⟩ :=
+    compressionProgram_spec.holds compressionChip_eq.symm compressionChip_wellFormed v h
+  have hwf := compressionChip_wellFormed
+  -- The inputs are the chip's.
+  rw [BuildState.words_of_inputs hcv hF hwf, BuildState.words_of_inputs hblock hF hwf,
+    hlen.word hF hwf, hflags.word hF hwf, hwide.bit hF hwf, hnarrow.bit hF hwf] at hrounds
+  -- The outputs are the chip's, the chaining value of the state.
   apply Vector.ext; intro k hk
   obtain ⟨x, hout, hword⟩ := houts ⟨k, hk⟩
-  have eout : toWord 32 (v (outputId ⟨k, hk⟩)) = F.word v x := by
-    have e := hout.val_eq hwf
-    rw [hchip] at e
-    exact toWord_congr fun i hi => e i hi
   simp only [Vector.getElem_ofFn]
-  rw [eout, hword]
+  rw [outputId, hout.word hF hwf, hword]
   have e₁ := congrArg (·[k]) hrounds
   have e₂ := congrArg (·[k + 8]) hrounds
   simp only [getElem_words] at e₁ e₂
   simp only [Fin.getElem_fin]
   rw [e₁, e₂]
-  simp [_root_.Blake3.chainingValue, _root_.Blake3.compress]
+  simp [_root_.Blake3.chainingValue, _root_.Blake3.compress, cvId, blockId, blockLengthId,
+    flagsId, swapWideId, swapNarrowId]
 
 /-! ## Swapped words -/
 
