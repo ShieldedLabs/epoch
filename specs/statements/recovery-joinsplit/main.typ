@@ -9,6 +9,8 @@
 #set page(paper: "us-letter", margin: 1in, numbering: "1")
 #set text(font: "New Computer Modern", size: 11pt)
 #set par(justify: true)
+#set list(spacing: 1em)
+#set enum(spacing: 1em)
 #set heading(numbering: "1.1", supplement: [Section])
 #show heading.where(level: 1): set block(above: 2em, below: 1em)
 #show link: set text(fill: blue)
@@ -23,7 +25,7 @@
 // but a row is never split.
 // The inset below a row is larger than the one above it: a line of text is measured from its
 // cap height to its baseline, and descenders and subscripts need room above the next rule.
-#let tbl(columns: (), align: left, header: (), breakable: true, inset: (x: 6pt, top: 3.5pt, bottom: 6pt), ..body) = block(breakable: breakable, context {
+#let tbl(columns: (), align: left, header: (), breakable: true, inset: (x: 8pt, top: 5pt, bottom: 7.5pt), ..body) = block(breakable: breakable, context {
   // Monospace text is smaller than the body text. A strut of the body's cap height gives it the
   // body's first-line height, so that it shares a baseline with the other cells of its row.
   let cap = measure[X].height
@@ -49,7 +51,7 @@
 
 // Width of the label column in every table of hexadecimal values, so that the values of
 // consecutive tables start at the same place.
-#let labelcol = 33mm
+#let labelcol = 37mm
 
 // A table of named 32-byte values in hexadecimal.
 #let hextbl(header: ([Value], [Hexadecimal]), breakable: true, ..rows) = tbl(
@@ -210,21 +212,28 @@ This section specifies the statement in full. @sec:prelim lists its values and t
 
 A statement has two inputs and two outputs. Each input spends one note, and each output creates one. Output $j$ takes its $rho$ from input $j$.
 
-The table lists every value in the statement.
-A public input is known to validators. The private inputs together are the witness. A derived value is defined by a relation.
-Every value is of the type shown. For the private inputs this is part of the statement: $gd$ is a point of the curve other than the identity, $pkd^new$ is a point of the curve or the identity, and $rho^old$ is less than $q$.
+The three tables below list every value in the statement, each of the type shown.
+
+// Shared column widths, so that the columns of the three tables line up.
+#let cols = (29mm, 27mm, 25mm, 1fr)
+
+#block(sticky: true)[*Public inputs.* These are known to validators.]
 
 #tbl(
-  columns: (auto, auto, auto, 1fr),
+  columns: cols,
   header: ([Value], [Type], [One per], [Meaning]),
-  group(4)[Public inputs],
   $anchor$, $BB^32$, [Transaction], [A root of the rehashed tree (@sec:tree)],
   $nf$, $FF$, [Input], [Nullifier of the spent note],
   $cmx^new$, $FF$, [Output], [Commitment of the new note],
   $vbal$, $[-2^63, 2^63)$, [Transaction], [Net value leaving the pool],
   $sighash$, $BB^32$, [Transaction], [Transaction digest (@sec:sighash)],
-  table.hline(stroke: 0.5pt),
-  group(4)[Private inputs],
+)
+
+#block(sticky: true)[*Private inputs.* Together these are the witness. Their types are part of the statement: $gd$ is a point of the curve other than the identity, $pkd^new$ is a point of the curve or the identity, and $rho^old$ is less than $q$.]
+
+#tbl(
+  columns: cols,
+  header: ([Value], [Type], [One per], [Meaning]),
   $sk$, $BB^32$, [Transaction], [Spending key of both spent notes],
   $internal$, ${0, 1}$, [Input], [1 if the spent note's address is internal, as the wallet's change is],
   $gd^old$, $PPs$, [Input], [Diversified base of the spent note's address],
@@ -235,8 +244,13 @@ Every value is of the type shown. For the private inputs this is part of the sta
   [$gd^new$, $pkd^new$], [$PPs$, $PP$], [Output], [Address of the new note's recipient],
   $v^new$, $[0, 2^64)$, [Output], [Value of the new note],
   $rseed^new$, $BB^32$, [Output], [Seed of the new note],
-  table.hline(stroke: 0.5pt),
-  group(4)[Derived values],
+)
+
+#block(sticky: true)[*Derived values.* Each is defined by a relation.]
+
+#tbl(
+  columns: cols,
+  header: ([Value], [Type], [One per], [Meaning]),
   [$ask$, $akP$, $ak$], [$[0, r)$, $PPs$, $FF$], [Transaction], [Spend authorizing and validating keys (@sec:st-auth)],
   $nk$, $FF$, [Transaction], [Nullifier deriving key (@sec:st-auth)],
   [$rivke$, $rivki$], [$[0, r)$], [Transaction], [Randomness of the incoming viewing keys (@sec:st-auth)],
@@ -429,7 +443,7 @@ Version 0 is the statement of @sec:statement as written. It is the IronwoodJoinS
 = Hash calls and curve operations <app:hashing>
 
 // The four numeric columns have the same widths in each table of hash calls.
-#let countcols = (15.5mm, 18.8mm, 14.5mm, 16.3mm)
+#let countcols = (16.9mm, 20.2mm, 15.9mm, 17.7mm)
 
 This appendix is informative. It lists every hash call and every curve operation in the statement.
 
@@ -459,6 +473,7 @@ Each of the 12 outputs of $PRF$ is reduced once: seven to a scalar and five to a
   columns: (auto, auto, 1fr, ..countcols),
   align: (left, left, left, right, right, right, right),
   header: ([Hash], [Base], [Fields: first bit, width], [Bits], [Chunks], [Calls], [Count]),
+  breakable: false,
   [$H$ (@sec:st-ivk)], $Qivk$, [$ak$: 0, 255. #h(0.4em) $nk$: 255, 255.], [510], [51], [1], [51],
   [In $cm$ (@sec:notes)], $Qcm$, [$rep(gd)$: 0, 256. #h(0.4em) $rep(pkd)$: 256, 256. #h(0.4em) $v$: 512, 64. #h(0.4em) $rho$: 576, 255. #h(0.4em) $psi$: 831, 255.], [1,086], [109], [4], [436],
   [*Total*], [], [], [], [], [], [*487*],
@@ -519,7 +534,7 @@ This appendix gives the values of the constants of @sec:constants, and the conte
 #block(breakable: false)[
   *Generators.*
   #tbl(
-    columns: (labelcol - 7mm, 7mm, 1fr),
+    columns: (labelcol - 9mm, 9mm, 1fr),
     header: ([Point], [], [Coordinate]),
     ..data.generators.map(g => (g.at(0), [$x$], raw(g.at(1)), [], [$y$], raw(g.at(2)))).flatten(),
   )
@@ -530,7 +545,7 @@ This appendix gives the values of the constants of @sec:constants, and the conte
 #align(center, raw(data.sinsemilla-digest))
 
 #tbl(
-  columns: (labelcol - 7mm, 7mm, 1fr),
+  columns: (labelcol - 9mm, 9mm, 1fr),
   header: ([Point], [], [Coordinate]),
   ..data.sinsemilla-spot.map(g => (g.at(0), [$x$], raw(g.at(1)), [], [$y$], raw(g.at(2)))).flatten(),
 )
