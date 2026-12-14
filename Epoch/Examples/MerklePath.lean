@@ -23,16 +23,6 @@ namespace Examples.MerklePath
 
 open R1CS Arithmetization Gadgets.Blake3
 
-/-- The least `k` with `n ≤ 2 ^ k`: the size Rust gives `n` items, as
-`n.next_power_of_two().trailing_zeros()`. -/
-def ceilLog2 (n : Nat) : Nat := if n ≤ 1 then 0 else Nat.log2 (n - 1) + 1
-
-theorem le_two_pow_ceilLog2 (n : Nat) : n ≤ 2 ^ ceilLog2 n := by
-  unfold ceilLog2
-  split
-  · rename_i h; exact Nat.le_trans h Nat.one_le_two_pow
-  · have := @Nat.lt_log2_self (n - 1); omega
-
 /-! ## Ports
 
 Every port reads a whole committed vector of an invocation, at lanes from 0. -/
@@ -65,8 +55,8 @@ def portOf (p : Fin 27) : PortSpec :=
 /-- The ports. -/
 def ports : List PortSpec := List.ofFn portOf
 
-/-- The compression chip: `2 ^ 8` words and `2 ^ 8` gates per invocation. -/
-def chip : R1CS.Chip := compressionChip.lower "blake3 compression" ports 8 8
+/-- The compression chip, with the ports below. -/
+def chip : R1CS.Chip := compressionChip.lower "blake3 compression" ports
 
 variable (n : Nat) [NeZero n]
 
@@ -142,8 +132,8 @@ def ioChecks : List (IOCheck 8 (regions n)) :=
     (List.finRange 8).map (highBitsCheck n)
 
 omit [NeZero n] in
-/-- `n` invocations of `2 ^ 8` words or gates fit in `2 ^ (8 + ceilLog2 n)`. -/
-theorem invocations_fit : 0 + n * 2 ^ 8 ≤ 2 ^ (8 + ceilLog2 n) := by
+/-- `n` invocations of `2 ^ k` words or gates fit in `2 ^ (k + ceilLog2 n)`. -/
+theorem invocations_fit (k : Nat) : 0 + n * 2 ^ k ≤ 2 ^ (k + ceilLog2 n) := by
   rw [Nat.pow_add, Nat.zero_add, Nat.mul_comm]
   exact Nat.mul_le_mul_left _ (le_two_pow_ceilLog2 n)
 
@@ -151,8 +141,8 @@ theorem invocations_fit : 0 + n * 2 ^ 8 ≤ 2 ^ (8 + ceilLog2 n) := by
 gates, and for the checks. -/
 def system : ChipSystem where
   publicWords    := 8
-  wordLog        := 8 + ceilLog2 n
-  gateLog        := 8 + ceilLog2 n
+  wordLog        := chip.wordLog + ceilLog2 n
+  gateLog        := chip.gateLog + ceilLog2 n
   copyLog        := ceilLog2 (ioChecks n).length
   regions        := regions n
   ioChecks       := (ioChecks n).toArray
@@ -161,10 +151,10 @@ def system : ChipSystem where
     exact ⟨Nat.dvd_zero _, Nat.dvd_zero _⟩
   regionsFit     := by
     intro reg h; simp only [regions, List.mem_singleton] at h; subst h
-    exact invocations_fit n
+    exact invocations_fit n _
   gatesFit       := by
     intro reg h; simp only [regions, List.mem_singleton] at h; subst h
-    exact invocations_fit n
+    exact invocations_fit n _
   wordsDisjoint  := List.pairwise_singleton _ _
   gatesDisjoint  := List.pairwise_singleton _ _
   ioChecksFit    := by

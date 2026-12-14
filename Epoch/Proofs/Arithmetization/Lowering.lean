@@ -169,7 +169,7 @@ theorem placeConstraints_getElem : ∀ (cursor : Nat) (cs : List AndConstraint) 
     exact placeConstraints_getElem _ cs k _
 
 /-- Row `row + i` of a placed constraint holds that constraint's bit `i`. -/
-theorem rowForm_at (chip : Chip) {gateLog : Nat} (hfit : chip.RowsFit gateLog = true)
+theorem rowForm_at (chip : Chip) (hfit : chip.RowsFit = true)
     (table : Array (Array Form)) (side : AndConstraint → Nat)
     {ci : Nat} (hci : ci < chip.placedConstraints.length) {i : Nat}
     (hi : i < chip.placedConstraints[ci].width) :
@@ -232,10 +232,18 @@ theorem getElem_gateOperands (chip : Chip) (table : Array (Array Form))
 /-- **Lowering is sound.** If the constraints of `chip` fit its chip's gates and the gates hold on
 an invocation's words, every AND constraint of `chip` holds on the committed vectors the words
 hold. -/
+theorem six_le_layoutBits (cursor : Nat) : 6 ≤ layoutBits cursor := Nat.le_max_left _ _
+
+/-- The rows of `chip` are its gates' lanes: `2 ^ rowBits = 2 ^ gateLog * 64`. -/
+theorem two_pow_rowBits (chip : Chip) : 2 ^ chip.rowBits = 2 ^ (chip.rowBits - 6) * 64 := by
+  have : 6 ≤ chip.rowBits := six_le_layoutBits _
+  rw [show 64 = 2 ^ 6 from rfl, ← Nat.pow_add]; congr 1; omega
+
+/-- **Lowering is sound.** If one invocation of the lowered chip satisfies its gates, the chip's
+constraints hold on the committed vectors its words hold. -/
 theorem lower_sound (chip : Chip) (name : String) (ports : List PortSpec)
-    (wordLog gateLog : Nat) (hfit : chip.RowsFit gateLog = true)
-    (w : Witness (chip.lower name ports wordLog gateLog).wordLog)
-    (h : (chip.lower name ports wordLog gateLog).GatesHold w) :
+    (hfit : chip.RowsFit = true) (w : Witness (chip.lower name ports).wordLog)
+    (h : (chip.lower name ports).GatesHold w) :
     chip.Holds (chip.decode w) := by
   intro c hc i hi
   obtain ⟨ci, hci, rfl⟩ := List.mem_iff_getElem.mp hc
@@ -246,22 +254,22 @@ theorem lower_sound (chip : Chip) (name : String) (ports : List PortSpec)
   rw [← hp] at hi ⊢
   obtain ⟨-, hend, -⟩ := rowsFitFrom_spec _ _ 0 hfit ci hpi
   generalize hrdef : chip.placedConstraints[ci].row + i = r
-  have hr : r < 2 ^ gateLog * 64 := by omega
-  have hg : r / 64 < 2 ^ (chip.lower name ports wordLog gateLog).gateLog := by
-    show r / 64 < 2 ^ gateLog
+  have hr : r < 2 ^ (chip.rowBits - 6) * 64 := by rw [← two_pow_rowBits]; omega
+  have hg : r / 64 < 2 ^ (chip.lower name ports).gateLog := by
+    show r / 64 < 2 ^ (chip.rowBits - 6)
     rw [Nat.div_lt_iff_lt_mul (by decide)]; exact hr
   have hgate := h ⟨r / 64, hg⟩
   have hlane := congrArg (fun x => x.getLsbD (r % 64)) hgate
   simp only [BitVec.getLsbD_and] at hlane
   -- Each side's lane `r % 64` of gate `r / 64` is that side's bit `i`.
   have key : ∀ side : AndConstraint → Nat,
-      (evalLocalOperand w (operandOfForms (2 ^ wordLog) fun k =>
+      (evalLocalOperand w (operandOfForms (2 ^ (chip.columnBits - 6)) fun k =>
         chip.rowForm chip.formTable chip.placedConstraints side (64 * (r / 64) + k.val))).getLsbD
           (r % 64) =
         value (chip.decode w) chip.expressions (side chip.placedConstraints[ci].toAndConstraint)
           i := by
     intro side
-    refine (lane_operandOfForms (numWords := 2 ^ wordLog) w _
+    refine (lane_operandOfForms (numWords := 2 ^ (chip.columnBits - 6)) w _
       ⟨r % 64, Nat.mod_lt _ (by decide)⟩).trans ?_
     simp only [Nat.div_add_mod]
     rw [← hrdef, rowForm_at chip hfit _ side hpi hi, Chip.formTable,
@@ -271,9 +279,23 @@ theorem lower_sound (chip : Chip) (name : String) (ports : List PortSpec)
   have kb := key (·.b)
   have kc := key (·.c)
   change (_ && _) = _ at hlane
-  have hg' : r / 64 < 2 ^ gateLog := hg
+  have hg' : r / 64 < 2 ^ (chip.rowBits - 6) := hg
   simp only [Chip.lower, getElem_gateOperands _ _ _ _ _ _ _ hg'] at hlane
   rw [← ka, ← kb, ← kc]
   exact hlane
+
+/-- **What a port reads.** Lane `k` of port `p` is bit `low + (k - lane)` of its committed
+vector, on the lanes the port covers, and zero elsewhere. -/
+theorem lower_io_getLsbD (chip : Chip) (name : String) (ports : List PortSpec)
+    (w : Fin (2 ^ (chip.lower name ports).wordLog) → Word) (p : Fin ports.length) {k : Nat}
+    (hk : k < 64) :
+    (evalLocalOperand w ((chip.lower name ports).io p)).getLsbD k =
+      (decide (ports[p].lane ≤ k ∧ k < ports[p].lane + ports[p].length) &&
+        chip.decode w ports[p].id (ports[p].low + (k - ports[p].lane))) := by
+  refine (lane_operandOfForms w _ ⟨k, hk⟩).trans ?_
+  dsimp only
+  split
+  · rename_i h; simp [Form.eval, h, Chip.decode, Nat.add_assoc]
+  · rename_i h; simp [Form.eval, Form.zero, h]
 
 end Arithmetization
