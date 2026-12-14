@@ -71,28 +71,28 @@
 
 This document specifies the statement proved by a Recovery JoinSplit, a transfer within the Ironwood shielded pool whose security does not rest on discrete logarithms being hard. It is the IronwoodJoinSplit statement of @PQZcash, which builds on the Recovery Statement of @ZIP2005. The statement is independent of the proof system; @sec:prelim and @sec:claims state what it requires of one.
 
-A Recovery JoinSplit spends two notes under one spending key, creates two notes, and has one public value, the net value that leaves the pool. Its notes are Ironwood notes as they are today, with their keys, addresses, commitments and nullifiers unchanged, so it needs no new pool.
+A Recovery JoinSplit has two _inputs_, which spend two notes under one spending key, two _outputs_, which create two notes, and one public value, the net value that leaves the pool. Its notes are Ironwood notes as they are today, with their keys, addresses, commitments and nullifiers unchanged, so it needs no new pool.
 
-*Relation to Ironwood.* In Ironwood @ZcashSpec the Action statement covers one Action, and two elliptic-curve mechanisms outside the proof complete the protocol: a spend authorization signature under a rerandomized key, and a binding signature over additively homomorphic value commitments. Both sign the sighash. Inside the proof, the commitments to keys and to notes bind only while discrete logarithm relations on the Pallas curve are hard to find. This statement assumes that they can be found. It keeps every Ironwood derivation and changes what is proved:
+*Relation to Ironwood.* In Ironwood @ZcashSpec the Action statement covers one Action, and two elliptic-curve mechanisms outside the proof complete the protocol: a spend authorization signature under a rerandomized key, and a binding signature over additively homomorphic value commitments. Both sign the sighash, the transaction's digest. Inside the proof, the commitments to keys and to notes bind only while discrete logarithm relations on the Pallas curve are hard to find. This statement assumes that they can be found. It keeps Ironwood's derivations and changes what is proved:
 + every key is derived from the spending key $sk$ inside the proof, so knowledge of $sk$ authorizes the spend and there is no signature;
 + each note's commitment trapdoor $rcm$ and nullifier randomness $psi$ are derived from the note's seed inside the proof, which binds a commitment to its note @ZIP2005;
 + membership is proved in a tree of the same commitments, rehashed with BLAKE3 @BLAKE3;
 + the balance is an integer sum inside the proof, and the sighash is a public input.
 @app:changes lists every change from the Recovery Statement with its reason.
 
-*Roles.* The _prover_ holds the spending key $sk$, the notes and their Merkle paths. It builds the transaction, which fixes the sighash, and then proves (@sec:auth). There is no separate signer: $sk$ is a private input. _Validators_ verify the proof and apply the consensus rules (@sec:consensus).
+*Roles.* The _prover_ holds the _witness_, the private inputs: $sk$, the notes and their Merkle paths. It builds the transaction, which fixes the sighash, and then proves (@sec:auth). There is no separate signer. _Validators_ verify the proof and apply the consensus rules (@sec:consensus).
 
-*Out of scope.* Note encryption and memos; the transaction format, including the byte encoding of the sighash; consensus rules beyond what @sec:consensus assumes; the proof system, including the encoding of a proof; keys of the $sans("use_qsk")$ branch of @ZIP2005; a route by which a hardware wallet authorizes a spend without exporting $sk$.
+*Out of scope.* Note encryption and memos; the transaction format, including the byte encoding of the sighash; consensus rules beyond what @sec:consensus assumes; the proof system, including the encoding of a proof; keys that have a separate quantum spending key, the $sans("use_qsk")$ branch of @ZIP2005; a route by which a hardware wallet authorizes a spend without exporting $sk$.
 
-*Conventions.* The key words MUST, MUST NOT, SHOULD and MAY are to be interpreted as described in @RFC2119. The layout and notation follow @TxStatement where the two statements overlap, and @ZcashSpec for Ironwood's values.
+*Conventions.* The key words MUST, MUST NOT, SHOULD and MAY are to be interpreted as described in @RFC2119. Layout and notation follow @TxStatement where the statements overlap, and @ZcashSpec for Ironwood's values.
 
 = Definitions <sec:definitions>
 
 == Notation <sec:notation>
 
-- $BB^b$ is the set of byte strings of length $b$. $cat$ is concatenation. A string in quotes is the sequence of its ASCII bytes, and `0x0B` is one byte in hexadecimal.
+- $BB^b$ is the set of byte strings of length $b$. $cat$ is concatenation. A string in quotes is the sequence of its ASCII bytes. The prefix `0x` marks hexadecimal, and `0x0B` is also one byte.
 - Integers are little-endian. For an integer $0 <= x < 2^(8b)$, $LE_b (x)$ is its $b$-byte encoding. For $X in BB^b$, $toint(X)$ is the integer with $LE_b (toint(X)) = X$.
-- $x mod n$ is the integer in $[0, n)$ congruent to $x$ modulo $n$. Bit $i$ of an integer $x$ is $floor(x \/ 2^i) mod 2$.
+- $[a, b)$ is the set of integers $x$ with $a <= x < b$. $x mod n$ is the integer in $[0, n)$ congruent to $x$ modulo $n$. Bit $i$ of an integer $x$ is $floor(x \/ 2^i) mod 2$.
 - $bot$ is the result of an operation where it is undefined.
 - The superscripts old and new mark a note the statement spends and a note it creates. The index $i in {1, 2}$ ranges over inputs and $j in {1, 2}$ over outputs. An index is omitted where one input or one output is meant.
 
@@ -106,7 +106,7 @@ $PP$ is the set of pairs $(x, y)$ of field elements with $y^2 = x^3 + 5$, togeth
 - $OO + P = P + OO = P$;
 - $(x_1, y_1) + (x_2, y_2) = OO$ if $x_1 = x_2$ and $y_1 + y_2 = 0$;
 - otherwise $(x_1, y_1) + (x_2, y_2) = (x_3, y_3)$ with $x_3 = lambda^2 - x_1 - x_2$ and $y_3 = lambda (x_1 - x_3) - y_1$, where $lambda = 3 x_1^2 \/ (2 y_1)$ if $x_1 = x_2$, and $lambda = (y_2 - y_1) \/ (x_2 - x_1)$ if not.
-The negative of $(x, y)$ is $(x, -y)$. For an integer $k >= 0$, $[k] P$ is the sum of $k$ copies of $P$, and $[0] P = OO$. Since $r$ is prime, $[k] P = OO$ for a point $P in PPs$ only when $r$ divides $k$.
+The negative of $(x, y)$ is $(x, -y)$. For an integer $k >= 0$, the _scalar_, $[k] P$ is the sum of $k$ copies of $P$, and $[0] P = OO$. Since $r$ is prime, $[k] P = OO$ for a point $P in PPs$ only when $r$ divides $k$.
 
 Three functions of points are used.
 - *Coordinate extractor.* $Extract(OO) = 0$ and $Extract((x, y)) = x$. No point has $x = 0$, because 5 is not a square modulo $q$. So $Extract(P) = 0$ only for $P = OO$.
@@ -136,7 +136,7 @@ The first seven rows are points of $PPs$.
 
 *Expansion PRF.* For a key $k in BB^32$ and an input $t$ of one or more bytes,
 $ PRF(k, t) = "BLAKE2b-512"(k cat t) in BB^64, $
-with the 16-byte personalization `Zcash_ExpandSeed`, no key and no salt @RFC7693. It is $sans("PRF")^sans("expand")$ of @ZcashSpec. Its output is reduced to a field element or to a scalar:
+with the 16-byte personalization `Zcash_ExpandSeed`, no key and no salt @RFC7693. It is $sans("PRF")^sans("expand")$ of @ZcashSpec. An output $X in BB^64$ is reduced to a field element or to a scalar:
 $ ToBase(X) = toint(X) mod q, quad ToScalar(X) = toint(X) mod r. $
 
 *Poseidon.* $Poseidon(x, y)$, for field elements $x$ and $y$, is the Poseidon hash of @ZcashSpec: a permutation of three field elements with 8 full and 56 partial rounds of the S-box $x^5$. With round constants $RC$ and matrix $MDS$ (@sec:constants), let $s^((0)) = (x, y, 2^65)$. For each round $n = 0, dots, 63$ and each $u in {0, 1, 2}$,
@@ -154,7 +154,7 @@ An exceptional message yields a discrete logarithm relation between the points o
 
 *Tree hash.* For a domain name $D$ with context string $C_D$,
 $ Hd("D")(m) = "BLAKE3-derive-key"(C_D, m) in BB^32, $
-the `derive_key` mode of @BLAKE3 with context string $C_D$, key material $m$ and a 32-byte output. The domains are:
+the `derive_key` mode of @BLAKE3 with key material $m$ and a 32-byte output. The domains are:
 
 #tbl(
   columns: (auto, 1fr, auto),
@@ -164,16 +164,16 @@ the `derive_key` mode of @BLAKE3 with context string $C_D$, key material $m$ and
   [`empty`], [`Zcash Ironwood recovery empty leaf v1`], [Empty],
 )
 
-`derive_key` hashes the context string to a _context key_ and then hashes the message under that key. The context keys are constants (@app:constants), so a hash of a 64-byte message is one BLAKE3 compression.
+`derive_key` hashes the context string to a _context key_ and then hashes the message under it. These keys are constants (@app:constants), so a hash of a 64-byte message is one BLAKE3 compression.
 
 == Notes <sec:notes>
 
 An Ironwood address is a pair $(gd, pkd)$ with $pkd = [ivk] gd$ for an incoming viewing key $ivk$ of its owner (@sec:st-address). $gd$ is the diversified base and $pkd$ the transmission key. In Ironwood $gd$ is a hash of a diversifier. The statement takes $gd$ as given and does not check that hash, as in @ZIP2005.
 
-A note is $(gd, pkd, v, rho, rseed)$:
+A note is $(gd, pkd, v, rho, rseed)$. Spending it publishes its _nullifier_ $nf$, a field element that the note and its owner's nullifier deriving key $nk$ determine (@sec:st-nullifier). The fields of a note are:
 - $gd in PPs$ and $pkd in PP$ are the recipient's address.
 - $v$ is the value, an integer in $[0, 2^64)$.
-- $rho in FF$ is the nullifier of the note spent by the input, or by the Ironwood Action, that creates this note.
+- $rho in FF$ is the nullifier of the note spent by the input or Ironwood Action that creates this one.
 - $rseed in BB^32$ is the seed. The sender MUST choose it uniformly at random, independently for each note.
 
 Two values are derived from the seed: $psi$, randomness for the note's nullifier that the commitment also covers, and the commitment trapdoor $rcm$, the randomness of the commitment $cm$.
@@ -184,20 +184,18 @@ where the message is the integer
 $ m = rep(gd) + 2^256 dot rep(pkd) + 2^512 dot v + 2^576 dot rho + 2^831 dot psi, quad m < 2^1086. $
 If the Sinsemilla hash is $bot$ then $cm = bot$. Otherwise the addition of $[rcm] Rcm$ is the group addition of @sec:curve, so $cm$ is a point of $PP$ and may be $OO$. Write $NoteCommit(gd, pkd, v, rho, rseed) = (cm, psi)$.
 
-These are $sans("H")^psi$, $sans("H")^sans("rcm")$ and $sans("NoteCommit")^sans("Orchard")$ of @ZIP2005 and @ZcashSpec for a note with lead byte `0x03`. The lead byte selects this derivation of $rcm$ and is not itself hashed.
-
-Given its owner's $nk$, a note has a nullifier $nf$ (@sec:st-nullifier).
+These are $sans("H")^psi$, $sans("H")^sans("rcm")$ and $sans("NoteCommit")^sans("Orchard")$ of @ZIP2005 and @ZcashSpec for a note whose plaintext has the lead byte `0x03`. The lead byte selects this derivation of $rcm$ and is not itself hashed.
 
 == Note commitment tree <sec:tree>
 
 The Ironwood note commitment tree is hashed with Sinsemilla, which resists collisions only while discrete logarithm relations are hard to find. The statement uses a second tree over the same commitments in the same positions, the _rehashed tree_ @ZIP2005. It is a binary Merkle tree of depth 32. The leaf of a note with commitment $cm$ is
 $ "leaf" = Hd("leaf")(LE_32 (cmx) cat LE_32 (rho)), quad "where" cmx = Extract(cm). $
 Both values are public: $cmx$ is the commitment as it appears on chain, and the note's $rho$ is the nullifier published with it (@sec:notes).
-A node at height $l + 1$, with leaves at height 0, is
+With leaves at height 0, a node at height $l + 1$ whose children at height $l$ are left and right, in that order, is
 $ "node"_(l+1) = Hnode(l)("left" cat "right"), quad 0 <= l < 32. $
 An unfilled leaf is $E_0 = Hd("empty")(epsilon)$, the hash of the empty message, and an unfilled node at height $l + 1$ is $E_(l+1) = Hnode(l)(E_l cat E_l)$. The root of a partly filled tree is computed with every unfilled node at height $l$ equal to $E_l$. An anchor is the root of the rehashed tree at a block boundary.
 
-$MerkleRoot(c, pos, sib)$ is $x_32$, where $x_0 = c$ and
+For a leaf $c in BB^32$, a position $pos in [0, 2^32)$ and a Merkle path $sib = (sib_0, dots, sib_31)$ of siblings in $BB^32$, $MerkleRoot(c, pos, sib)$ is $x_32$, where $x_0 = c$ and, for $0 <= l < 32$,
 $ x_(l+1) = cases(
   Hnode(l)(x_l cat sib_l) & "if bit" l "of" pos "is 0,",
   Hnode(l)(sib_l cat x_l) & "if it is 1."
@@ -212,7 +210,7 @@ This section specifies the statement in full. @sec:prelim lists its values and t
 A statement has two inputs and two outputs. Each input spends one note, and each output creates one. Output $j$ takes its $rho$ from input $j$.
 
 The table lists every value in the statement.
-A public input is known to validators. A private input is part of the witness. A derived value is defined by a relation.
+A public input is known to validators. The private inputs together are the witness. A derived value is defined by a relation.
 Every value is of the type shown. For the private inputs this is part of the statement: $gd$ is a point of the curve other than the identity, $pkd^new$ is a point of the curve or the identity, and $rho^old$ is less than $q$.
 
 #tbl(
@@ -287,7 +285,7 @@ $ H &= SHash_51 (Qivk, ak + 2^255 dot nk), \
   ivke &= Extract(H + [rivke] Rivk), quad ivki = Extract(H + [rivki] Rivk), $
 with $H != bot$, $ivke != 0$ and $ivki != 0$.
 
-This is $sans("Commit")^sans("ivk")$ of @ZcashSpec with each of the two values of its randomness. The external key is for the addresses a wallet gives out, and the internal key for its change. Both additions are the group addition of @sec:curve. An incoming viewing key is 0 only if its commitment is $OO$. Ironwood key generation rejects a key whose commitment is $bot$ or $OO$.
+This is $sans("Commit")^sans("ivk")$ of @ZcashSpec with each of the two values of its randomness. A key and its addresses have a _scope_: the external key is for the addresses a wallet gives out, and the internal key for its change. Both additions are the group addition of @sec:curve. An incoming viewing key is 0 only if its commitment is $OO$. Ironwood key generation rejects a key whose commitment is $bot$ or $OO$.
 
 == Diversified address integrity <sec:st-address>
 
@@ -314,7 +312,7 @@ The scalar is an integer in $[0, q)$, and the addition of $cm^old$ is the group 
 
 == New note commitment integrity <sec:st-new>
 
-The public commitment is that of the new note, whose $rho$ is the nullifier $nf$ of the input with the same index:
+The public commitment is the new note's, with $rho$ the nullifier $nf$ of the input with the same index:
 $ (cm^new, psi^new) &= NoteCommit(gd^new, pkd^new, v^new, nf, rseed^new), quad cm^new != bot, \
   cmx^new &= Extract(cm^new). $
 Nothing relates $pkd^new$ to $gd^new$: the new note may be for any address. Its $psi$ and $rcm$ are derived in the statement, as a spent note's are. A commitment made with a free $rcm$ could be opened later to another note of greater value by an adversary who can find discrete logarithms @PQZcash.
@@ -345,7 +343,7 @@ The sighash is the signature digest of the transaction: a hash of its effecting 
 
 - $nf_i$ for both inputs, and $cmxn(j)$ and all note-encryption data for both outputs;
 - $vbal$;
-- the effecting data of the rest of the transaction: its header fields, its transparent part and its other pools.
+- the rest of the transaction's effecting data: its header fields, transparent part and other pools.
 
 It cannot depend on the proof.
 
@@ -399,25 +397,25 @@ Two assumptions recur. The _random-oracle assumption_: $PRF$ behaves as a random
   [10], [*Spend unlinkability.* A nullifier is unlinkable to its note without $nk$, including by the note's sender.], [Property 9; PRF security of $Poseidon$ keyed by $nk$.],
 )
 
-*Not claimed.* Privacy of addresses and of note contents against this adversary. Whoever can find discrete logarithms computes the incoming viewing key of an address from the address alone, as the logarithm of $pkd$ to the base $gd$, and Ironwood note encryption uses key agreement on the same curve.
+*Not claimed.* Privacy of addresses and note contents against this adversary. Whoever can find discrete logarithms computes an address's incoming viewing key from the address alone, as the logarithm of $pkd$ to base $gd$, and Ironwood note encryption uses key agreement on the same curve.
 
 = Status <sec:open>
 
-Version 0 is the statement of @sec:statement as written. It is the IronwoodJoinSplit of @PQZcash at revision `8efdb25` with the three decisions below made. A different outcome of any of them changes the statement. @app:vector gives one test vector. Vectors for a dummy input and for rejected witnesses are to follow.
+Version 0 is the statement of @sec:statement as written. It is the IronwoodJoinSplit of @PQZcash at revision `8efdb25` with the three decisions below made. Any other outcome changes the statement. @app:vector gives one test vector. Vectors for a dummy input and for rejected witnesses are to follow.
 
-*Decisions to confirm.*
+#block(sticky: true)[*Decisions to confirm.*]
 
 + *An exceptional Sinsemilla message has no witness* (@sec:hash). This is the condition $ivk in.not {0, bot}$ and $cm != bot$ of @ZIP2005, the rule of @PQZcash since its revision of 9 December 2026, and what the recovery gadgets do @Halo2. The revision of @PQZcash before that, `a838768`, evaluated the hash with complete additions and gave an exceptional message a point. The two rules agree on every message that is not exceptional.
-+ *A commitment's randomness is added with the group addition* (@sec:notes, @sec:st-ivk). This is $sans("SinsemillaCommit")$ of @ZcashSpec, and what the recovery gadgets do @Halo2. The rationale of @PQZcash describes this addition, too, as incomplete with a check. That reading would also leave no witness when the hash is $plus.minus [z] R$ for the randomness $z$, and it needs a rule for $z = 0$, where $[z] R = OO$.
++ *A commitment's randomness is added with the group addition* (@sec:notes, @sec:st-ivk). This is $sans("SinsemillaCommit")$ of @ZcashSpec, and what the recovery gadgets do @Halo2. The rationale of @PQZcash describes this addition, too, as incomplete with a check. That reading would also leave no witness when the hash is $plus.minus [z] R$, for the randomness $z$ and its base $R$, which is $Rcm$ or $Rivk$, and it needs a rule for $z = 0$, where $[z] R = OO$.
 + *The tree hash is BLAKE3 with the contexts of @sec:hash*, as in the pinned implementation @Orchard. @PQZcash fixes the depth and the domain separation and leaves the hash open: BLAKE3, or BLAKE2b-384 at its higher security floor.
 
-*Not in version 0.* Each of these would change the statement.
+#block(sticky: true)[*Not in version 0.* Each of these would change the statement.]
 
 + Keys of the $sans("use_qsk")$ branch of @ZIP2005, whose $rivke$ is derived from a separate quantum spending key. This statement cannot spend a note of such a key.
 + A route for hardware wallets, by which a device authorizes a spend with a hash-based signature that the host's proof verifies @PQZcash.
 + More than two inputs or outputs, and inputs under more than one spending key.
 
-*Open.*
+#block(sticky: true)[*Open.*]
 
 + The transaction format and the consensus rules for a Recovery JoinSplit (@sec:consensus), including the byte encoding of the sighash and whether it covers the anchor (@sec:sighash).
 + What an output's memo and ciphertext need @PQZcash. The statement says nothing about note encryption.
@@ -452,7 +450,7 @@ This appendix is informative. It lists every hash call and every curve operation
   [*Total*], [], [], [], [], [], [*16*],
 )
 
-Each of the 12 outputs is reduced once: seven to a scalar and five to a field element.
+Each of the 12 outputs of $PRF$ is reduced once: seven to a scalar and five to a field element.
 
 *Sinsemilla.* A message is an integer, and the table gives the bit at which each field starts and the field's width in bits.
 
@@ -502,8 +500,8 @@ This appendix is informative. It lists what the statement changes from the Recov
 #tbl(
   columns: (34mm, 1.25fr, 1fr),
   header: ([Change], [In this statement], [Reason]),
-  [Keys from $sk$ only], [The statement derives $ak$, $nk$ and $rivke$ from $sk$ (@sec:st-auth). This is $sans("BindKeys")^sans("sk")$ of @ZIP2005 taken into the statement. There is no $sans("qk")$ and no $sans("SoK")^sans("qsk")$.], [Only $sans("use_qsk") = sans("false")$ is modelled for the time being @PQZcash. The other branch is not in version 0 (@sec:open).],
-  [No spend authorization signature], [Knowledge of $sk$ authorizes the spend. There is no $sans("rk")$ and no $alpha$.], [RedDSA rests on discrete logarithms.],
+  [Keys from $sk$ only], [The statement derives $ak$, $nk$ and $rivke$ from $sk$ (@sec:st-auth). This is $sans("BindKeys")^sans("sk")$ of @ZIP2005 taken into the statement. There is no quantum intermediate key $sans("qk")$, and no proof $sans("SoK")^sans("qsk")$ of knowledge of a quantum spending key.], [Only $sans("use_qsk") = sans("false")$ is modelled for the time being @PQZcash. The other branch is not in version 0 (@sec:open).],
+  [No spend authorization signature], [Knowledge of $sk$ authorizes the spend. There is no randomized validating key $sans("rk")$ and no randomizer $alpha$.], [RedDSA rests on discrete logarithms.],
   [Two inputs under one set of keys], [The inputs share $ak$, $nk$ and $rivke$, and the statement derives both incoming viewing keys. A bit for each input selects its scope (@sec:st-address).], [One proof makes a payment with its change, and leaks less about values than one input and one output would. Sharing one incoming viewing key would force both inputs to one scope, so that a received note could not be spent together with the wallet's own change. The inputs share much of the circuit.],
   [Dummy inputs], [An input of value zero needs no Merkle path (@sec:st-merkle).], [As in Sprout and Orchard. Without it a wallet might be unable to spend its last note.],
   [Outputs in the statement], [Each output is a new note's commitment, with $rho$ an input's nullifier, and with $psi$ and $rcm$ derived from its seed (@sec:st-new).], [The Recovery Statement has no outputs: it takes notes to be made while discrete logarithms are hard, by a circuit that leaves $rcm$ free. This statement makes notes when they may not be hard.],
@@ -542,7 +540,7 @@ This appendix gives the values of the constants of @sec:constants, and the conte
 
 #hextbl(..data.poseidon-spot)
 
-*Context keys.* The context key of a domain is the BLAKE3 hash of its context string with the flag `DERIVE_KEY_CONTEXT`. A tree hash of a 64-byte message $m$ is then one compression of $m$ with that key as the chaining value, counter 0, block length 64 and the flags `CHUNK_START`, `CHUNK_END`, `ROOT` and `DERIVE_KEY_MATERIAL` @BLAKE3. Each key below is 32 bytes in order. Its eight 32-bit words are little-endian.
+*Context keys.* The context key of a domain is the BLAKE3 hash of its context string with the flag `DERIVE_KEY_CONTEXT`. The tree hash of a 64-byte $m$ is then one compression of $m$ with that key as chaining value, counter 0, block length 64 and flags `CHUNK_START`, `CHUNK_END`, `ROOT` and `DERIVE_KEY_MATERIAL` @BLAKE3. Each key below is 32 bytes in order. Its eight 32-bit words are little-endian.
 
 #tbl(
   columns: (labelcol, 1fr),
@@ -587,8 +585,8 @@ The public input string is 200 bytes with SHA-256 digest
 
 This appendix is informative. Each item follows from @sec:definitions and @sec:statement. A circuit that omits one accepts a witness that does not satisfy the statement, or rejects one that does.
 
-+ *Reductions.* $ToBase$ and $ToScalar$ return the remainder. The circuit has to show $toint(X) = k dot n + e$ over the integers with $0 <= e < n$, for $n = q$ or $n = r$. A congruence alone is not enough.
-+ *Canonical field elements.* Wherever a field element is hashed or compared, its bits are those of its representative below $q$. This covers $ak$, $nk$, $rho$, $psi$ and $cmx$, both coordinates of a point in $rep$, and the four field elements of the public input string, all 256 bits of each of which are compared.
++ *Reductions.* $ToBase$ and $ToScalar$ return the remainder. For the modulus $n = q$ or $n = r$, the circuit has to show $toint(X) = k dot n + e$ over the integers, for a quotient $k$ and the result $e$ in $[0, n)$. A congruence alone is not enough.
++ *Canonical field elements.* Wherever a field element is hashed or compared, its bits are those of its representative below $q$. This covers $ak$, $nk$, $rho$, $psi$ and $cmx$, both coordinates of a point in $rep$, and the four field elements of the public input string, whose 256 bits are all compared.
 + *Private points.* $gd^old$ and $gd^new$ satisfy the curve equation. $pkd^new$ satisfies it or is $OO$. No point has a zero coordinate, so a pair of zeros can stand for $OO$.
 + *Parity.* Bit 255 of $rep((x, y))$ is the low bit of the representative of $y$ below $q$.
 + *Sinsemilla.* Both additions of every chunk carry the check that the $x$-coordinates differ. No separate check that an operand is the identity is needed.
@@ -596,7 +594,7 @@ This appendix is informative. Each item follows from @sec:definitions and @sec:s
 + *Identities.* $akP = OO$ and $ivk = 0$ are rejected. A note commitment, and the sum in a nullifier, may be $OO$, and its extraction is then 0.
 + *Nullifier.* $Poseidon(nk, rho) + psi$ is reduced modulo $q$, not modulo $r$.
 + *Dummy inputs.* The test $v^old = 0$ is on all 64 bits, and it waives only @sec:st-merkle.
-+ *Path.* $pos$ has exactly 32 bits, bit $l$ orders the children at height $l$, and height $l$ uses the key of `node.`$l$.
++ *Path.* $pos$ has exactly 32 bits. Bit $l$ orders the children at height $l$, under the key of `node.`$l$.
 + *Balance.* The two sides of @sec:st-value differ by less than $2^66$ in absolute value, so equality modulo $2^66$, with $vbal$ sign-extended, is equivalent. Equality modulo $2^64$ is not.
 
 *This repository.* The Lean statement `lean/Spec/RecoveryJoinSplit.lean` and the frames of `lean/Circuit/JoinSplit.lean` follow revision `a838768` of @PQZcash. They define the relation of @sec:statement except for decision 1 of @sec:open: they evaluate Sinsemilla with complete additions, so they accept a witness with an exceptional message. The fixtures of this repository contain none, and satisfy both. The vector of @app:vector is `fixtures/joinsplit-hinoki`.
