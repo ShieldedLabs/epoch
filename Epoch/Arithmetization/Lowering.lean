@@ -286,10 +286,12 @@ def Statement.rawChecks (S : Statement) : List RawCheck :=
 
 /-- The regions of `S`'s chip system: each chip lowered with its ports, at its layout. -/
 def Statement.chipRegions (S : Statement) : Array R1CS.Region :=
+  let ports := S.ports
+  let layout := S.layout
   S.regions.mapIdx fun i r =>
-    { chip := r.chip.lower r.name S.ports[i]!, invocations := r.invocations,
-      wordBase := S.layout.columnOffsets.getD i 0 / 64,
-      gateBase := S.layout.rowOffsets.getD i 0 / 64 }
+    { chip := r.chip.lower r.name ports[i]!, invocations := r.invocations,
+      wordBase := layout.columnOffsets.getD i 0 / 64,
+      gateBase := layout.rowOffsets.getD i 0 / 64 }
 
 /-- The sizes of `S`'s chip system. -/
 abbrev Statement.shape (S : Statement) : Shape :=
@@ -299,8 +301,9 @@ abbrev Statement.shape (S : Statement) : Shape :=
 or a chip's rows do not fit it. -/
 def Statement.lower (S : Statement) : Option ChipSystem :=
   if S.regions.all (·.chip.RowsFit) then
-    match S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) with
-    | some ioChecks => checkedSystem S.shape S.chipRegions ioChecks.toArray
+    let regions := S.chipRegions
+    match S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size regions) with
+    | some ioChecks => checkedSystem S.shape regions ioChecks.toArray
     | none => none
   else none
 
