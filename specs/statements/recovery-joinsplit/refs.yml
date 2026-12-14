@@ -25,6 +25,7 @@ ZIP2005:
   author: ["Hopwood, Daira-Emma", "Grigg, Jack"]
   date: 2026
   serial-number: ZIP 2005
+  url: https://zips.z.cash/zip-2005
 
 ZcashSpec:
   type: report
@@ -35,10 +36,9 @@ ZcashSpec:
 ZIP209:
   type: report
   title: Prohibit Out-of-Range Chain Value Pool Balances
-  author: ["Zcash"]
+  author: ["Bowe, Sean", "Hopwood, Daira-Emma"]
   date: 2019
   serial-number: ZIP 209
-
   url: https://zips.z.cash/zip-0209
 
 ZIP229:
@@ -56,6 +56,7 @@ ZIP244:
   date: 2021
   serial-number: ZIP 244
   url: https://zips.z.cash/zip-0244
+
 RFC7693:
   type: report
   title: The BLAKE2 Cryptographic Hash and Message Authentication Code (MAC)

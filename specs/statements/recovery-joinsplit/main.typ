@@ -90,7 +90,7 @@ A Recovery JoinSplit has two _inputs_, which spend two notes under one spending 
 
 == Notation <sec:notation>
 
-- $BB^b$ is the set of byte strings of length $b$. $cat$ is concatenation. A string in quotes is the sequence of its ASCII bytes. The prefix `0x` marks hexadecimal, and `0x0B` is also one byte.
+- $BB^b$ is the set of byte strings of length $b$. $cat$ is concatenation. A string in quotes is the sequence of its ASCII bytes. The prefix `0x` marks hexadecimal. In a byte string, `0x0B` is one byte.
 - Integers are little-endian. For an integer $0 <= x < 2^(8b)$, $LE_b (x)$ is its $b$-byte encoding. For $X in BB^b$, $toint(X)$ is the integer with $LE_b (toint(X)) = X$.
 - $[a, b)$ is the set of integers $x$ with $a <= x < b$. $x mod n$ is the integer in $[0, n)$ congruent to $x$ modulo $n$. Bit $i$ of an integer $x$ is $floor(x \/ 2^i) mod 2$.
 - $bot$ is the result of an operation where it is undefined.
@@ -154,10 +154,11 @@ An exceptional message yields a discrete logarithm relation between the points o
 
 *Tree hash.* For a domain name $D$ with context string $C_D$,
 $ Hd("D")(m) = "BLAKE3-derive-key"(C_D, m) in BB^32, $
-the `derive_key` mode of @BLAKE3 with key material $m$ and a 32-byte output. The domains are:
+#block(sticky: true)[the `derive_key` mode of @BLAKE3 with key material $m$ and a 32-byte output. The domains are:]
 
 #tbl(
   columns: (auto, 1fr, auto),
+  breakable: false,
   header: ([Domain], [Context string], [Message]),
   [`leaf`], [`Zcash Ironwood recovery leaf v1`], [64 bytes],
   [`node.`$l$, for $0 <= l < 32$], [`Zcash Ironwood recovery interior node v1, level `$l$, with $l$ in decimal digits, as in `level 7` and `level 31`], [64 bytes],
@@ -173,10 +174,10 @@ An Ironwood address is a pair $(gd, pkd)$ with $pkd = [ivk] gd$ for an incoming 
 A note is $(gd, pkd, v, rho, rseed)$. Spending it publishes its _nullifier_ $nf$, a field element that the note and its owner's nullifier deriving key $nk$ determine (@sec:st-nullifier). The fields of a note are:
 - $gd in PPs$ and $pkd in PP$ are the recipient's address.
 - $v$ is the value, an integer in $[0, 2^64)$.
-- $rho in FF$ is the nullifier of the note spent by the input or Ironwood Action that creates this one.
+- $rho in FF$ is the nullifier of a note spent where this one is created: by the input with the same index, or by the same Ironwood Action. A ToIronwood statement takes instead a hash of the nullifier it spends @PQZcashRho.
 - $rseed in BB^32$ is the seed. The sender MUST choose it uniformly at random, independently for each note.
 
-Two values are derived from the seed: $psi$, randomness for the note's nullifier that the commitment also covers, and the commitment trapdoor $rcm$, the randomness of the commitment $cm$.
+Two values are derived from the seed: $psi$, the randomness of the note's nullifier, which the commitment also covers; and $rcm$, the commitment trapdoor.
 $ psi &= ToBase(PRF(rseed, mono("0x09") cat LE_32 (rho))), \
   rcm &= ToScalar(PRF(rseed, mono("0x0B") cat LE_32 (rep(gd)) cat LE_32 (rep(pkd)) cat LE_8 (v) cat LE_32 (rho) cat LE_32 (psi))), \
   cm &= SHash_109 (Qcm, m) + [rcm] Rcm, $
@@ -190,7 +191,7 @@ These are $sans("H")^psi$, $sans("H")^sans("rcm")$ and $sans("NoteCommit")^sans(
 
 The Ironwood note commitment tree is hashed with Sinsemilla, which resists collisions only while discrete logarithm relations are hard to find. The statement uses a second tree over the same commitments in the same positions, the _rehashed tree_ @ZIP2005. It is a binary Merkle tree of depth 32. The leaf of a note with commitment $cm$ is
 $ "leaf" = Hd("leaf")(LE_32 (cmx) cat LE_32 (rho)), quad "where" cmx = Extract(cm). $
-Both values are public: $cmx$ is the commitment as it appears on chain, and the note's $rho$ is the nullifier published with it (@sec:notes).
+Both values are public: $cmx$ is the commitment as it appears on chain, and $rho$ follows from the nullifier published with it (@sec:notes).
 With leaves at height 0, a node at height $l + 1$ whose children at height $l$ are left and right, in that order, is
 $ "node"_(l+1) = Hnode(l)("left" cat "right"), quad 0 <= l < 32. $
 An unfilled leaf is $E_0 = Hd("empty")(epsilon)$, the hash of the empty message, and an unfilled node at height $l + 1$ is $E_(l+1) = Hnode(l)(E_l cat E_l)$. The root of a partly filled tree is computed with every unfilled node at height $l$ equal to $E_l$. An anchor is the root of the rehashed tree at a block boundary.
@@ -337,7 +338,7 @@ The proof takes the place of Ironwood's spend authorization signatures and bindi
 
 == Sighash <sec:sighash>
 
-$sighash$ appears in no relation. The proving system binds a proof to it with the rest of the public input string (@sec:prelim). This makes the proof a signature of knowledge of the witness on the sighash @PQZcash.
+The sighash appears in no relation. The proving system binds a proof to it with the rest of the public input string (@sec:prelim). This makes the proof a signature of knowledge of the witness on the sighash @PQZcash.
 
 The sighash is the signature digest of the transaction: a hash of its effecting data, the fields that determine what the transaction does. Its byte encoding belongs to the transaction format, which is out of scope. For a proof to authorize one transaction and no other (property 2 of @sec:claims), that encoding MUST make the sighash a collision-resistant function of at least:
 
@@ -378,7 +379,7 @@ The nullifier set is the Ironwood pool's own. A note has the same nullifier whet
 
 = Security properties <sec:claims>
 
-The statement is intended to give the following properties against an adversary who can find discrete logarithms on the Pallas curve, whether classical or quantum. None is proved here. @ZIP2005 gives arguments in the random oracle model for properties 1 to 6 of its Recovery Statement, and they have not been redone for this statement. Each property is stated with what it should rest on.
+The statement is intended to give the following properties against an adversary who can find discrete logarithms on the Pallas curve, whether classical or quantum. None is proved here. ZIP 2005 argues properties 1 to 6 of its Recovery Statement in the random oracle model @ZIP2005, and those arguments have not been redone for this statement. Each property is stated with what it should rest on.
 
 Two assumptions recur. The _random-oracle assumption_: $PRF$ behaves as a random oracle, and its uses are independent of one another because their inputs differ in the first byte after the key (@app:hashing). The _creation assumption_: every commitment in the tree was made in one of three ways @PQZcash: by this statement; by a ToIronwood statement, which derives an output's $psi$ and $rcm$ as @sec:st-new does; or by an Ironwood Action while discrete logarithms were hard to find.
 
@@ -507,7 +508,7 @@ This appendix is informative. It lists what the statement changes from the Recov
   [Outputs in the statement], [Each output is a new note's commitment, with $rho$ an input's nullifier, and with $psi$ and $rcm$ derived from its seed (@sec:st-new).], [The Recovery Statement has no outputs: it takes notes to be made while discrete logarithms are hard, by a circuit that leaves $rcm$ free. This statement makes notes when they may not be hard.],
   [Balance in the statement], [The statement has the notes' values and one public value (@sec:st-value). There are no value commitments and no binding signature.], [Value commitments and the binding signature rest on discrete logarithms.],
   [Sighash bound by the proof], [The sighash is a public input and appears in no relation (@sec:sighash). The Recovery Statement verifies a signature of knowledge of $sk$ on it.], [With the key derivations inside the statement, the proof is itself that signature of knowledge.],
-  [Rehashed tree fixed], [BLAKE3 in `derive_key` mode with a domain for the leaf and one for each height (@sec:tree). The Recovery Statement leaves the hash of the rehashed tree abstract.], [A leaf cannot be taken for a node, nor a node of one height for a node of another @PQZcash. @PQZcashTree keys each hash by its position too, which is to decide (@sec:open).],
+  [Rehashed tree fixed], [BLAKE3 in `derive_key` mode with a domain for the leaf and one for each height (@sec:tree). The Recovery Statement leaves the hash of the rehashed tree abstract.], [A leaf cannot be taken for a node, nor a node of one height for a node of another @PQZcash. Whether to key each hash by its position too @PQZcashTree is to decide (@sec:open).],
   [Exceptional messages rejected], [An exceptional Sinsemilla message leaves the statement without a witness (@sec:hash).], [An adversary who can find discrete logarithms can find such messages, so the statement has to give them a meaning. Rejecting them matches the conditions $ivk in.not {0, bot}$ and $cm != bot$ of the Recovery Statement. To confirm (@sec:open).],
 )
 
