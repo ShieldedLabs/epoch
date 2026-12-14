@@ -217,7 +217,7 @@ theorem mono {prog : BuilderM α} {φ φ' : α → BuildState → (Nat → Bits)
 theorem step {x : BuilderM α} {f : α → BuilderM β} {φx : α → BuildState → (Nat → Bits) → Prop}
     {s : BuildState} {R : β → BuildState → Prop} {Γ : List (BuildState → (Nat → Bits) → Prop)}
     {φ : β → BuildState → (Nat → Bits) → Prop} (hx : ChipSpec x φx) (hs : s.WF)
-    (k : ∀ a t, t.WF → chipLogic.Post t R (Γ ++ [φx a]) φ ((f a).run t)) :
+    (k : ∀ a t, t.WF → chipLogic.Post t R (φx a :: Γ) φ ((f a).run t)) :
     chipLogic.Post s R Γ φ ((x >>= f).run s) :=
   Logic.step hx hs trivial fun a t w _ _ => k a t w
 
@@ -225,7 +225,7 @@ theorem step {x : BuilderM α} {f : α → BuilderM β} {φx : α → BuildState
 theorem last {x : BuilderM α} {φx : α → BuildState → (Nat → Bits) → Prop} {s : BuildState}
     {Γ : List (BuildState → (Nat → Bits) → Prop)} {φ : α → BuildState → (Nat → Bits) → Prop}
     (hx : ChipSpec x φx)
-    (hs : s.WF) (k : ∀ a F v, Logic.Assuming (Γ ++ [φx a]) F v (φ a F v)) :
+    (hs : s.WF) (k : ∀ a F v, Logic.Assuming (φx a :: Γ) F v (φ a F v)) :
     chipLogic.Post s (fun _ _ => True) Γ φ (x.run s) :=
   Logic.last hx hs trivial fun a _ _ _ _ => ⟨trivial, fun F v _ _ => k a F v⟩
 

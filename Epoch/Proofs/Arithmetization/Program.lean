@@ -43,16 +43,12 @@ def Spec (pre : σ → Prop) (prog : StateM σ α) (R : σ → α → σ → Pro
     L.WF (prog.run s).2 ∧ L.Grows s (prog.run s).2 ∧ R s (prog.run s).1 (prog.run s).2 ∧
       ∀ F e, L.Grows (prog.run s).2 F → L.Holds F e → φ (prog.run s).1 F e
 
-/-- `P`, assuming each of the facts `Γ` at state `F` and assignment `e`, in order. The case of
-one fact is separate so that, once a proof has taken the last fact, its goal is `P` itself. -/
+/-- `P`, assuming each of the facts `Γ` at state `F` and assignment `e`. `Γ` lists the facts
+latest first, as the steps of a proof put them on; unfolding moves each into the conclusion, so
+they are assumed in program order, and each unfolding is one step on a list literal. -/
 def Assuming : List (σ → ε → Prop) → σ → ε → Prop → Prop
   | [], _, _, P => P
-  | [φ], F, e, P => φ F e → P
-  | φ :: Γ, F, e, P => φ F e → Assuming Γ F e P
-
-theorem assuming_cons (φ : σ → ε → Prop) (Γ : List (σ → ε → Prop)) (F : σ) (e : ε) (P : Prop) :
-    Assuming (φ :: Γ) F e P ↔ (φ F e → Assuming Γ F e P) := by
-  cases Γ <;> rfl
+  | φ :: Γ, F, e, P => Assuming Γ F e (φ F e → P)
 
 /-- What a program's proof shows of its run `p` from `s`: the end state is well formed, grows
 from `s`, and with the result satisfies `R`; and in every state `F` it grows into that holds on
@@ -64,13 +60,11 @@ def Post (s : σ) (R : α → σ → Prop) (Γ : List (σ → ε → Prop)) (φ 
 
 variable {L}
 
-theorem assuming_concat {Γ : List (σ → ε → Prop)} {φ : σ → ε → Prop} {F : σ} {e : ε} {P : Prop}
-    (hφ : φ F e) (h : Assuming (Γ ++ [φ]) F e P) : Assuming Γ F e P := by
-  induction Γ with
-  | nil => exact h hφ
-  | cons ψ Γ ih =>
-    rw [List.cons_append, assuming_cons] at h
-    exact (assuming_cons ψ Γ F e P).mpr fun hψ => ih (h hψ)
+theorem assuming_mono {F : σ} {e : ε} :
+    ∀ {Γ : List (σ → ε → Prop)} {P Q : Prop}, (P → Q) → Assuming Γ F e P → Assuming Γ F e Q
+  | [], _, _, h => h
+  | φ :: _, P, Q, h =>
+    assuming_mono (P := φ F e → P) (Q := φ F e → Q) fun hP hφ => h (hP hφ)
 
 /-- **A program's proof starts here**: a specification is a proof of `Post`, with no facts yet,
 from each well-formed start meeting `pre`. -/
@@ -86,12 +80,12 @@ result, so adding a step to a program adds one step to its proof and changes no 
 theorem step {pre : σ → Prop} {x : StateM σ α} {f : α → StateM σ β} {Rx : σ → α → σ → Prop}
     {φx : α → σ → ε → Prop} {s : σ} {R : β → σ → Prop} {Γ : List (σ → ε → Prop)}
     {φ : β → σ → ε → Prop} (hx : L.Spec pre x Rx φx) (hs : L.WF s) (hp : pre s)
-    (k : ∀ a t, L.WF t → L.Grows s t → Rx s a t → L.Post t R (Γ ++ [φx a]) φ ((f a).run t)) :
+    (k : ∀ a t, L.WF t → L.Grows s t → Rx s a t → L.Post t R (φx a :: Γ) φ ((f a).run t)) :
     L.Post s R Γ φ ((x >>= f).run s) := by
   obtain ⟨w₁, g₁, r₁, m₁⟩ := hx s hs hp
   obtain ⟨w₂, g₂, r₂, m₂⟩ := k _ _ w₁ g₁ r₁
   exact ⟨w₂, L.trans g₁ g₂, r₂, fun F e hG hH =>
-    assuming_concat (m₁ F e (L.trans g₂ hG) hH) (m₂ F e hG hH)⟩
+    assuming_mono (fun h => h (m₁ F e (L.trans g₂ hG) hH)) (m₂ F e hG hH)⟩
 
 /-- **A program's proof ends here**, at `pure b`: the end state is well formed and satisfies `R`
 with `b`, and `φ` of `b` holds in every later state, assuming the facts of the steps. -/
@@ -107,11 +101,11 @@ theorem last {pre : σ → Prop} {x : StateM σ α} {Rx : σ → α → σ → P
     {s : σ} {R : α → σ → Prop} {Γ : List (σ → ε → Prop)} {φ : α → σ → ε → Prop}
     (hx : L.Spec pre x Rx φx) (hs : L.WF s) (hp : pre s)
     (k : ∀ a t, L.WF t → L.Grows s t → Rx s a t → R a t ∧
-      ∀ F e, L.Grows t F → L.Holds F e → Assuming (Γ ++ [φx a]) F e (φ a F e)) :
+      ∀ F e, L.Grows t F → L.Holds F e → Assuming (φx a :: Γ) F e (φ a F e)) :
     L.Post s R Γ φ (x.run s) := by
   obtain ⟨w₁, g₁, r₁, m₁⟩ := hx s hs hp
   obtain ⟨r₂, m₂⟩ := k _ _ w₁ g₁ r₁
-  exact ⟨w₁, g₁, r₂, fun F e hG hH => assuming_concat (m₁ F e hG hH) (m₂ F e hG hH)⟩
+  exact ⟨w₁, g₁, r₂, fun F e hG hH => assuming_mono (fun h => h (m₁ F e hG hH)) (m₂ F e hG hH)⟩
 
 /-- Ask less of the start, and say less of the run. -/
 theorem mono {pre pre' : σ → Prop} {prog : StateM σ α} {R R' : σ → α → σ → Prop}

@@ -122,7 +122,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **A proof walks its program.** `Logic.Spec.intro`, then one `Logic.step` (`ChipSpec.step` for
   a chip) per part of the program that has a specification, then `Logic.done` or `Logic.last`. The
   end receives every step's fact in program order, so adding a line to a program adds one step
-  and one name to its proof. Loops use `Logic.foldlM` and `Logic.ofFnM`.
+  and one name to its proof. Loops use `Logic.foldlM` and `Logic.ofFnM`. A program ending
+  `let x ← m; pure x` is elaborated as `m`, so its proof ends with `Logic.last` on `m`.
 - **Widths are types.** Chip vectors are `Vec w` and statement values are `Value w`; neither
   programs nor proofs state widths.
 - **A chip is called through its interface.** Each chip states its `Interface` in segments, as
