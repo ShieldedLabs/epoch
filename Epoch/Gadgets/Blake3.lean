@@ -24,7 +24,8 @@ open Arithmetization Arithmetization.Builder
 
 /-- Swap words `i` and `j` of `words` if `mask`, a bit broadcast to 32 bits, is all ones:
 commit `t = mask ∧ (x ⊕ y)` and use `(x ⊕ t, y ⊕ t)`. -/
-def swapPair (mask : Vec) (words : Vector Vec 16) (i j : Fin 16) : BuilderM (Vector Vec 16) := do
+def swapPair (mask : Vec 32) (words : Vector (Vec 32) 16) (i j : Fin 16) :
+    BuilderM (Vector (Vec 32) 16) := do
   let difference ← xor words[i] words[j]
   let t ← and mask difference
   let x ← xor words[i] t
@@ -32,13 +33,13 @@ def swapPair (mask : Vec) (words : Vector Vec 16) (i j : Fin 16) : BuilderM (Vec
   return (words.set i x).set j y
 
 /-- Swap each pair in `pairs`, in order. -/
-def swapPairs (mask : Vec) (pairs : List (Fin 16 × Fin 16)) (words : Vector Vec 16) :
-    BuilderM (Vector Vec 16) :=
+def swapPairs (mask : Vec 32) (pairs : List (Fin 16 × Fin 16)) (words : Vector (Vec 32) 16) :
+    BuilderM (Vector (Vec 32) 16) :=
   pairs.foldlM (fun words (i, j) => swapPair mask words i j) words
 
 /-- Swap each pair in `pairs` if `bit` is 1. -/
-def swapIf (bit : Vec) (pairs : List (Fin 16 × Fin 16)) (words : Vector Vec 16) :
-    BuilderM (Vector Vec 16) := do
+def swapIf (bit : Vec 1) (pairs : List (Fin 16 × Fin 16)) (words : Vector (Vec 32) 16) :
+    BuilderM (Vector (Vec 32) 16) := do
   let mask ← broadcast bit 32
   swapPairs mask pairs words
 
@@ -52,7 +53,8 @@ def widePairs : List (Fin 16 × Fin 16) :=
 /-- Half of `G`: `a ← a + b + m`, `d ← (d ⊕ a) ⋙ r₁`, `c ← c + d`,
 `b ← (b ⊕ c) ⋙ r₂`. The additions whose results are XORed into `d` or `b` commit that XOR
 instead of the sum. -/
-def halfStep (a b c d m : Vec) (r₁ r₂ : Nat) : BuilderM (Vec × Vec × Vec × Vec) := do
+def halfStep (a b c d m : Vec 32) (r₁ r₂ : Nat) :
+    BuilderM (Vec 32 × Vec 32 × Vec 32 × Vec 32) := do
   let sum ← wrappingAdd a b
   let (a', mixed) ← wrappingAddXor sum m d
   let d' ← rotateRight mixed r₁
@@ -61,8 +63,8 @@ def halfStep (a b c d m : Vec) (r₁ r₂ : Nat) : BuilderM (Vec × Vec × Vec �
   return (a', b', c', d')
 
 /-- The function `G`: two halves, with rotations 16 and 12, then 8 and 7. -/
-def quarterRound (state : Vector Vec 16) (a b c d : Fin 16) (mx my : Vec) :
-    BuilderM (Vector Vec 16) := do
+def quarterRound (state : Vector (Vec 32) 16) (a b c d : Fin 16) (mx my : Vec 32) :
+    BuilderM (Vector (Vec 32) 16) := do
   let (a₁, b₁, c₁, d₁) ← halfStep state[a] state[b] state[c] state[d] mx 16 12
   let (a₂, b₂, c₂, d₂) ← halfStep a₁ b₁ c₁ d₁ my 8 7
   return ((state.set a a₂).set b b₂ |>.set c c₂).set d d₂
@@ -74,11 +76,11 @@ def roundSteps : List (Fin 16 × Fin 16 × Fin 16 × Fin 16 × Fin 16 × Fin 16)
    (0, 5, 10, 15, 8, 9), (1, 6, 11, 12, 10, 11), (2, 7, 8, 13, 12, 13), (3, 4, 9, 14, 14, 15)]
 
 /-- One round: `G` at each of `roundSteps`. -/
-def applyRound (state : Vector Vec 16) (m : Vector Vec 16) : BuilderM (Vector Vec 16) :=
+def applyRound (state m : Vector (Vec 32) 16) : BuilderM (Vector (Vec 32) 16) :=
   roundSteps.foldlM (fun s (a, b, c, d, x, y) => quarterRound s a b c d m[x] m[y]) state
 
 /-- `n` rounds, permuting the message after each. -/
-def applyRounds : Nat → Vector Vec 16 → Vector Vec 16 → BuilderM (Vector Vec 16)
+def applyRounds : Nat → Vector (Vec 32) 16 → Vector (Vec 32) 16 → BuilderM (Vector (Vec 32) 16)
   | 0, s, _ => pure s
   | n + 1, s, m => do
     let s ← applyRound s m
@@ -88,7 +90,7 @@ def applyRounds : Nat → Vector Vec 16 → Vector Vec 16 → BuilderM (Vector V
 def outputName (k : Fin 8) : String := "output_" ++ toString k.val
 
 /-- The output words of the chaining value, `state[k] ⊕ state[k + 8]`. -/
-def outputWords (state : Vector Vec 16) : BuilderM Unit := do
+def outputWords (state : Vector (Vec 32) 16) : BuilderM Unit := do
   let _ ← ofFnM 8 fun k => do
     let word ← xor state[k] state[k.val + 8]
     output (outputName k) word
@@ -96,12 +98,12 @@ def outputWords (state : Vector Vec 16) : BuilderM Unit := do
 
 /-- The inputs of one compression. -/
 structure Inputs where
-  cv          : Vector Vec 8
-  block       : Vector Vec 16
-  blockLength : Vec
-  flags       : Vec
-  swapWide    : Vec
-  swapNarrow  : Vec
+  cv          : Vector (Vec 32) 8
+  block       : Vector (Vec 32) 16
+  blockLength : Vec 32
+  flags       : Vec 32
+  swapWide    : Vec 1
+  swapNarrow  : Vec 1
 
 /-- Declare the inputs, in order. -/
 def readInputs : BuilderM Inputs := do
@@ -114,17 +116,17 @@ def readInputs : BuilderM Inputs := do
   return { cv, block, blockLength, flags, swapWide, swapNarrow }
 
 /-- The initialization vector as constants. -/
-def ivConstants : BuilderM (Vector Vec 8) :=
+def ivConstants : BuilderM (Vector (Vec 32) 8) :=
   ofFnM 8 fun i => constant 32 _root_.Blake3.IV[i].toNat
 
 /-- The state after the rounds. -/
-def compressionState : BuilderM (Vector Vec 16) := do
+def compressionState : BuilderM (Vector (Vec 32) 16) := do
   let inp ← readInputs
   let block ← swapIf inp.swapNarrow narrowPairs inp.block
   let block ← swapIf inp.swapWide widePairs block
   let iv ← ivConstants
   let counter ← constant 32 0
-  let state : Vector Vec 16 :=
+  let state : Vector (Vec 32) 16 :=
     #v[inp.cv[0], inp.cv[1], inp.cv[2], inp.cv[3], inp.cv[4], inp.cv[5], inp.cv[6], inp.cv[7],
        iv[0], iv[1], iv[2], iv[3], counter, counter, inp.blockLength, inp.flags]
   applyRounds 7 state block

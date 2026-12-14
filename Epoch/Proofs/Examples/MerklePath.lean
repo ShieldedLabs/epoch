@@ -44,13 +44,13 @@ theorem wordsOf_nodeKey (F : StatementBuilder) (vec : InvocationVector → Bits)
 theorem layerInputs_spec (blake3 : Nat) (P : Array Nat) :
     StatementSpec (Frame blake3 P) layerInputs (fun _ _ t => Frame blake3 P t)
       (fun _ _ _ _ => True) := by
+  refine Logic.Spec.intro fun s wf hF => ?_
   unfold layerInputs
-  refine Logic.mono (Logic.bind (privateInputs_spec _ 32 8) fun sibling =>
-    Logic.bind (privateInputs_spec _ 1 1) fun bit =>
-      Logic.pure (pre := _) (sibling, bit[0])) (fun _ h => h) ?_
-    (fun _ _ _ _ _ _ _ _ => trivial)
-  rintro s r u ⟨hreg, hP⟩ hG ⟨_, t, ⟨-, -, htp⟩, _, u', ⟨-, -, hup⟩, rfl, rfl⟩
-  exact ⟨hreg.grow hG, hup.trans (htp.trans hP)⟩
+  refine Logic.step (privateInputs_spec _ 32 8) wf hF fun _ t wf g ⟨_, _, hp⟩ => ?_
+  have hF := hF.grow g hp
+  refine Logic.step (privateInputs_spec (fun _ => True) 1 1) wf trivial
+    fun _ t wf g ⟨_, _, hp⟩ => ?_
+  exact Logic.done wf (hF.grow g hp) fun _ _ _ _ _ _ => trivial
 
 /-- **What the program builds.** From a statement whose compression region is `blake3` and whose
 public values have widths `P`, the program adds the root's 8 public values, of 32 bits, and in
@@ -65,33 +65,24 @@ theorem body_spec (n blake3 : Nat) (P : Array Nat) :
         ∀ k : Fin 8, ∀ row < 32, pubBits (h.root.getD k 0) row =
           (merkleRoot (wordsOf F vec pubBits h.leaf) pos
             (h.path.toList.map fun layer => wordsOf F vec pubBits layer.1))[k].getLsbD row) := by
+  refine Logic.Spec.intro fun s wf hF => ?_
   unfold body
-  refine Logic.mono (Logic.bind (Logic.mono (privateInputs_spec _ 32 8) (fun _ h => h)
-      (fun _ _ _ ⟨hreg, hP⟩ hG ⟨_, _, hp⟩ => ⟨hreg.grow hG, hp.trans hP⟩)
-      (fun _ _ _ _ _ _ _ h => h)) fun leaf =>
-    Logic.bind (Logic.mono (Logic.ofFnM (Frame blake3 P) (P := fun _ _ => True)
-        fun _ => Logic.mono (layerInputs_spec blake3 P) (fun _ h => h)
-          (fun _ _ _ _ _ h => ⟨h, trivial⟩) (fun _ _ _ _ _ _ _ h => h))
-      (fun t ⟨_, _, _, hF⟩ => hF) (fun _ _ _ _ _ h => h.1) (fun _ _ _ _ _ _ _ h => h))
-      fun path =>
-    Logic.bind (Logic.mono (merkleRoot_spec blake3 P _ leaf path)
-      (fun t ⟨_, _, _, hF⟩ => hF) (fun _ _ _ _ _ h => h) (fun _ _ _ _ _ _ _ h => h))
-      fun root =>
-    Logic.bind (publicOutput_spec _ root.toList) fun rootIds =>
-      Logic.pure (pre := _) (⟨leaf, path, rootIds⟩ : Handles n)) (fun _ h => h) ?_ ?_
-  · rintro s r u - - ⟨leaf, t₁, -, path, t₂, -, root, t₃, ⟨-, hP₃⟩, ids, t₄, ⟨hids, hp₄, -, -⟩,
-      rfl, rfl⟩
-    exact ⟨by rw [hids, hP₃]; simp, by rw [hp₄, hP₃]; simp⟩
-  · rintro s r F ⟨vec, pubBits⟩ - hR - ⟨leaf, -, path, -, root, hroot, ids, hpub, rfl⟩ pos hpos k
-      row hrow
-    obtain ⟨_, _, -, _, _, -, root', _, -, ids', _, ⟨hids, -⟩, hr, -⟩ := hR
-    obtain ⟨-, -, hid⟩ := Handles.mk.inj hr
-    have hk : k.val < ids.length := by rw [hid, hids]; simp
-    simp only at hroot hpub ⊢
-    rw [← hroot pos fun l hl => ⟨by simp [wordsOf_nodeKey], hpos l hl⟩,
-      List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk, Option.getD_some,
-      hpub k hk (by simp) row (by omega) hrow]
-    simp [wordsOf, wordOf, hrow]
+  refine Logic.step (privateInputs_spec _ 32 8) wf hF fun leaf t wf g ⟨_, _, hp⟩ => ?_
+  have hF := hF.grow g hp
+  refine Logic.step (Logic.ofFnM (Frame blake3 P) (P := fun _ _ => True) fun _ =>
+      Logic.mono (layerInputs_spec blake3 P) (fun _ h => h) (fun _ _ _ _ _ h => ⟨h, trivial⟩)
+        (fun _ _ _ _ _ _ _ h => h)) wf hF fun path t wf _ ⟨hF, _⟩ => ?_
+  refine Logic.step (merkleRoot_spec blake3 P _ leaf path) wf hF fun root t wf _ hF => ?_
+  refine Logic.step (publicOutput_spec (fun _ => True) root.toList) wf trivial
+    fun ids t wf _ ⟨hids, hp, _, _⟩ => ?_
+  refine Logic.done wf ⟨by rw [hids, hF.2]; simp, by rw [hp, hF.2]; simp⟩
+    fun F ⟨vec, pubBits⟩ _ _ _ _ hroot hpub pos hpos k row hrow => ?_
+  have hk : k.val < ids.length := by rw [hids]; simp
+  have hr := hroot pos fun l hl => ⟨by simp [wordsOf_nodeKey], hpos l hl⟩
+  have hp := hpub k hk (by simp) row (by omega) hrow
+  simp only at hr hp ⊢
+  rw [← hr, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk, Option.getD_some, hp]
+  simp [wordsOf, wordOf, hrow]
 
 /-- The statement after the compression region. -/
 def afterNew : StatementBuilder := (Gadgets.Blake3.new.run {}).2

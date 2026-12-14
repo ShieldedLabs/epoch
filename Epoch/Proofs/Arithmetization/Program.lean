@@ -14,6 +14,12 @@ adds; `φ` what the result means.
 
 The combinators (`pure`, `mono`, `bind`, `bindP`, `foldlM`, `mapM`, `ofFnM`) are proved here
 once, for both builders.
+
+A program's proof walks the program: `Spec.intro`, then one `step` for each part with a
+specification, then `done` (or `last`). Each step names its result and end state, and adds its
+part's fact to a list; the end receives every fact, in program order, in the state where they are
+all read, as a verification-condition generator would give them. Adding a line to a program adds
+one step to its proof and one name to that list, and changes nothing else.
 -/
 
 namespace Arithmetization
@@ -37,7 +43,74 @@ def Spec (pre : σ → Prop) (prog : StateM σ α) (R : σ → α → σ → Pro
     L.WF (prog.run s).2 ∧ L.Grows s (prog.run s).2 ∧ R s (prog.run s).1 (prog.run s).2 ∧
       ∀ F e, L.Grows (prog.run s).2 F → L.Holds F e → φ (prog.run s).1 F e
 
+/-- `P`, assuming each of the facts `Γ` at state `F` and assignment `e`, in order. The case of
+one fact is separate so that, once a proof has taken the last fact, its goal is `P` itself. -/
+def Assuming : List (σ → ε → Prop) → σ → ε → Prop → Prop
+  | [], _, _, P => P
+  | [φ], F, e, P => φ F e → P
+  | φ :: Γ, F, e, P => φ F e → Assuming Γ F e P
+
+theorem assuming_cons (φ : σ → ε → Prop) (Γ : List (σ → ε → Prop)) (F : σ) (e : ε) (P : Prop) :
+    Assuming (φ :: Γ) F e P ↔ (φ F e → Assuming Γ F e P) := by
+  cases Γ <;> rfl
+
+/-- What a program's proof shows of its run `p` from `s`: the end state is well formed, grows
+from `s`, and with the result satisfies `R`; and in every state `F` it grows into that holds on
+an assignment `e`, `φ` of the result holds, assuming the facts `Γ` of the steps proved so far. -/
+def Post (s : σ) (R : α → σ → Prop) (Γ : List (σ → ε → Prop)) (φ : α → σ → ε → Prop)
+    (p : α × σ) : Prop :=
+  L.WF p.2 ∧ L.Grows s p.2 ∧ R p.1 p.2 ∧ ∀ F e, L.Grows p.2 F → L.Holds F e → Assuming Γ F e (φ p.1 F e)
+
 variable {L}
+
+theorem assuming_concat {Γ : List (σ → ε → Prop)} {φ : σ → ε → Prop} {F : σ} {e : ε} {P : Prop}
+    (hφ : φ F e) (h : Assuming (Γ ++ [φ]) F e P) : Assuming Γ F e P := by
+  induction Γ with
+  | nil => exact h hφ
+  | cons ψ Γ ih =>
+    rw [List.cons_append, assuming_cons] at h
+    exact (assuming_cons ψ Γ F e P).mpr fun hψ => ih (h hψ)
+
+/-- **A program's proof starts here**: a specification is a proof of `Post`, with no facts yet,
+from each well-formed start meeting `pre`. -/
+theorem Spec.intro {pre : σ → Prop} {prog : StateM σ α} {R : σ → α → σ → Prop}
+    {φ : α → σ → ε → Prop} (h : ∀ s, L.WF s → pre s → L.Post s (R s) [] φ (prog.run s)) :
+    L.Spec pre prog R φ :=
+  fun s hs hp => let ⟨w, g, r, m⟩ := h s hs hp; ⟨w, g, r, m⟩
+
+/-- **One step of a program's proof**, for a program `x >>= f` whose first part `x` has a
+specification: for its result `a` and end state `t`, well formed, grown from `s` and related to
+it by `x`'s `R`, prove the rest, with `x`'s fact about `a` added to the facts. Each step names its
+result, so adding a step to a program adds one step to its proof and changes no other. -/
+theorem step {pre : σ → Prop} {x : StateM σ α} {f : α → StateM σ β} {Rx : σ → α → σ → Prop}
+    {φx : α → σ → ε → Prop} {s : σ} {R : β → σ → Prop} {Γ : List (σ → ε → Prop)}
+    {φ : β → σ → ε → Prop} (hx : L.Spec pre x Rx φx) (hs : L.WF s) (hp : pre s)
+    (k : ∀ a t, L.WF t → L.Grows s t → Rx s a t → L.Post t R (Γ ++ [φx a]) φ ((f a).run t)) :
+    L.Post s R Γ φ ((x >>= f).run s) := by
+  obtain ⟨w₁, g₁, r₁, m₁⟩ := hx s hs hp
+  obtain ⟨w₂, g₂, r₂, m₂⟩ := k _ _ w₁ g₁ r₁
+  exact ⟨w₂, L.trans g₁ g₂, r₂, fun F e hG hH =>
+    assuming_concat (m₁ F e (L.trans g₂ hG) hH) (m₂ F e hG hH)⟩
+
+/-- **A program's proof ends here**, at `pure b`: the end state is well formed and satisfies `R`
+with `b`, and `φ` of `b` holds in every later state, assuming the facts of the steps. -/
+theorem done {t : σ} {b : β} {R : β → σ → Prop} {Γ : List (σ → ε → Prop)}
+    {φ : β → σ → ε → Prop} (hw : L.WF t) (hr : R b t)
+    (hsem : ∀ F e, L.Grows t F → L.Holds F e → Assuming Γ F e (φ b F e)) :
+    L.Post t R Γ φ ((Pure.pure b : StateM σ β).run t) :=
+  ⟨hw, L.refl t, hr, hsem⟩
+
+/-- **A program's proof ends here**, at a last part `x` with a specification: as `step`, then
+`done`. -/
+theorem last {pre : σ → Prop} {x : StateM σ α} {Rx : σ → α → σ → Prop} {φx : α → σ → ε → Prop}
+    {s : σ} {R : α → σ → Prop} {Γ : List (σ → ε → Prop)} {φ : α → σ → ε → Prop}
+    (hx : L.Spec pre x Rx φx) (hs : L.WF s) (hp : pre s)
+    (k : ∀ a t, L.WF t → L.Grows s t → Rx s a t → R a t ∧
+      ∀ F e, L.Grows t F → L.Holds F e → Assuming (Γ ++ [φx a]) F e (φ a F e)) :
+    L.Post s R Γ φ (x.run s) := by
+  obtain ⟨w₁, g₁, r₁, m₁⟩ := hx s hs hp
+  obtain ⟨r₂, m₂⟩ := k _ _ w₁ g₁ r₁
+  exact ⟨w₁, g₁, r₂, fun F e hG hH => assuming_concat (m₁ F e hG hH) (m₂ F e hG hH)⟩
 
 /-- Returning `a` changes nothing. -/
 theorem pure {pre : σ → Prop} (a : α) :
