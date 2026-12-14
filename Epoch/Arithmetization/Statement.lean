@@ -235,6 +235,9 @@ structure Statement where
   regions         : Array Region
   publicWidths    : Array Nat
   copyConstraints : List CopyConstraint
+  /-- Whether every private input lives in a call input. Rust's `finish` panics if one does
+  not; lowering then fails. -/
+  privatesHomed   : Bool
 
 /-- The invocation vector private input `id` lives in, once a call has taken it whole. -/
 def StatementBuilder.home? (s : StatementBuilder) (id : Nat) : Option InvocationVector :=
@@ -262,6 +265,33 @@ def StatementBuilder.val (s : StatementBuilder) (vec : InvocationVector → Bits
     match s.home? id with
     | some home => vec home
     | none => fun _ => false
+
+/-! ## Values
+
+What a value holds, given the bits of each origin. -/
+
+/-- The XOR of a list of bits. -/
+def xorList : List Bool → Bool
+  | [] => false
+  | b :: bs => b ^^ xorList bs
+
+/-- Bit `row` of placement `p`, with `val` the bits of its sources. -/
+def Placement.bitAt {S : Type} (val : S → Bits) (p : Placement S) (row : Nat) : Bool :=
+  decide (p.destinationLow ≤ row ∧ row < p.destinationLow + p.length) &&
+    val p.source (p.sourceLow + (row - p.destinationLow))
+
+/-- Bit `row` of the XOR of `terms`. -/
+def termsAt {S : Type} (val : S → Bits) (terms : List (Placement S)) (row : Nat) : Bool :=
+  xorList (terms.map fun p => p.bitAt val row)
+
+/-- The bits of a linear expression. -/
+def LinearExpression.eval (val : Origin → Bits) (e : LinearExpression) : Bits :=
+  fun row => termsAt val e.terms row ^^ e.constant.testBit row
+
+/-- The value of `e` in the statement `F` finishes as, on `vec` and `pubBits`. -/
+abbrev StatementBuilder.eval (F : StatementBuilder) (vec : InvocationVector → Bits)
+    (pubBits : Nat → Bits) (e : LinearExpression) : Bits :=
+  e.eval (F.val vec pubBits)
 
 /-- A copy constraint from normalized terms, split into committed and public placements. -/
 def copyConstraint (terms : List (Placement Origin)) (constant : Nat) : CopyConstraint where
@@ -295,6 +325,7 @@ def StatementBuilder.callConstraints (s : StatementBuilder) (region invocation :
 def StatementBuilder.finish (s : StatementBuilder) : Statement where
   regions := s.regions
   publicWidths := s.publicWidths
+  privatesHomed := s.privateInputs.all (·.2.isSome)
   copyConstraints :=
     s.invocationOrder.toList.flatMap (fun (region, invocation) =>
       s.callConstraints region invocation) ++

@@ -22,11 +22,6 @@ namespace Arithmetization
 
 /-! ## XOR of a list of bits -/
 
-/-- The XOR of a list of bits. -/
-def xorList : List Bool → Bool
-  | [] => false
-  | b :: bs => b ^^ xorList bs
-
 @[simp] theorem xorList_nil : xorList [] = false := rfl
 @[simp] theorem xorList_cons (b : Bool) (bs : List Bool) : xorList (b :: bs) = (b ^^ xorList bs) :=
   rfl
@@ -62,15 +57,6 @@ theorem xorList_range (n d row : Nat) (g : Nat → Bool) :
         simp [h₁, h₂, h₃]
 
 /-! ## Placements -/
-
-/-- Bit `row` of placement `p`, with `val` the bits of its sources. -/
-def Placement.bitAt {S : Type} (val : S → Bits) (p : Placement S) (row : Nat) : Bool :=
-  decide (p.destinationLow ≤ row ∧ row < p.destinationLow + p.length) &&
-    val p.source (p.sourceLow + (row - p.destinationLow))
-
-/-- Bit `row` of the XOR of `terms`. -/
-def termsAt {S : Type} (val : S → Bits) (terms : List (Placement S)) (row : Nat) : Bool :=
-  xorList (terms.map fun p => p.bitAt val row)
 
 @[simp] theorem termsAt_nil {S : Type} (val : S → Bits) (row : Nat) :
     termsAt val ([] : List (Placement S)) row = false := rfl
@@ -237,10 +223,6 @@ def groundVal (vec : InvocationVector → Bits) (pubBits : Nat → Bits) : Origi
   | .publicValue id => pubBits id
   | .privateInput _ => fun _ => false
 
-/-- The bits of a linear expression. -/
-def LinearExpression.eval (val : Origin → Bits) (e : LinearExpression) : Bits :=
-  fun row => termsAt val e.terms row ^^ e.constant.testBit row
-
 /-- A copy constraint holds: on each of its 64 rows, its committed placements XOR to its
 constant XOR its public placements. -/
 def CopyConstraint.Holds (vec : InvocationVector → Bits) (pubBits : Nat → Bits)
@@ -372,11 +354,6 @@ def StatementBuilder.Holds (F : StatementBuilder) (vec : InvocationVector → Bi
     (F.regions[r]!).chip.Holds fun id => vec ⟨r, inv, id⟩) ∧
   ∀ c ∈ F.finish.copyConstraints, c.Holds vec pubBits
 
-/-- The value of `e` in the statement `F` finishes as, on `vec` and `pubBits`. -/
-abbrev StatementBuilder.eval (F : StatementBuilder) (vec : InvocationVector → Bits)
-    (pubBits : Nat → Bits) (e : LinearExpression) : Bits :=
-  e.eval (F.val vec pubBits)
-
 /-- `t` extends `s`: it keeps each region's chip, invocations and input sources, each public
 output, each private input's home, and the call order, adding only after them. -/
 structure StatementBuilder.Grows (s t : StatementBuilder) : Prop where
@@ -462,6 +439,25 @@ theorem bind {pre : StatementBuilder → Prop} {x : StatementM α} {f : α → S
   refine ⟨w₂, g₁.trans g₂, ⟨_, _, r₁, r₂⟩, fun F vec pubBits hG hH =>
     ⟨_, sem₁ F vec pubBits (g₂.trans hG) hH, sem₂ F vec pubBits hG hH⟩⟩
 
+/-- One program after another, where the second may rely on a fact `Q` about the first's result
+that the first's `R` guarantees, such as its width. -/
+theorem bindP {pre : StatementBuilder → Prop} {x : StatementM α} {f : α → StatementM β}
+    {Rx : StatementBuilder → α → StatementBuilder → Prop}
+    {φx : α → StatementBuilder → (InvocationVector → Bits) → (Nat → Bits) → Prop}
+    {Rf : α → StatementBuilder → β → StatementBuilder → Prop}
+    {ψ : α → β → StatementBuilder → (InvocationVector → Bits) → (Nat → Bits) → Prop}
+    (Q : α → Prop) (hx : StatementSpec pre x Rx φx) (hQ : ∀ s a t, pre s → Rx s a t → Q a)
+    (hf : ∀ a, Q a →
+      StatementSpec (fun t => ∃ s, pre s ∧ s.Grows t ∧ Rx s a t) (f a) (Rf a) (ψ a)) :
+    StatementSpec pre (x >>= f) (fun s b u => ∃ a t, Rx s a t ∧ Rf a t b u)
+      (fun b F vec pubBits => ∃ a, Q a ∧ φx a F vec pubBits ∧ ψ a b F vec pubBits) := by
+  intro s hs hp
+  obtain ⟨w₁, g₁, r₁, sem₁⟩ := hx s hs hp
+  obtain ⟨w₂, g₂, r₂, sem₂⟩ :=
+    hf (x.run s).1 (hQ _ _ _ hp r₁) (x.run s).2 w₁ ⟨s, hp, g₁, r₁⟩
+  refine ⟨w₂, g₁.trans g₂, ⟨_, _, r₁, r₂⟩, fun F vec pubBits hG hH =>
+    ⟨_, hQ _ _ _ hp r₁, sem₁ F vec pubBits (g₂.trans hG) hH, sem₂ F vec pubBits hG hH⟩⟩
+
 end StatementSpec
 
 theorem run_mapM_nil {α β : Type} (f : α → StatementM β) (s : StatementBuilder) :
@@ -503,34 +499,27 @@ theorem foldlM {f : β → γ → StatementM β} (I : StatementBuilder → Prop)
     · rintro s r F vec pubBits - - - ⟨acc, e₁, e₂⟩
       rw [e₂, e₁, List.foldl_cons]
 
-/-- A program run on each element of a list, keeping invariant `I`: if each run adds `d` to the
-counter `cnt` and its result satisfies `Q` at the counter it started from, the results do too,
-each at its own start. -/
-theorem mapM {f : γ → StatementM β} (I : StatementBuilder → Prop) (cnt : StatementBuilder → Nat)
-    (d : Nat) (Q : γ → Nat → β → Prop)
-    (h : ∀ x, StatementSpec I (f x) (fun s b t => I t ∧ cnt t = cnt s + d ∧ Q x (cnt s) b)
-      (fun _ _ _ _ => True)) :
+/-- A program run on each element of a list, keeping invariant `I`: if each run's result
+satisfies `Q` of its element, the results do too, one per element. -/
+theorem mapM {f : γ → StatementM β} (I : StatementBuilder → Prop) (Q : γ → β → Prop)
+    (h : ∀ x, StatementSpec I (f x) (fun _ b t => I t ∧ Q x b) (fun _ _ _ _ => True)) :
     ∀ xs : List γ, StatementSpec I (xs.mapM f)
-      (fun s bs t => I t ∧ cnt t = cnt s + d * xs.length ∧ bs.length = xs.length ∧
-        ∀ k (h₁ : k < bs.length) (h₂ : k < xs.length), Q xs[k] (cnt s + d * k) bs[k])
+      (fun _ bs t => I t ∧ bs.length = xs.length ∧
+        ∀ k (h₁ : k < bs.length) (h₂ : k < xs.length), Q xs[k] bs[k])
       (fun _ _ _ _ => True)
   | [] => fun s hs hI => by
     rw [run_mapM_nil]
-    exact ⟨hs, .refl s, ⟨hI, rfl, rfl, fun _ h => absurd h (by simp)⟩, fun _ _ _ _ _ => trivial⟩
+    exact ⟨hs, .refl s, ⟨hI, rfl, fun _ h => absurd h (by simp)⟩, fun _ _ _ _ _ => trivial⟩
   | x :: xs => by
     rw [List.mapM_cons]
-    refine mono (bind (h x) fun b => bind (mono (mapM I cnt d Q h xs)
+    refine mono (bind (h x) fun b => bind (mono (mapM I Q h xs)
       (fun t ⟨_, _, _, ht, _⟩ => ht) (fun _ _ _ _ _ h => h) (fun _ _ _ _ _ _ _ _ h => h))
       fun bs => pure (pre := _) (b :: bs)) (fun _ h => h) ?_ ?_
-    · rintro s r u - - ⟨b, t, ⟨-, ht, hq⟩, bs, u', ⟨hu, hu', hlen, hqs⟩, rfl, rfl⟩
-      refine ⟨hu, by rw [hu', ht]; simp [Nat.mul_succ]; omega, by simp [hlen], fun k h₁ h₂ => ?_⟩
+    · rintro s r u - - ⟨b, t, ⟨-, hq⟩, bs, u', ⟨hu, hlen, hqs⟩, rfl, rfl⟩
+      refine ⟨hu, by simp [hlen], fun k h₁ h₂ => ?_⟩
       cases k with
       | zero => simpa using hq
-      | succ k =>
-        have := hqs k (by simpa using h₁) (by simpa using h₂)
-        rw [ht] at this
-        simp only [List.getElem_cons_succ]
-        rwa [show cnt s + d + d * k = cnt s + d * (k + 1) by rw [Nat.mul_succ]; omega] at this
+      | succ k => simpa using hqs k (by simpa using h₁) (by simpa using h₂)
     · intros; trivial
 
 end StatementSpec

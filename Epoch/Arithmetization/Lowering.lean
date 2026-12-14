@@ -298,9 +298,9 @@ abbrev Statement.shape (S : Statement) : Shape :=
   ⟨S.publicWidths.size, S.layout.columnBits - 6, S.layout.rowBits - 6, ceilLog2 S.rawChecks.length⟩
 
 /-- The chip system of statement `S`, or `none` if it does not meet a chip system's conditions,
-or a chip's rows do not fit it. -/
+a chip's rows do not fit it, or a private input lives in no call input. -/
 def Statement.lower (S : Statement) : Option ChipSystem :=
-  if S.regions.all (·.chip.RowsFit) then
+  if S.privatesHomed ∧ S.regions.all (·.chip.RowsFit) then
     let regions := S.chipRegions
     match S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size regions) with
     | some ioChecks => checkedSystem S.shape regions ioChecks.toArray

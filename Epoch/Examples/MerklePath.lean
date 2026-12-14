@@ -15,7 +15,8 @@ for line. The chip system is whatever it lowers to: CI checks that this is the s
 exports, at depths 32 and 5, and the proofs hold for every system it lowers to.
 
 The public input is the root, one 32-bit word per 64-bit public word. Lowering pins each public
-word's high 32 bits to zero, so a root has one public input.
+word's high 32 bits to zero, so a root has one public input. The private witness is read from the
+values the program returns, as the Rust example keeps them, each private input where it lives.
 -/
 
 namespace Examples.MerklePath
@@ -39,18 +40,29 @@ def layerInputs : StatementM (Vector Value 8 × Value) := do
   let bit ← privateInputs 1 1
   return (sibling, bit[0])
 
+/-- What the program returns, as the Rust example keeps them: the leaf, each layer's sibling and
+position bit, and the public values the root is. -/
+structure Handles where
+  leaf : Vector Value 8
+  path : List (Vector Value 8 × Value)
+  root : List Nat
+
 /-- The statement program at depth `n`, after the compression region `blake3`. -/
-def body (n blake3 : Nat) : StatementM Unit := do
+def body (n blake3 : Nat) : StatementM Handles := do
   let keys := (List.range n).map nodeKey
   let leaf ← privateInputs 8 32
   let path ← (List.range n).mapM fun _ => layerInputs
   let root ← merkleRoot blake3 keys leaf path
-  let _ ← publicOutput root.toList
+  let rootIds ← publicOutput root.toList
+  return ⟨leaf, path, rootIds⟩
 
 /-- The statement program at depth `n`. -/
-def program (n : Nat) : StatementM Unit := do
+def program (n : Nat) : StatementM Handles := do
   let blake3 ← Gadgets.Blake3.new
   body n blake3
+
+/-- The program's handles. -/
+def handles (n : Nat) : Handles := ((program n).run {}).1
 
 /-- The statement the program builds, before it is finished: where each private input lives. -/
 def built (n : Nat) : StatementBuilder := ((program n).run {}).2
@@ -58,7 +70,7 @@ def built (n : Nat) : StatementBuilder := ((program n).run {}).2
 /-- The statement at depth `n`. -/
 def statement (n : Nat) : Statement := (built n).finish
 
-/-! ## The statement -/
+/-! ## What it proves -/
 
 open Transaction in
 /-- A private witness of the statement at depth `n`: the leaf, the position bits from the leaf
@@ -81,9 +93,8 @@ def Spec (n : Nat) (root : Digest) (w : PathWitness n) : Prop :=
 
 /-! ## The reduction
 
-Its public input is the root, word `j` in public word `j`, and its witness is read from the
-private inputs, each where it lives: the leaf is private inputs 0 to 7, and layer `l`'s sibling
-and bit are the 9 from `8 + 9 l`. -/
+Its public input is the root, word `j` in public word `j`, as the statement's public input
+encoding lays it out. Its private witness is what the program's handles hold. -/
 
 open Transaction in
 /-- The public input of root `root` to system `C`: word `j` in public word `j`. -/
@@ -95,15 +106,15 @@ open Transaction in
 def rootOf (C : ChipSystem) (pub : PublicInput C.publicWords) : Digest :=
   Vector.ofFn fun j : Fin 8 => publicWord C pub j
 
-/-- The bits of private input `id` in witness `W` of `C`: those of the vector it lives in. -/
-def privateBits (n : Nat) (C : ChipSystem) (W : R1CS.Witness C.wordLog) (id : Nat) : Bits :=
-  (built n).val (vectorBits (statement n) C W) (fun _ _ => false) (.privateInput id)
-
-/-- The private witness a satisfying witness holds. -/
-def extract (n : Nat) (C : ChipSystem) (W : R1CS.Witness C.wordLog) : PathWitness n where
-  leaf := Vector.ofFn fun k => toWord 32 (privateBits n C W k)
-  bits := Vector.ofFn fun l => privateBits n C W (8 + 9 * l + 8) 0
-  sib  := Vector.ofFn fun l => Vector.ofFn fun k => toWord 32 (privateBits n C W (8 + 9 * l + k))
+/-- The private witness that witness `W` of `C`, on public input `pub`, holds: the values of the
+program's handles. -/
+def extract (n : Nat) (C : ChipSystem) (pub : PublicInput C.publicWords)
+    (W : R1CS.Witness C.wordLog) : PathWitness n :=
+  let value := (built n).eval (vectorBits (statement n) C W) (publicBits C pub)
+  { leaf := Vector.ofFn fun k => toWord 32 (value (handles n).leaf[k])
+    bits := Vector.ofFn fun l => value ((handles n).path.getD l default).2 0
+    sib  := Vector.ofFn fun l => Vector.ofFn fun k =>
+      toWord 32 (value ((handles n).path.getD l default).1[k]) }
 
 open Transaction in
 /-- The reduction from the statement to the chip system `C`. Completeness is not covered here,
@@ -111,6 +122,6 @@ so the witness encoding is a placeholder. -/
 def reduction (n : Nat) (C : ChipSystem) : Reduction C.toSystem Digest (PathWitness n) where
   encodePublic  := encodePublic C
   encodeWitness := fun _ _ _ => 0
-  decodeWitness := fun _ W => some (extract n C W)
+  decodeWitness := fun root W => some (extract n C (encodePublic C root) W)
 
 end Examples.MerklePath
