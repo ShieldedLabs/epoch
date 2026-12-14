@@ -21,9 +21,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
      its vectors, every copy constraint holds, and each public word's bits above its value's
      width are zero (`Statement.publicInput_canonical`). `lower_sound` does the same for every
      chip, and the specifications of the statement builder's operations say what the copy
-     constraints mean: through a chip's interface (`callChip_spec`), each call's inputs equal
-     the values passed, one segment of the interface at a time, and its outputs are the
-     invocation's; and each public output is its value.
+     constraints mean: through a chip's interface (`callTyped_spec`), each call's input
+     vectors equal the values passed, one segment of the interface at a time, and its outputs
+     are the invocation's; and each public output is its value.
    - **Gadgets** (`Epoch/Proofs/Gadgets`). A Lean copy of the chip builder produces each chip's
      IR, and the chip's proof is about that program; the kernel checks once per chip that it is
      well formed, and that its interface is as calls bind it. The BLAKE3 gadgets' specifications
@@ -126,10 +126,12 @@ Lean, which are checked by compiled code, and which do not exist yet.
   `let x ← m; pure x` is elaborated as `m`, so its proof ends with `Logic.last` on `m`.
 - **Widths are types.** Chip vectors are `Vec w` and statement values are `Value w`; neither
   programs nor proofs state widths.
-- **A chip is called through its interface.** Each chip states its `Interface` in segments, as
-  its calls pass them, and checks it once with `decide +kernel`. Its call's specification then
-  reads each segment with `wordsOf_of_inputs`, `InputIs.wordOf` or `InputIs.bit`, and its outputs
-  with `wordsOf_outputsAs`, and applies the chip's theorem.
+- **A chip is called through its interface.** Each chip states its `Interface` in segments of
+  one width, and checks it once with `decide +kernel`. A gadget calls it with `callTyped`,
+  passing values typed by the segments and getting typed outputs back, so widths hold by
+  construction. Its call's specification reads each segment with `wordsOf_of_inputs`,
+  `wordOf_of_input` or `bit_of_input`, and its outputs with `wordsOf_outputs`, and applies the
+  chip's theorem.
 - **Nothing evaluates a program.** Chips, a statement's built state and its handles are
   `@[irreducible]`, each with an `_eq` lemma proved in its defining module. Proofs never use
   `rfl`, `show` or `decide` against them; the kernel evaluates each chip only for its

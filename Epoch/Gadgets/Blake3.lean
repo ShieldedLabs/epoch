@@ -199,18 +199,19 @@ def Swap.values (swap : Swap) : Value 1 × Value 1 :=
   | .wide bit => (bit, zero)
   | .narrow bit => (zero, bit)
 
-/-- The inputs of one compression call, in the chip's declaration order, one list per run of
-inputs: the chaining value, the block, the block length, the flags, and the two swap bits. -/
-def callInputs (cv : Vector (Value 32) 8) (block : Vector (Value 32) 16)
-    (blockLength flags : Value 32) (swap : Swap) : List (List LinearExpression) :=
-  [cv.toList.map (·.expr), block.toList.map (·.expr), [blockLength.expr], [flags.expr],
-    [swap.values.1.expr], [swap.values.2.expr]]
+/-- The compression chip's interface: the chaining value, the block, the block length, the
+flags and the two swap bits, then the output words. -/
+def compressionInterface : Interface where
+  inputs := [⟨32, 8, Vector.ofFn cvId⟩, ⟨32, 16, Vector.ofFn blockId⟩, ⟨32, 1, #v[blockLengthId]⟩,
+    ⟨32, 1, #v[flagsId]⟩, ⟨1, 1, #v[swapWideId]⟩, ⟨1, 1, #v[swapNarrowId]⟩]
+  outputs := [⟨32, 8, Vector.ofFn outputId⟩]
 
 /-- One compression: the chaining value from `cv` and `block`, with `swap` on the block. -/
 def compress (region : Nat) (cv : Vector (Value 32) 8) (block : Vector (Value 32) 16)
     (blockLength flags : Value 32) (swap : Swap) : StatementM (Vector (Value 32) 8) := do
-  let outputs ← call region (callInputs cv block blockLength flags swap).flatten
-  return outputsAs 32 8 outputs
+  let outputs ← callTyped region compressionInterface
+    (cv, block, #v[blockLength], #v[flags], #v[swap.values.1], #v[swap.values.2], ())
+  return outputs.1
 
 /-- The flags of block `index` of `blocks`, in keyed hashing. -/
 def blockFlags (index blocks : Nat) : Nat :=

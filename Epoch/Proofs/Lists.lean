@@ -19,21 +19,6 @@ theorem Forall₂.imp {α β : Type} {R S : α → β → Prop} (h : ∀ a b, R 
   | _, _, .nil => .nil
   | _, _, .cons hab rest => .cons (h _ _ hab) (rest.imp h)
 
-theorem Forall₂.append {α β : Type} {R : α → β → Prop} :
-    ∀ {l₁ : List α} {l₁' : List β} {l₂ : List α} {l₂' : List β},
-      Forall₂ R l₁ l₁' → Forall₂ R l₂ l₂' → Forall₂ R (l₁ ++ l₂) (l₁' ++ l₂')
-  | _, _, _, _, .nil, h => h
-  | _, _, _, _, .cons hab rest, h => .cons hab (rest.append h)
-
-theorem forall₂_cons_iff {α β : Type} {R : α → β → Prop} {a : α} {b : β} {l : List α}
-    {l' : List β} : Forall₂ R (a :: l) (b :: l') ↔ R a b ∧ Forall₂ R l l' :=
-  ⟨fun | .cons h t => ⟨h, t⟩, fun ⟨h, t⟩ => .cons h t⟩
-
-theorem Forall₂.length_eq {α β : Type} {R : α → β → Prop} :
-    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → l.length = l'.length
-  | _, _, .nil => rfl
-  | _, _, .cons _ rest => by simp [rest.length_eq]
-
 theorem Forall₂.getElem {α β : Type} {R : α → β → Prop} :
     ∀ {l : List α} {l' : List β}, Forall₂ R l l' → ∀ k (h₁ : k < l.length) (h₂ : k < l'.length),
       R l[k] l'[k]
@@ -61,20 +46,6 @@ theorem Forall₂.split {α β : Type} {R : α → β → Prop} :
   | _ :: _, _, [], _, hl, _ => absurd hl (by simp)
   | _ :: _, _, _ :: _, _, hl, .cons hab rest =>
     let ⟨h₁, h₂⟩ := rest.split (by simpa using hl); ⟨.cons hab h₁, h₂⟩
-
-theorem forall₂_map_left_iff {α β γ : Type} {R : γ → β → Prop} {f : α → γ} :
-    ∀ {l : List α} {l' : List β}, Forall₂ R (l.map f) l' ↔ Forall₂ (fun a b => R (f a) b) l l'
-  | [], [] => ⟨fun _ => .nil, fun _ => .nil⟩
-  | [], _ :: _ => ⟨fun h => (nomatch h), fun h => (nomatch h)⟩
-  | _ :: _, [] => ⟨fun h => (nomatch h), fun h => (nomatch h)⟩
-  | _ :: _, _ :: _ => by simp only [List.map_cons, forall₂_cons_iff, forall₂_map_left_iff]
-
-theorem forall₂_map_right_iff {α β γ : Type} {R : α → γ → Prop} {f : β → γ} :
-    ∀ {l : List α} {l' : List β}, Forall₂ R l (l'.map f) ↔ Forall₂ (fun a b => R a (f b)) l l'
-  | [], [] => ⟨fun _ => .nil, fun _ => .nil⟩
-  | [], _ :: _ => ⟨fun h => (nomatch h), fun h => (nomatch h)⟩
-  | _ :: _, [] => ⟨fun h => (nomatch h), fun h => (nomatch h)⟩
-  | _ :: _, _ :: _ => by simp only [List.map_cons, forall₂_cons_iff, forall₂_map_right_iff]
 
 theorem forall₂_of_mapM_eq_some {α β : Type} {f : α → Option β} :
     ∀ {l : List α} {l' : List β}, l.mapM f = some l' → Forall₂ (fun a b => f a = some b) l l'

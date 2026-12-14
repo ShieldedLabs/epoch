@@ -82,15 +82,6 @@ theorem Value.whole_expr (w : Nat) (origin : Origin) :
     (Value.whole w origin).expr = .whole w origin := by
   simp only [Value.whole]
 
-/-- `e` as a value of `w` bits, if it has `w` bits, and zero otherwise. -/
-def Value.ofExpr (w : Nat) (e : LinearExpression) : Value w :=
-  if h : e.width = w then ⟨e, h⟩ else default
-
-/-- The first `m` of a call's outputs, as values of `w` bits: what a call's typed wrapper
-returns. -/
-def outputsAs (w m : Nat) (outputs : List LinearExpression) : Vector (Value w) m :=
-  Vector.ofFn fun k => Value.ofExpr w (outputs.getD k.val default)
-
 /-- The private input this expression is, if it is exactly one, whole. -/
 def LinearExpression.asWholePrivate (e : LinearExpression) : Option Nat :=
   match e.terms with
@@ -239,6 +230,49 @@ def call (region : Nat) (inputs : List LinearExpression) : StatementM (List Line
     invocationOrder := s.invocationOrder.push (region, invocation) }
   return r.chip.outputs.map fun named =>
     LinearExpression.whole (r.chip.committedWidth named.id) (.invocation (target named.id))
+
+/-! ## Typed calls
+
+Lean's typing of `call`: a chip's interface lists its inputs and outputs in segments of one
+width, a call passes values of those widths, and gets values back. It builds what `call` does. -/
+
+/-- A run of a chip's inputs or outputs of one width: their committed vectors, in order. -/
+structure Segment where
+  width : Nat
+  count : Nat
+  ids   : Vector Nat count
+  deriving DecidableEq
+
+/-- A chip's interface: its inputs and its outputs, in declaration order, in segments. -/
+structure Interface where
+  inputs  : List Segment
+  outputs : List Segment
+  deriving DecidableEq
+
+/-- Values for segments: for each, one value of its width per committed vector. -/
+def Values : List Segment → Type
+  | [] => Unit
+  | g :: gs => Vector (Value g.width) g.count × Values gs
+
+/-- The values' expressions, in order. -/
+def Values.exprs : {segments : List Segment} → Values segments → List LinearExpression
+  | [], () => []
+  | _ :: _, (xs, rest) => xs.toList.map (·.expr) ++ rest.exprs
+
+/-- The vectors of segments in invocation `inv` of region `region`, as values. -/
+def Values.of : (segments : List Segment) → (region inv : Nat) → Values segments
+  | [], _, _ => ()
+  | g :: gs, region, inv =>
+    (Vector.ofFn fun k => Value.whole g.width (.invocation ⟨region, inv, g.ids[k]⟩),
+      Values.of gs region inv)
+
+/-- A call of region `region` through its chip's interface `I`: the outputs are the new
+invocation's output vectors. -/
+def callTyped (region : Nat) (I : Interface) (inputs : Values I.inputs) :
+    StatementM (Values I.outputs) := do
+  let invocation := ((← get).regions[region]!).invocations
+  let _ ← call region inputs.exprs
+  return Values.of I.outputs region invocation
 
 /-- Makes one value public. Returns its position among the public values. -/
 def publishOne (value : LinearExpression) : StatementM Nat := modifyGet fun s =>

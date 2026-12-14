@@ -137,46 +137,74 @@ def hex (s : String) : List Byte :=
     | _ => []
   go s.toList
 
-#guard hash (input 1025) == hex "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444"
-#guard keyedHash key (input 1025) == hex "357dc55de0c7e382c900fd6e320acc04146be01db6a8ce7210b7189bd664ea69"
+#guard hash (input 1025) ==
+    hex "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444"
+#guard keyedHash key (input 1025) ==
+    hex "357dc55de0c7e382c900fd6e320acc04146be01db6a8ce7210b7189bd664ea69"
 
-#guard hash (input 2048) == hex "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a"
-#guard keyedHash key (input 2048) == hex "879cf1fa2ea0e79126cb1063617a05b6ad9d0b696d0d757cf053439f60a99dd1"
+#guard hash (input 2048) ==
+    hex "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a"
+#guard keyedHash key (input 2048) ==
+    hex "879cf1fa2ea0e79126cb1063617a05b6ad9d0b696d0d757cf053439f60a99dd1"
 
-#guard hash (input 2049) == hex "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030"
-#guard keyedHash key (input 2049) == hex "9f29700902f7c86e514ddc4df1e3049f258b2472b6dd5267f61bf13983b78dd5"
+#guard hash (input 2049) ==
+    hex "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030"
+#guard keyedHash key (input 2049) ==
+    hex "9f29700902f7c86e514ddc4df1e3049f258b2472b6dd5267f61bf13983b78dd5"
 
-#guard hash (input 3072) == hex "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2"
-#guard keyedHash key (input 3072) == hex "044a0e7b172a312dc02a4c9a818c036ffa2776368d7f528268d2e6b5df191770"
+#guard hash (input 3072) ==
+    hex "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2"
+#guard keyedHash key (input 3072) ==
+    hex "044a0e7b172a312dc02a4c9a818c036ffa2776368d7f528268d2e6b5df191770"
 
-#guard hash (input 3073) == hex "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3"
-#guard keyedHash key (input 3073) == hex "68dede9bef00ba89e43f31a6825f4cf433389fedae75c04ee9f0cf16a427c95a"
+#guard hash (input 3073) ==
+    hex "7124b49501012f81cc7f11ca069ec9226cecb8a2c850cfe644e327d22d3e1cd3"
+#guard keyedHash key (input 3073) ==
+    hex "68dede9bef00ba89e43f31a6825f4cf433389fedae75c04ee9f0cf16a427c95a"
 
-#guard hash (input 4096) == hex "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969"
-#guard keyedHash key (input 4096) == hex "befc660aea2f1718884cd8deb9902811d332f4fc4a38cf7c7300d597a081bfc0"
+#guard hash (input 4096) ==
+    hex "015094013f57a5277b59d8475c0501042c0b642e531b0a1c8f58d2163229e969"
+#guard keyedHash key (input 4096) ==
+    hex "befc660aea2f1718884cd8deb9902811d332f4fc4a38cf7c7300d597a081bfc0"
 
-#guard hash (input 4097) == hex "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995"
-#guard keyedHash key (input 4097) == hex "00df940cd36bb9fa7cbbc3556744e0dbc8191401afe70520ba292ee3ca80abbc"
+#guard hash (input 4097) ==
+    hex "9b4052b38f1c5fc8b1f9ff7ac7b27cd242487b3d890d15c96a1c25b8aa0fb995"
+#guard keyedHash key (input 4097) ==
+    hex "00df940cd36bb9fa7cbbc3556744e0dbc8191401afe70520ba292ee3ca80abbc"
 
-#guard hash (input 5120) == hex "9cadc15fed8b5d854562b26a9536d9707cadeda9b143978f319ab34230535833"
-#guard keyedHash key (input 5120) == hex "2c493e48e9b9bf31e0553a22b23503c0a3388f035cece68eb438d22fa1943e20"
+#guard hash (input 5120) ==
+    hex "9cadc15fed8b5d854562b26a9536d9707cadeda9b143978f319ab34230535833"
+#guard keyedHash key (input 5120) ==
+    hex "2c493e48e9b9bf31e0553a22b23503c0a3388f035cece68eb438d22fa1943e20"
 
-#guard hash (input 5121) == hex "628bd2cb2004694adaab7bbd778a25df25c47b9d4155a55f8fbd79f2fe154cff"
-#guard keyedHash key (input 5121) == hex "6ccf1c34753e7a044db80798ecd0782a8f76f33563accaddbfbb2e0ea4b2d024"
+#guard hash (input 5121) ==
+    hex "628bd2cb2004694adaab7bbd778a25df25c47b9d4155a55f8fbd79f2fe154cff"
+#guard keyedHash key (input 5121) ==
+    hex "6ccf1c34753e7a044db80798ecd0782a8f76f33563accaddbfbb2e0ea4b2d024"
 
-#guard hash (input 8192) == hex "aae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a63"
-#guard keyedHash key (input 8192) == hex "dc9637c8845a770b4cbf76b8daec0eebf7dc2eac11498517f08d44c8fc00d58a"
+#guard hash (input 8192) ==
+    hex "aae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a63"
+#guard keyedHash key (input 8192) ==
+    hex "dc9637c8845a770b4cbf76b8daec0eebf7dc2eac11498517f08d44c8fc00d58a"
 
-#guard hash (input 8193) == hex "bab6c09cb8ce8cf459261398d2e7aef35700bf488116ceb94a36d0f5f1b7bc3b"
-#guard keyedHash key (input 8193) == hex "954a2a75420c8d6547e3ba5b98d963e6fa6491addc8c023189cc519821b4a1f5"
+#guard hash (input 8193) ==
+    hex "bab6c09cb8ce8cf459261398d2e7aef35700bf488116ceb94a36d0f5f1b7bc3b"
+#guard keyedHash key (input 8193) ==
+    hex "954a2a75420c8d6547e3ba5b98d963e6fa6491addc8c023189cc519821b4a1f5"
 
-#guard hash (input 16384) == hex "f875d6646de28985646f34ee13be9a576fd515f76b5b0a26bb324735041ddde4"
-#guard keyedHash key (input 16384) == hex "9e9fc4eb7cf081ea7c47d1807790ed211bfec56aa25bb7037784c13c4b707b0d"
+#guard hash (input 16384) ==
+    hex "f875d6646de28985646f34ee13be9a576fd515f76b5b0a26bb324735041ddde4"
+#guard keyedHash key (input 16384) ==
+    hex "9e9fc4eb7cf081ea7c47d1807790ed211bfec56aa25bb7037784c13c4b707b0d"
 
-#guard hash (input 31744) == hex "62b6960e1a44bcc1eb1a611a8d6235b6b4b78f32e7abc4fb4c6cdcce94895c47"
-#guard keyedHash key (input 31744) == hex "efa53b389ab67c593dba624d898d0f7353ab99e4ac9d42302ee64cbf9939a419"
+#guard hash (input 31744) ==
+    hex "62b6960e1a44bcc1eb1a611a8d6235b6b4b78f32e7abc4fb4c6cdcce94895c47"
+#guard keyedHash key (input 31744) ==
+    hex "efa53b389ab67c593dba624d898d0f7353ab99e4ac9d42302ee64cbf9939a419"
 
-#guard hash (input 102400) == hex "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085"
-#guard keyedHash key (input 102400) == hex "1c35d1a5811083fd7119f5d5d1ba027b4d01c0c6c49fb6ff2cf75393ea5db4a7"
+#guard hash (input 102400) ==
+    hex "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085"
+#guard keyedHash key (input 102400) ==
+    hex "1c35d1a5811083fd7119f5d5d1ba027b4d01c0c6c49fb6ff2cf75393ea5db4a7"
 
 end Blake3.Vectors

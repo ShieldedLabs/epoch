@@ -438,13 +438,7 @@ theorem keyedNode_eq (key left right : Vector (BitVec 32) 8) :
 
 /-! ## In a statement -/
 
-/-- The compression chip's interface, in segments as `callInputs` passes them. -/
-def compressionInterface : Interface where
-  inputs := [⟨32, List.ofFn cvId⟩, ⟨32, List.ofFn blockId⟩, ⟨32, [blockLengthId]⟩,
-    ⟨32, [flagsId]⟩, ⟨1, [swapWideId]⟩, ⟨1, [swapNarrowId]⟩]
-  outputs := [⟨32, List.ofFn outputId⟩]
-
-/-- It is the chip's interface: one kernel pass over the chip. -/
+/-- The compression chip's interface is its chip's: one kernel pass over the chip. -/
 theorem compression_interface : compressionInterface.Of compressionChip := by decide +kernel
 
 /-- What the BLAKE3 gadgets keep: the compression region is `region`, and the public values,
@@ -470,17 +464,15 @@ theorem compress_spec (region : Nat) (P : Array Nat) (cv : Vector (Value 32) 8)
           0 (wordOf F e bl) (wordOf F e fl)) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold compress
-  refine Logic.step (callChip_spec _ region compressionChip compressionInterface
-    compression_interface _ (fun _ h => h.1) (.cons (widths_of_values cv _)
-      (.cons (widths_of_values block _) (.cons (widths_of_value bl _) (.cons (widths_of_value fl _)
-        (.cons (widths_of_value _ _) (.cons (widths_of_value _ _) .nil))))))) wf hF
-    fun outs t wf g ⟨hp, _, _, _⟩ => ?_
-  refine Logic.done wf (hF.grow g hp) fun F e _ _ ⟨inv, houts, hholds, hinputs⟩ => ?_
-  simp only [compressionInterface, callInputs, forall₂_cons_iff] at hinputs
-  obtain ⟨hcv, hblock, ⟨hbl, _⟩, ⟨hfl, _⟩, ⟨hwide, _⟩, ⟨hnarrow, _⟩, _⟩ := hinputs
-  rw [houts, wordsOf_outputsAs _ _ outputId rfl, wordsOf_of_inputs _ _ (by decide) hcv,
-    wordsOf_of_inputs _ _ (by decide) hblock, hbl.wordOf (by decide), hfl.wordOf (by decide),
-    hwide.bit, hnarrow.bit]
+  refine Logic.step (callTyped_spec _ region compressionChip compressionInterface
+    compression_interface _ fun _ h => h.1) wf hF fun outs t wf g ⟨hp, _, _⟩ => ?_
+  refine Logic.done wf (hF.grow g hp)
+    fun F e _ _ ⟨inv, houts, hholds, hcv, hblock, hbl, hfl, hwide, hnarrow, _⟩ => ?_
+  rw [houts]
+  dsimp only [compressionInterface, Values.of]
+  rw [wordsOf_outputs, wordsOf_of_inputs (by decide) hcv, wordsOf_of_inputs (by decide) hblock,
+    wordOf_of_input (by decide) hbl, wordOf_of_input (by decide) hfl, bit_of_input hwide,
+    bit_of_input hnarrow]
   exact compression_sound (fun id => e.vec ⟨region, inv, id⟩) hholds
 
 /-! ## Hashing, in a statement -/
@@ -538,7 +530,8 @@ theorem blockValues_halves (x y : Vector (Value 32) 8) (j : Nat) (hj : j < 16) :
     simp [show j - 8 < 8 from by omega]
 
 /-- The words of the block of two 8-word halves. -/
-theorem wordsOf_blockValues_halves (F : StatementBuilder) (e : Assignment) (x y : Vector (Value 32) 8) :
+theorem wordsOf_blockValues_halves (F : StatementBuilder) (e : Assignment)
+    (x y : Vector (Value 32) 8) :
     wordsOf F e (blockValues (x.toList ++ y.toList) 0) =
       Vector.ofFn fun j : Fin 16 => if h : j.val < 8 then (wordsOf F e x)[j.val]
         else (wordsOf F e y)[j.val - 8] := by
