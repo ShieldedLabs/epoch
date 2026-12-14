@@ -1,5 +1,6 @@
 import Epoch.Arithmetization.Lowering
 import Epoch.Proofs.R1CS
+import Epoch.Proofs.Arithmetization.Statement
 
 /-!
 # Soundness of lowering
@@ -297,5 +298,456 @@ theorem lower_io_getLsbD (chip : Chip) (name : String) (ports : List PortSpec)
   split
   · rename_i h; simp [Form.eval, h, Chip.decode, Nat.add_assoc]
   · rename_i h; simp [Form.eval, Form.zero, h]
+
+/-! ## Statements: list facts -/
+
+/-- `R` relates the lists element by element. -/
+inductive Forall₂ {α β : Type} (R : α → β → Prop) : List α → List β → Prop
+  | nil : Forall₂ R [] []
+  | cons {a : α} {b : β} {l : List α} {l' : List β} : R a b → Forall₂ R l l' →
+      Forall₂ R (a :: l) (b :: l')
+
+theorem Forall₂.imp {α β : Type} {R S : α → β → Prop} (h : ∀ a b, R a b → S a b) :
+    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → Forall₂ S l l'
+  | _, _, .nil => .nil
+  | _, _, .cons hab rest => .cons (h _ _ hab) (rest.imp h)
+
+theorem Forall₂.append {α β : Type} {R : α → β → Prop} :
+    ∀ {l₁ : List α} {l₁' : List β} {l₂ : List α} {l₂' : List β},
+      Forall₂ R l₁ l₁' → Forall₂ R l₂ l₂' → Forall₂ R (l₁ ++ l₂) (l₁' ++ l₂')
+  | _, _, _, _, .nil, h => h
+  | _, _, _, _, .cons hab rest, h => .cons hab (rest.append h)
+
+theorem forall₂_of_mapM_eq_some {α β : Type} {f : α → Option β} :
+    ∀ {l : List α} {l' : List β}, l.mapM f = some l' → Forall₂ (fun a b => f a = some b) l l'
+  | [], l', h => by simp at h; subst h; exact .nil
+  | a :: l, l', h => by
+    rw [List.mapM_cons] at h
+    cases ha : f a with
+    | none => simp [ha] at h
+    | some b =>
+      cases hl : l.mapM f with
+      | none => simp [ha, hl] at h
+      | some bs =>
+        simp [ha, hl] at h; subst h
+        exact .cons ha (forall₂_of_mapM_eq_some hl)
+
+theorem exists_of_forall₂_mem {α β : Type} {R : α → β → Prop} :
+    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → ∀ {a}, a ∈ l → ∃ b ∈ l', R a b
+  | _, _, .nil, _, h => by simp at h
+  | _, _, .cons hab rest, a, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · exact ⟨_, List.mem_cons_self, hab⟩
+    · obtain ⟨b, hb, hr⟩ := exists_of_forall₂_mem rest h
+      exact ⟨b, List.mem_cons_of_mem _ hb, hr⟩
+
+theorem map_eq_of_forall₂ {α β γ : Type} {R : α → β → Prop} {f : α → γ} {g : β → γ}
+    (hfg : ∀ a b, R a b → f a = g b) :
+    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → l.map f = l'.map g
+  | _, _, .nil => rfl
+  | _, _, .cons hab rest => by simp [hfg _ _ hab, map_eq_of_forall₂ hfg rest]
+
+/-- The XOR of `f` over `l`, folded from `init`. -/
+theorem foldl_xor_eq_xorList {α : Type} (f : α → Bool) :
+    ∀ (l : List α) (init : Bool),
+      l.foldl (fun acc a => acc ^^ f a) init = (init ^^ xorList (l.map f))
+  | [], init => by simp
+  | a :: l, init => by rw [List.foldl_cons, foldl_xor_eq_xorList f l]; simp
+
+/-! ## Statements: ports -/
+
+/-- Each region's ports in `P` start each region's ports in `P'`. -/
+def PortsGrow (P P' : Array (List PortSpec)) : Prop :=
+  P.size = P'.size ∧ ∀ r : Nat, P[r]! <+: P'[r]!
+
+theorem PortsGrow.refl (P : Array (List PortSpec)) : PortsGrow P P :=
+  ⟨rfl, fun _ => List.prefix_refl _⟩
+
+theorem PortsGrow.trans {P P' P'' : Array (List PortSpec)} (h₁ : PortsGrow P P')
+    (h₂ : PortsGrow P' P'') : PortsGrow P P'' :=
+  ⟨h₁.1.trans h₂.1, fun r => (h₁.2 r).trans (h₂.2 r)⟩
+
+theorem portIndex_spec (ports : List PortSpec) (port : PortSpec) :
+    ports <+: (portIndex ports port).1 ∧
+      (portIndex ports port).1[(portIndex ports port).2]? = some port := by
+  unfold portIndex
+  split
+  · rename_i i h
+    refine ⟨List.prefix_refl _, ?_⟩
+    obtain ⟨hi, heq, -⟩ := List.findIdx?_eq_some_iff_getElem.mp h
+    simp only at heq ⊢
+    rw [List.getElem?_eq_getElem hi]
+    simpa using heq
+  · exact ⟨List.prefix_append _ _, by simp⟩
+
+/-- What a port reference of placement `p` must say, against the final ports `P`: its region and
+invocation are `p`'s, and in a region of `P`, its port is `p`'s. -/
+def RefOf (P : Array (List PortSpec)) (p : Placement InvocationVector) (ref : Nat × Nat × Nat) :
+    Prop :=
+  ref.1 = p.source.region ∧ ref.2.1 = p.source.invocation ∧
+    (p.source.region < P.size → P[p.source.region]![ref.2.2]? = some p.port)
+
+theorem getElem?_of_prefix {α : Type} {l l' : List α} (h : l <+: l') {i : Nat} {x : α}
+    (hx : l[i]? = some x) : l'[i]? = some x := by
+  obtain ⟨t, rfl⟩ := h
+  rcases Nat.lt_or_ge i l.length with hlt | hge
+  · rw [List.getElem?_append_left hlt, hx]
+  · rw [List.getElem?_eq_none hge] at hx; contradiction
+
+theorem RefOf.grow {P P' : Array (List PortSpec)} (h : PortsGrow P P')
+    {p : Placement InvocationVector} {ref : Nat × Nat × Nat} (hr : RefOf P p ref) :
+    RefOf P' p ref := by
+  refine ⟨hr.1, hr.2.1, fun hlt => ?_⟩
+  exact getElem?_of_prefix (h.2 _) (hr.2.2 (h.1 ▸ hlt))
+
+theorem portStep_spec (acc : Array (List PortSpec) × List (Nat × Nat × Nat))
+    (p : Placement InvocationVector) :
+    PortsGrow acc.1 (portStep acc p).1 ∧
+      ∃ ref, (portStep acc p).2 = ref :: acc.2 ∧ RefOf (portStep acc p).1 p ref := by
+  obtain ⟨hpre, hget⟩ := portIndex_spec acc.1[p.source.region]! p.port
+  simp only [portStep]
+  refine ⟨⟨by simp, fun r => ?_⟩, _, rfl, rfl, rfl, fun hlt => ?_⟩
+  · by_cases hlt : p.source.region < acc.1.size
+    · by_cases hr : p.source.region = r
+      · subst hr; rw [Array.getElem!_set!_self _ _ _ hlt]; exact hpre
+      · rw [Array.getElem!_set!_ne _ _ _ _ hr]; exact List.prefix_refl _
+    · have : acc.1.set! p.source.region (portIndex acc.1[p.source.region]! p.port).1 = acc.1 := by
+        simp [Array.setIfInBounds, hlt]
+      rw [this]; exact List.prefix_refl _
+  · simp only [Array.size_set!] at hlt
+    rw [Array.getElem!_set!_self _ _ _ hlt]; exact hget
+
+theorem foldl_portStep (ps : List (Placement InvocationVector)) :
+    ∀ (acc : Array (List PortSpec) × List (Nat × Nat × Nat)),
+      PortsGrow acc.1 (ps.foldl portStep acc).1 ∧
+        ∃ refs, (ps.foldl portStep acc).2 = refs.reverse ++ acc.2 ∧
+          Forall₂ (RefOf (ps.foldl portStep acc).1) ps refs := by
+  induction ps with
+  | nil => intro acc; exact ⟨PortsGrow.refl _, [], by simp, .nil⟩
+  | cons p ps ih =>
+    intro acc
+    obtain ⟨hg, ref, h2, href⟩ := portStep_spec acc p
+    obtain ⟨hg', refs, h2', hrefs⟩ := ih (portStep acc p)
+    refine ⟨hg.trans hg', ref :: refs, ?_, .cons (href.grow hg') hrefs⟩
+    simp only [List.foldl_cons, h2', h2, List.reverse_cons, List.append_assoc]
+    rfl
+
+/-- What the check of copy constraint `c` must say, against the final ports `P`. -/
+def CheckOf (P : Array (List PortSpec)) (c : CopyConstraint) (raw : RawCheck) : Prop :=
+  raw.publicBits = c.publicBits ∧ raw.constant = c.constant ∧
+    Forall₂ (RefOf P) c.committed raw.ports
+
+theorem foldl_checkStep (cs : List CopyConstraint) :
+    ∀ (acc : Array (List PortSpec) × List RawCheck),
+      PortsGrow acc.1 (cs.foldl checkStep acc).1 ∧
+        ∃ raws, (cs.foldl checkStep acc).2 = raws.reverse ++ acc.2 ∧
+          Forall₂ (CheckOf (cs.foldl checkStep acc).1) cs raws := by
+  induction cs with
+  | nil => intro acc; exact ⟨PortsGrow.refl _, [], by simp, .nil⟩
+  | cons c cs ih =>
+    intro acc
+    obtain ⟨hg, refs, h2, hrefs⟩ := foldl_portStep c.committed (acc.1, [])
+    have hstep : checkStep acc c =
+        ((c.committed.foldl portStep (acc.1, [])).1,
+         ⟨refs, c.publicBits, c.constant⟩ :: acc.2) := by
+      simp only [checkStep, h2, List.append_nil, List.reverse_reverse]
+    obtain ⟨hg', raws, h2', hraws⟩ := ih (checkStep acc c)
+    rw [hstep] at hg' h2' hraws
+    rw [List.foldl_cons, hstep]
+    refine ⟨hg.trans hg', ⟨refs, c.publicBits, c.constant⟩ :: raws, ?_, .cons ?_ hraws⟩
+    · rw [h2']; simp
+    · exact ⟨rfl, rfl, hrefs.imp fun _ _ h => h.grow hg'⟩
+
+theorem assignPorts_spec (n : Nat) (cs : List CopyConstraint) :
+    (assignPorts n cs).1.size = n ∧
+      Forall₂ (CheckOf (assignPorts n cs).1) cs (assignPorts n cs).2 := by
+  obtain ⟨hg, raws, h2, hraws⟩ := foldl_checkStep cs (Array.replicate n [], [])
+  simp only [assignPorts]
+  refine ⟨by rw [← hg.1]; simp, ?_⟩
+  rw [h2]; simpa using hraws
+
+/-! ## Statements: what an I/O check reads -/
+
+theorem toIOCheck?_spec {pubWords : Nat} {regions : Array R1CS.Region} {c : RawCheck}
+    {ch : IOCheck pubWords regions} (h : c.toIOCheck? pubWords regions = some ch) :
+    ∃ ports bits, c.ports.mapM (portRef? regions) = some ports ∧
+      c.publicBits.mapM (publicRef? pubWords) = some bits ∧
+      ch = { chipPorts := ports.toArray, pub := publicOperand bits c.constant } := by
+  unfold RawCheck.toIOCheck? at h
+  cases hp : c.ports.mapM (portRef? regions) with
+  | none => simp [hp] at h
+  | some ports =>
+    cases hb : c.publicBits.mapM (publicRef? pubWords) with
+    | none => simp [hp, hb] at h
+    | some bits =>
+      simp only [hp, hb] at h
+      exact ⟨ports, bits, rfl, rfl, Option.some.inj (h.symm.trans rfl)⟩
+
+theorem portRef?_spec {regions : Array R1CS.Region} {raw : Nat × Nat × Nat}
+    {ref : ChipIORef regions} (h : portRef? regions raw = some ref) :
+    ref.region.val = raw.1 ∧ ref.inv.val = raw.2.1 ∧ ref.port.val = raw.2.2 := by
+  obtain ⟨r, inv, p⟩ := raw
+  unfold portRef? at h
+  dsimp only at h
+  by_cases hr : r < regions.size
+  · simp only [hr, ↓reduceDIte] at h
+    by_cases hi : inv < regions[r].invocations
+    · simp only [hi, ↓reduceDIte] at h
+      by_cases hp : p < regions[r].chip.numIO
+      · simp only [hp, ↓reduceDIte] at h; cases h; exact ⟨rfl, rfl, rfl⟩
+      · simp [hp] at h
+    · simp [hi] at h
+  · simp [hr] at h
+
+theorem publicRef?_spec {pubWords : Nat} {raw : Nat × Nat × Nat}
+    {out : Nat × LocalBitRef pubWords} (h : publicRef? pubWords raw = some out) :
+    out.1 = raw.1 ∧ out.2.word.val = raw.2.1 ∧ out.2.bit.val = raw.2.2 := by
+  obtain ⟨lane, word, bit⟩ := raw
+  unfold publicRef? at h
+  dsimp only at h
+  by_cases hw : word < pubWords ∧ bit < 64
+  · simp only [hw, and_self, ↓reduceDIte] at h; cases h; exact ⟨rfl, rfl, rfl⟩
+  · simp only [hw, ↓reduceDIte] at h; contradiction
+
+theorem foldl_filterMap_lane {pubWords : Nat} (f : LocalBitRef pubWords → Bool) (row : Nat) :
+    ∀ (bits : List (Nat × LocalBitRef pubWords)) (init : Bool),
+      (bits.filterMap fun (lane, ref) => if lane = row then some ref else none).foldl
+          (fun acc r => acc ^^ f r) init =
+        (init ^^ xorList (bits.map fun (lane, ref) => decide (lane = row) && f ref))
+  | [], init => by simp
+  | (lane, ref) :: bits, init => by
+    by_cases h : lane = row
+    · simp only [List.filterMap_cons, h, ↓reduceIte, List.foldl_cons,
+        foldl_filterMap_lane f row bits, List.map_cons, xorList_cons, decide_true, Bool.true_and]
+      simp
+    · simp only [List.filterMap_cons, h, ↓reduceIte, foldl_filterMap_lane f row bits,
+        List.map_cons, xorList_cons, decide_false, Bool.false_and, Bool.false_xor]
+
+/-- Bit `row` of a public operand: its bits on that lane, and its constant's bit. -/
+theorem publicOperand_getLsbD {pubWords : Nat} (pub : PublicInput pubWords)
+    (bits : List (Nat × LocalBitRef pubWords)) (constant : Nat) {row : Nat} (h64 : row < 64) :
+    (evalLocalOperand pub (publicOperand bits constant)).getLsbD row =
+      (xorList (bits.map fun (lane, ref) => decide (lane = row) && (pub ref.word).getLsbD ref.bit)
+        ^^ constant.testBit row) := by
+  simp only [evalLocalOperand, publicOperand, BitVec.getLsbD_xor]
+  rw [getLsbD_pack64 _ ⟨row, h64⟩]
+  simp only [Array.getElem_ofFn, List.foldl_toArray']
+  rw [foldl_filterMap_lane, BitVec.getLsbD_ofNat]
+  simp [h64]
+
+/-- Bit `row` of an I/O check: its public operand's, XOR its ports'. -/
+theorem evalIOCheck_getLsbD (C : ChipSystem) (pub : PublicInput C.publicWords)
+    (W : Witness C.wordLog) (ch : IOCheck C.publicWords C.regions) (row : Nat) :
+    (C.evalIOCheck pub W ch).getLsbD row =
+      ((evalLocalOperand pub ch.pub).getLsbD row ^^
+        xorList (ch.chipPorts.toList.map fun ref => (C.evalPort W ref).getLsbD row)) := by
+  unfold ChipSystem.evalIOCheck
+  rw [← Array.foldl_toList]
+  generalize evalLocalOperand pub ch.pub = init
+  induction ch.chipPorts.toList generalizing init with
+  | nil => simp
+  | cons ref refs ih => rw [List.foldl_cons, ih]; simp
+
+/-- The public bits a list of placements places, read at `row`, are their XOR. -/
+theorem xorList_publicBits (val : Nat → Bits) (row : Nat) :
+    ∀ (publics : List (Placement Nat)),
+      xorList ((publics.flatMap fun p =>
+          (List.range p.length).map fun t => (p.destinationLow + t, p.source, p.sourceLow + t)).map
+        fun (lane, word, bit) => decide (lane = row) && val word bit) =
+        termsAt val publics row
+  | [] => rfl
+  | p :: ps => by
+    rw [List.flatMap_cons, List.map_append, xorList_append, xorList_publicBits val row ps,
+      termsAt_cons, List.map_map]
+    congr 1
+    rw [show ((fun (x : Nat × Nat × Nat) => decide (x.1 = row) && val x.2.1 x.2.2) ∘
+        fun t => (p.destinationLow + t, p.source, p.sourceLow + t)) =
+        fun t => decide (p.destinationLow + t = row) && val p.source (p.sourceLow + t) from rfl,
+      xorList_range]
+    rfl
+
+/-! ## Statements: soundness of lowering -/
+
+theorem Forall₂.compose {α β γ : Type} {R : α → β → Prop} {S : β → γ → Prop} :
+    ∀ {l₁ : List α} {l₂ : List β} {l₃ : List γ}, Forall₂ R l₁ l₂ → Forall₂ S l₂ l₃ →
+      Forall₂ (fun a c => ∃ b, R a b ∧ S b c) l₁ l₃
+  | _, _, _, .nil, .nil => .nil
+  | _, _, _, .cons hab rest, .cons hbc rest' => .cons ⟨_, hab, hbc⟩ (rest.compose rest')
+
+/-- The bits of invocation vector `v` that witness `W` of `C` holds, read with the layout of
+`S`'s chip; zero if `C` has no such invocation. -/
+def vectorBits (S : Statement) (C : ChipSystem) (W : Witness C.wordLog) (v : InvocationVector) :
+    Bits :=
+  if h : v.region < C.regions.size then
+    if hi : v.invocation < C.regions[v.region].invocations then
+      (S.regions[v.region]!).chip.decode (C.sliceWitness W ⟨v.region, h⟩ ⟨v.invocation, hi⟩)
+        v.committed
+    else fun _ => false
+  else fun _ => false
+
+/-- The bits of public value `id`, or zero if there is no such public word. -/
+def publicBits (C : ChipSystem) (pub : PublicInput C.publicWords) (id : Nat) : Bits :=
+  if h : id < C.publicWords then fun i => (pub ⟨id, h⟩).getLsbD i else fun _ => false
+
+theorem size_chipRegions (S : Statement) : S.chipRegions.size = S.regions.size := by
+  simp [Statement.chipRegions]
+
+theorem chipRegions_chip (S : Statement) (r : Nat) (h : r < S.chipRegions.size) :
+    S.chipRegions[r].chip = (S.regions[r]!).chip.lower (S.regions[r]!).name S.ports[r]! := by
+  have h' : r < S.regions.size := by rwa [size_chipRegions] at h
+  simp [Statement.chipRegions, getElem!_pos S.regions r h']
+
+theorem chipRegions_invocations (S : Statement) (r : Nat) (h : r < S.chipRegions.size) :
+    S.chipRegions[r].invocations = (S.regions[r]!).invocations := by
+  have h' : r < S.regions.size := by rwa [size_chipRegions] at h
+  simp [Statement.chipRegions, getElem!_pos S.regions r h']
+
+/-- `lower_io_getLsbD`, for a chip known to be a lowered one. -/
+theorem io_getLsbD_of_eq {R : R1CS.Chip} {chip : Chip} {name : String} {ports : List PortSpec}
+    (hR : R = chip.lower name ports) (w : Fin (2 ^ R.wordLog) → Word) (p : Fin R.numIO)
+    {port : PortSpec} (hp : ports[p.val]? = some port) {k : Nat} (hk : k < 64) :
+    (evalLocalOperand w (R.io p)).getLsbD k =
+      (decide (port.lane ≤ k ∧ k < port.lane + port.length) &&
+        chip.decode w port.id (port.low + (k - port.lane))) := by
+  subst hR
+  obtain ⟨pv, hpv⟩ := p
+  have hlt : pv < ports.length := hpv
+  rw [List.getElem?_eq_getElem hlt, Option.some.injEq] at hp
+  have h := lower_io_getLsbD chip name ports w ⟨pv, hlt⟩ hk
+  simp only [Fin.getElem_fin, hp] at h
+  exact h
+
+/-- `lower_sound`, for a chip known to be a lowered one. -/
+theorem holds_of_eq {R : R1CS.Chip} {chip : Chip} {name : String} {ports : List PortSpec}
+    (hR : R = chip.lower name ports) (hfit : chip.RowsFit = true) (w : Fin (2 ^ R.wordLog) → Word)
+    (h : R.GatesHold w) : chip.Holds (chip.decode w) := by
+  subst hR; exact lower_sound chip name ports hfit w h
+
+/-- **Lowering a statement is sound.** If the chip system a statement lowers to is satisfied,
+every invocation's chip constraints hold on its vectors, every copy constraint holds, and each
+public word's bits above its value's width are zero. -/
+theorem Statement.lower_sound (S : Statement) {C : ChipSystem} (hC : S.lower = some C)
+    (pub : PublicInput C.publicWords) (W : Witness C.wordLog) (hsat : C.Satisfies pub W) :
+    (∀ r inv, r < S.regions.size → inv < (S.regions[r]!).invocations →
+      (S.regions[r]!).chip.Holds fun id => vectorBits S C W ⟨r, inv, id⟩) ∧
+    (∀ c ∈ S.copyConstraints, c.Holds (vectorBits S C W) (publicBits C pub)) ∧
+    (∀ j, j < S.publicWidths.size → ∀ i, S.publicWidths[j]! ≤ i → i < 64 →
+      publicBits C pub j i = false) := by
+  unfold Statement.lower at hC
+  by_cases hfit : S.regions.all (·.chip.RowsFit) = true
+  case neg => simp [hfit] at hC
+  simp only [hfit, ↓reduceIte] at hC
+  cases hl : S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) with
+  | none => simp [hl] at hC
+  | some l =>
+  simp only [hl] at hC
+  unfold checkedSystem at hC
+  split at hC
+  case isFalse => contradiction
+  cases hC
+  obtain ⟨hchips, hchecks⟩ := (ChipSystem.satisfies_iff _ pub W).mp hsat
+  have hlist := forall₂_of_mapM_eq_some hl
+  refine ⟨?_, ?_, ?_⟩
+  · -- Every invocation's constraints hold.
+    intro r inv hr hinv
+    have hr' : r < S.chipRegions.size := by rwa [size_chipRegions]
+    have hi' : inv < S.chipRegions[r].invocations := by rwa [chipRegions_invocations]
+    have hrows : (S.regions[r]!).chip.RowsFit = true := by
+      rw [getElem!_pos S.regions r hr]
+      exact (Array.all_eq_true.mp hfit) r hr
+    have h := holds_of_eq (chipRegions_chip S r hr') hrows _ (hchips ⟨r, hr'⟩ ⟨inv, hi'⟩)
+    have hv : (fun id => vectorBits S _ W ⟨r, inv, id⟩) =
+        (S.regions[r]!).chip.decode (ChipSystem.sliceWitness _ W ⟨r, hr'⟩ ⟨inv, hi'⟩) := by
+      funext id; simp only [vectorBits, hr', hi', ↓reduceDIte]
+    rw [hv]; exact h
+  · -- Every copy constraint holds: its check is zero.
+    intro c hc row h64
+    obtain ⟨hPsize, hF⟩ := assignPorts_spec S.regions.size S.copyConstraints
+    obtain ⟨raw, hraw, hpubBits, hconst, hrefs⟩ := exists_of_forall₂_mem hF hc
+    obtain ⟨ch, hch, hto⟩ :=
+      exists_of_forall₂_mem hlist (List.mem_append_left _ hraw : raw ∈ S.rawChecks)
+    obtain ⟨ports, bits, hports, hbits, rfl⟩ := toIOCheck?_spec hto
+    have hz : BitVec.getLsbD _ row = BitVec.getLsbD 0#64 row :=
+      congrArg (BitVec.getLsbD · row) (hchecks _ hch)
+    rw [evalIOCheck_getLsbD _ pub W _ row, BitVec.getLsbD_zero] at hz
+    have hop := publicOperand_getLsbD pub bits raw.constant h64
+    rw [hop] at hz
+    -- The public bits are the public placements.
+    have hpub : xorList (bits.map fun (lane, ref) => decide (lane = row) &&
+        (pub ref.word).getLsbD ref.bit) = termsAt (publicBits _ pub) c.publics row := by
+      rw [← map_eq_of_forall₂ (f := fun (x : Nat × Nat × Nat) =>
+          decide (x.1 = row) && publicBits _ pub x.2.1 x.2.2) ?_
+          (forall₂_of_mapM_eq_some hbits), hpubBits]
+      · exact xorList_publicBits _ row c.publics
+      · intro a b hab
+        obtain ⟨h1, h2, h3⟩ := publicRef?_spec hab
+        obtain ⟨lane, ⟨word, hword⟩, bit⟩ := b
+        obtain ⟨lane', word', bit'⟩ := a
+        simp only at h1 h2 h3
+        subst h1 h2 h3
+        simp [publicBits, hword]
+    -- The ports are the committed placements.
+    have hport : xorList (ports.toArray.toList.map fun ref =>
+        (ChipSystem.evalPort _ W ref).getLsbD row) =
+        termsAt (vectorBits S _ W) c.committed row := by
+      rw [List.toList_toArray, termsAt]
+      refine congrArg xorList (map_eq_of_forall₂ ?_ (hrefs.compose
+        (forall₂_of_mapM_eq_some hports))).symm
+      intro p ref ⟨rawRef, ⟨h1, h2, h3⟩, href⟩
+      obtain ⟨g1, g2, g3⟩ := portRef?_spec href
+      obtain ⟨⟨r, hr⟩, ⟨inv, hi⟩, ⟨port, hport⟩⟩ := ref
+      obtain ⟨rr, ri, rp⟩ := rawRef
+      obtain ⟨⟨sr, si, committed⟩, sl, dl, len⟩ := p
+      simp only at g1 g2 g3 h1 h2 h3
+      subst g1 g2 g3 h1 h2
+      have hp := h3 (by rw [hPsize, ← size_chipRegions]; exact hr)
+      have hio := io_getLsbD_of_eq (chipRegions_chip S r hr)
+        (ChipSystem.sliceWitness _ W ⟨r, hr⟩ ⟨inv, hi⟩) ⟨port, hport⟩ hp h64
+      have hi' : inv < S.chipRegions[r].invocations := hi
+      simp only [Placement.bitAt, vectorBits]
+      rw [dite_eq_left hr, dite_eq_left hi']
+      exact hio.symm
+    rw [hpub, hport, hconst] at hz
+    revert hz
+    cases termsAt (vectorBits S _ W) c.committed row <;>
+      cases termsAt (publicBits _ pub) c.publics row <;> cases c.constant.testBit row <;> simp
+  · -- Each public word's bits above its value's width are zero: its pin check is zero.
+    intro j hj i hlo hhi
+    have hw : S.publicWidths[j]! < 64 := by omega
+    have hmem : (⟨[], (List.range (64 - S.publicWidths[j]!)).map fun t =>
+        (S.publicWidths[j]! + t, j, S.publicWidths[j]! + t), 0⟩ : RawCheck) ∈ S.rawChecks := by
+      refine List.mem_append_right _ ?_
+      simp only [pinChecks]
+      refine List.mem_filterMap.mpr ⟨(S.publicWidths[j]!, j), ?_, by simp [hw]⟩
+      rw [List.mem_zipIdx_iff_getElem?]
+      simp [hj]
+    obtain ⟨ch, hch, hto⟩ := exists_of_forall₂_mem hlist hmem
+    obtain ⟨ports, bits, hports, hbits, rfl⟩ := toIOCheck?_spec hto
+    simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hports
+    subst hports
+    have hz : BitVec.getLsbD _ i = BitVec.getLsbD 0#64 i :=
+      congrArg (BitVec.getLsbD · i) (hchecks _ hch)
+    rw [evalIOCheck_getLsbD _ pub W _ i, BitVec.getLsbD_zero] at hz
+    have hop := publicOperand_getLsbD pub bits 0 hhi
+    rw [hop] at hz
+    rw [← map_eq_of_forall₂ (f := fun (x : Nat × Nat × Nat) =>
+        decide (x.1 = i) && publicBits _ pub x.2.1 x.2.2) ?_ (forall₂_of_mapM_eq_some hbits)] at hz
+    · simp only [List.map_map] at hz
+      rw [show ((fun (x : Nat × Nat × Nat) => decide (x.1 = i) && publicBits _ pub x.2.1 x.2.2) ∘
+          fun t => (S.publicWidths[j]! + t, j, S.publicWidths[j]! + t)) =
+          fun t => decide (S.publicWidths[j]! + t = i) &&
+            publicBits _ pub j (S.publicWidths[j]! + t) from rfl, xorList_range] at hz
+      have hin : S.publicWidths[j]! ≤ i ∧ i < S.publicWidths[j]! + (64 - S.publicWidths[j]!) := by
+        omega
+      have hsum : S.publicWidths[j]! + (i - S.publicWidths[j]!) = i := by omega
+      simp only [hin, hsum, Nat.zero_testBit, Bool.xor_false, List.map_nil, xorList_nil] at hz
+      exact hz
+    · intro a b hab
+      obtain ⟨h1, h2, h3⟩ := publicRef?_spec hab
+      obtain ⟨lane, ⟨word, hword⟩, bit⟩ := b
+      obtain ⟨lane', word', bit'⟩ := a
+      simp only at h1 h2 h3
+      subst h1 h2 h3
+      simp [publicBits, hword]
 
 end Arithmetization
