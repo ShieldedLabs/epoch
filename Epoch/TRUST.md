@@ -142,7 +142,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **Nothing evaluates a program.** Chips, a statement's built state and its handles are
   `@[irreducible]`, each with an `_eq` lemma proved in its defining module. Proofs never use
   `rfl`, `show` or `decide` against them; the kernel evaluates each chip only for its
-  well-formedness and interface checks.
+  well-formedness and interface checks. The kernel ignores `@[irreducible]`, so a proof must
+  not leave it to decide that two forms of a chip's vector name are equal: the interface readers
+  give each name exactly as the chip's theorem states it (`ids k`, not `(Vector.ofFn ids)[k]`).
 - **Public inputs are decoded generically.** A statement whose public values are words of one
   width uses `encodeWords` and `decodeWords`, and `Statement.encodeWords_decodeWords` proves its
   round trip.

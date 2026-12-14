@@ -305,7 +305,7 @@ theorem compression_sound (v : Nat → Bits) (h : compressionChip.Holds v) :
         (swapBlock (v swapNarrowId 0) (v swapWideId 0)
           (Vector.ofFn fun j => toWord 32 (v (blockId j))))
         0 (toWord 32 (v blockLengthId)) (toWord 32 (v flagsId)) := by
-  obtain ⟨F, hF, st, inp, ⟨hcv, hblock, hlen, hflags, hwide, hnarrow⟩, hrounds, houts⟩ :=
+  obtain ⟨-, F, hF, st, inp, ⟨hcv, hblock, hlen, hflags, hwide, hnarrow⟩, hrounds, houts⟩ :=
     compressionProgram_spec.holds compressionChip_eq.symm compressionChip_wellFormed v h
   have hwf := compressionChip_wellFormed
   -- The inputs are the chip's.

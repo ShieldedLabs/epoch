@@ -594,17 +594,18 @@ theorem toWord_ofNat (w c : Nat) : toWord w (fun i => c.testBit i) = BitVec.ofNa
 /-! ## A chip's theorem from its program's -/
 
 /-- **A chip satisfies its program's specification.** If `chip` is what `prog` builds and is
-well formed, then whenever its constraints hold on `v`, the specification of `prog` holds of
-its result in the state it finishes as. -/
+well formed, then whenever its constraints hold on `v`, the specification of `prog` holds of a
+result in a state that finishes as `chip`. -/
 theorem ChipSpec.holds {α : Type} {prog : BuilderM α} {φ : α → BuildState → (Nat → Bits) → Prop}
     (h : ChipSpec prog φ) {chip : Chip} (hchip : (prog.run {}).2.finish = chip)
     (hwf : chip.WellFormed = true) (v : Nat → Bits) (hv : chip.Holds v) :
-    ∃ F : BuildState, F.finish = chip ∧ φ (prog.run {}).1 F v := by
+    ∃ (r : α) (F : BuildState), F.finish = chip ∧ φ r F v := by
   obtain ⟨-, -, -, sem⟩ := h {} ⟨rfl, rfl⟩ trivial
-  -- The final state, kept opaque so that nothing evaluates the builder program.
+  -- The result and final state, kept opaque so that nothing evaluates the builder program.
+  generalize (prog.run {}).1 = r at sem
   generalize (prog.run {}).2 = F at sem hchip
   subst hchip
-  exact ⟨F, rfl, sem F v (Grows.refl _)
+  exact ⟨r, F, rfl, sem F v (Grows.refl _)
     ⟨readsEarlier_of_wellFormed F hwf, (holds_finish F v).mp hv⟩⟩
 
 section Names

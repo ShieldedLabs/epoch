@@ -960,32 +960,33 @@ theorem callTyped_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : 
 
 /-- Input vectors `ids k` equal to values `xs`: their words are the vectors'. -/
 theorem wordsOf_of_inputs {F : StatementBuilder} {e : Assignment} {region inv w n : Nat}
-    {ids : Vector Nat n} {xs : Vector (Value w) n} (hw : w ≤ 64)
-    (h : ∀ k : Fin n, InputIs F e region inv w ids[k] xs[k].expr) :
-    wordsOf F e xs = Vector.ofFn fun k : Fin n => toWord w (e.vec ⟨region, inv, ids[k]⟩) := by
+    {ids : Fin n → Nat} {xs : Vector (Value w) n} (hw : w ≤ 64)
+    (h : ∀ k : Fin n, InputIs F e region inv w (Vector.ofFn ids)[k] xs[k].expr) :
+    wordsOf F e xs = Vector.ofFn fun k => toWord w (e.vec ⟨region, inv, ids k⟩) := by
   apply Vector.ext; intro k hk
+  have := h ⟨k, hk⟩
+  simp only [Fin.getElem_fin, Vector.getElem_ofFn] at this
   simp only [wordsOf, wordOf, Vector.getElem_ofFn]
-  exact toWord_congr fun i hi => (h ⟨k, hk⟩ i hi (by omega)).symm
+  exact toWord_congr fun i hi => (this i hi (by omega)).symm
 
 /-- An input vector `id` equal to `w`-bit value `x`: its word is the vector's. -/
-theorem wordOf_of_input {F : StatementBuilder} {e : Assignment} {region inv w : Nat}
-    {ids : Vector Nat 1} {x : Value w} (hw : w ≤ 64)
-    (h : ∀ k : Fin 1, InputIs F e region inv w ids[k] #v[x][k].expr) :
-    wordOf F e x = toWord w (e.vec ⟨region, inv, ids[0]⟩) :=
+theorem wordOf_of_input {F : StatementBuilder} {e : Assignment} {region inv w id : Nat}
+    {x : Value w} (hw : w ≤ 64) (h : ∀ k : Fin 1, InputIs F e region inv w #v[id][k] #v[x][k].expr) :
+    wordOf F e x = toWord w (e.vec ⟨region, inv, id⟩) :=
   toWord_congr fun i hi => (h 0 i hi (by omega)).symm
 
 /-- An input vector `id` equal to bit `x`: its bit is the vector's. -/
-theorem bit_of_input {F : StatementBuilder} {e : Assignment} {region inv : Nat}
-    {ids : Vector Nat 1} {x : Value 1}
-    (h : ∀ k : Fin 1, InputIs F e region inv 1 ids[k] #v[x][k].expr) :
-    F.eval e x.expr 0 = e.vec ⟨region, inv, ids[0]⟩ 0 :=
+theorem bit_of_input {F : StatementBuilder} {e : Assignment} {region inv id : Nat} {x : Value 1}
+    (h : ∀ k : Fin 1, InputIs F e region inv 1 #v[id][k] #v[x][k].expr) :
+    F.eval e x.expr 0 = e.vec ⟨region, inv, id⟩ 0 :=
   (h 0 0 (by decide) (by decide)).symm
 
 /-- The words of output vectors `ids k` of an invocation, as values: the vectors'. -/
 theorem wordsOf_outputs (F : StatementBuilder) (e : Assignment) (region inv w n : Nat)
-    (ids : Vector Nat n) :
-    wordsOf F e (Vector.ofFn fun k : Fin n => Value.whole w (.invocation ⟨region, inv, ids[k]⟩)) =
-      Vector.ofFn fun k : Fin n => toWord w (e.vec ⟨region, inv, ids[k]⟩) := by
+    (ids : Fin n → Nat) :
+    wordsOf F e (Vector.ofFn fun k : Fin n =>
+        Value.whole w (.invocation ⟨region, inv, (Vector.ofFn ids)[k]⟩)) =
+      Vector.ofFn fun k => toWord w (e.vec ⟨region, inv, ids k⟩) := by
   apply Vector.ext; intro k hk
   simp only [wordsOf, wordOf, Vector.getElem_ofFn, Fin.getElem_fin]
   refine toWord_congr fun i hi => ?_
