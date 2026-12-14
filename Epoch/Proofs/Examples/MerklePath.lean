@@ -16,7 +16,8 @@ The proof composes the program's specification from those of its operations and 
 
 namespace Examples.MerklePath
 
-open R1CS Arithmetization Gadgets.Blake3 Transaction
+open R1CS (ChipSystem PublicInput)
+open Arithmetization Gadgets.Blake3 Transaction
 
 theorem testBit_posOf : ∀ (bs : List Bool) (l : Nat) (h : l < bs.length),
     (posOf bs).testBit l = bs[l] := by
@@ -40,7 +41,7 @@ theorem wordsOf_nodeKey (F : StatementBuilder) (e : Assignment) (l : Nat) :
 /-! ## The program -/
 
 /-- One layer's private inputs keep the frame. -/
-theorem layerInputs_spec (regions : List (Nat × Arithmetization.Chip)) (P : Array Nat) :
+theorem layerInputs_spec (regions : List (Nat × Chip)) (P : Array Nat) :
     StatementSpec (Frame regions P) layerInputs (fun _ _ t => Frame regions P t)
       (fun _ _ _ => True) := by
   refine Logic.Spec.intro fun s wf hF => ?_

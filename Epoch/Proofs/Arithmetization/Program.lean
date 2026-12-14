@@ -157,10 +157,19 @@ theorem ofFnM {n : Nat} {f : Fin n → StateM σ α} (I : σ → Prop) {φ : Fin
     · simpa using hfirst j
 
 /-- Introduce, at the end of a program's proof, the later state, the assignment, the growth and
-holding facts and each step's fact, in program order, with them and the goal beta-reduced: a
-fact arrives as its specification applied to the step's result. -/
-macro "intro_facts" xs:(ppSpace colGt term:max)* : tactic =>
-  `(tactic| (intro $xs*; try dsimp only at *))
+holding facts and each step's fact, in program order, with the named ones and the goal
+beta-reduced: a fact arrives as its specification applied to the step's result. -/
+syntax "intro_facts" (ppSpace colGt Lean.binderIdent)* : tactic
+
+macro_rules
+  | `(tactic| intro_facts $xs*) => do
+    let terms ← xs.mapM fun x => match x with
+      | `(Lean.binderIdent| $i:ident) => `($i)
+      | _ => `(_)
+    let names := xs.filterMap fun x => match x with
+      | `(Lean.binderIdent| $i:ident) => some i
+      | _ => none
+    `(tactic| (intro $terms*; try dsimp only at $names* ⊢))
 
 end Logic
 

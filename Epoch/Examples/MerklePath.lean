@@ -21,7 +21,8 @@ values the program returns, as the Rust example keeps them, each private input w
 
 namespace Examples.MerklePath
 
-open R1CS Arithmetization Gadgets.Blake3
+open R1CS (ChipSystem PublicInput Reduction Witness)
+open Arithmetization Gadgets.Blake3
 
 /-! ## The statement program
 
