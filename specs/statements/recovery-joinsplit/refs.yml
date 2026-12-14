@@ -1,0 +1,68 @@
+PQZcash:
+  type: web
+  title: "Post-Quantum Zcash: The IronwoodJoinSplit"
+  author: ["Hopwood, Daira-Emma"]
+  date: 2026-12-11
+  url: https://github.com/zcash/pqzcash/blob/8efdb254c81b467c5ca337c3a34b566c62c33691/ragu-pcs/statement-ironwood-joinsplit.md
+
+ZIP2005:
+  type: report
+  title: Ironwood Quantum Recoverability
+  author: ["Hopwood, Daira-Emma", "Grigg, Jack"]
+  date: 2026
+  serial-number: ZIP 2005
+
+ZcashSpec:
+  type: report
+  title: Zcash Protocol Specification
+  author: ["Hopwood, Daira-Emma", "Bowe, Sean", "Hornby, Taylor", "Wilcox, Nathan"]
+  date: 2026
+
+ZIP209:
+  type: report
+  title: Prohibit Out-of-Range Chain Value Pool Balances
+  author: ["Zcash"]
+  date: 2019
+  serial-number: ZIP 209
+
+RFC7693:
+  type: report
+  title: The BLAKE2 Cryptographic Hash and Message Authentication Code (MAC)
+  author: ["Saarinen, Markku-Juhani", "Aumasson, Jean-Philippe"]
+  date: 2015
+  serial-number: RFC 7693
+
+BLAKE3:
+  type: report
+  title: "BLAKE3: one function, fast everywhere"
+  author: ["O'Connor, Jack", "Aumasson, Jean-Philippe", "Neves, Samuel", "Wilcox-O'Hearn, Zooko"]
+  date: 2020
+
+RFC2119:
+  type: report
+  title: Key words for use in RFCs to Indicate Requirement Levels
+  author: ["Bradner, Scott"]
+  date: 1997
+  serial-number: RFC 2119
+
+Orchard:
+  type: repository
+  title: "Orchard: the recovery circuit and its fixtures, revision c7d0bf3c"
+  author: ["Zcash"]
+  date: 2026
+  url: https://github.com/zcash/orchard/tree/c7d0bf3c6ca88fd1e1c82b2c8fa4043c13389bcc/src/circuit/recovery
+
+Halo2:
+  type: repository
+  title: "halo2_gadgets: the recovery gadgets, revision a65706e9"
+  author: ["Zcash"]
+  date: 2026
+  url: https://github.com/zcash/halo2/tree/a65706e9aab395c1280a9e9d993d703c2dea3e39/halo2_gadgets
+
+TxStatement:
+  type: report
+  title: Hash-based shielded transaction statement
+  author: ["Shielded Labs"]
+  date: 2026
+  serial-number: Version 0 (draft)
+  url: https://github.com/ShieldedLabs/epoch/tree/d6a5882b8e38413e05faae7dbc350c830b8a51ef/specs/statements/transaction
