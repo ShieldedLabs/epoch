@@ -2,7 +2,7 @@
 // Build: typst compile main.typ   (or open in VS Code with Tinymist for live preview)
 
 #import "notation.typ": *
-#import "constants.typ" as data // generated values: generators, digests, context keys, test vector
+#import "constants.typ" as data // generated values: generators, digests, test vector
 
 // ---------- Document setup ----------
 #set document(title: "Recovery JoinSplit statement")
@@ -154,20 +154,10 @@ Step $i$ gives $bot$ exactly when $S(m_i)$ is one of $A_i$, $-A_i$ and $-[2] A_i
 
 An exceptional message yields a discrete logarithm relation between the points of the table @ZcashSpec, so none is found while such relations are hard to find. This statement assumes that they can be found, so an exceptional message has to mean something: here it means that the statement has no witness (@sec:notes, @sec:st-ivk).
 
-*Tree hash.* For a domain name $D$ with context string $C_D$,
-$ Hd("D")(m) = "BLAKE3-derive-key"(C_D, m) in BB^32, $
-#block(sticky: true)[the `derive_key` mode of @BLAKE3 with key material $m$ and a 32-byte output. The domains are:]
-
-#tbl(
-  columns: (auto, 1fr, auto),
-  breakable: false,
-  header: ([Domain], [Context string], [Message]),
-  [`leaf`], [`Zcash Ironwood recovery leaf v1`], [64 bytes],
-  [`node.`$l$, for $0 <= l < 32$], [`Zcash Ironwood recovery interior node v1, level `$l$, with $l$ in decimal digits, as in `level 7` and `level 31`], [64 bytes],
-  [`empty`], [`Zcash Ironwood recovery empty leaf v1`], [Empty],
-)
-
-`derive_key` hashes the context string to a _context key_ and then hashes the message under it. These keys are constants (@app:constants), so a hash of a 64-byte message is one BLAKE3 compression.
+*Tree hash.* For integers $l$ and $p$ in $[0, 2^32)$ and a message $m in BB^64$,
+$ Ht(l, p)(m) &= "BLAKE3-keyed-hash"(Kt(l, p), m) in BB^32, \
+  Kt(l, p) &= mono("\"Zcash ZIP 2005 \"") cat mono("\"Ironwood\"") cat mono("0x00") cat LE_4 (l) cat LE_4 (p), $
+the `keyed_hash` mode of @BLAKE3 with a 32-byte output. The key is 32 bytes: 15 of ASCII text, the pool's name padded with a zero byte to 9, and $l$ and $p$. This is $sans("MerkleRehash")^sans("Ironwood")$ of @PQZcashTree, with 2005 for the number of a ZIP not yet assigned (@sec:open). In the tree, $l$ is a height and $p$ a position (@sec:tree), so no two hashes share a key. `keyed_hash` takes the key as its chaining value, so a hash of a 64-byte message is one BLAKE3 compression.
 
 == Notes <sec:notes>
 
@@ -191,17 +181,17 @@ These are $sans("H")^psi$, $sans("H")^sans("rcm")$ and $sans("NoteCommit")^sans(
 
 == Note commitment tree <sec:tree>
 
-The Ironwood note commitment tree is hashed with Sinsemilla, which resists collisions only while discrete logarithm relations are hard to find. The statement uses a second tree over the same commitments in the same positions, the _rehashed tree_ @ZIP2005. It is a binary Merkle tree of depth 32. The leaf of a note with commitment $cm$ is
-$ "leaf" = Hd("leaf")(LE_32 (cmx) cat LE_32 (rho)), quad "where" cmx = Extract(cm). $
+The Ironwood note commitment tree is hashed with Sinsemilla, which resists collisions only while discrete logarithm relations are hard to find. The statement uses a second tree over the same commitments in the same positions, the _rehashed tree_ @ZIP2005. It is a binary Merkle tree of depth 32. The leaf of a note with commitment $cm$ at position $pos$ is
+$ "leaf" = Ht(255, pos)(LE_32 (cmx) cat LE_32 (rho)), quad "where" cmx = Extract(cm). $
 Both values are public: $cmx$ is the commitment as it appears on chain, and $rho$ follows from the nullifier published with it (@sec:notes).
-With leaves at height 0, a node at height $l + 1$ whose children at height $l$ are left and right, in that order, is
-$ "node"_(l+1) = Hnode(l)("left" cat "right"), quad 0 <= l < 32. $
-An unfilled leaf is $E_0 = Hd("empty")(epsilon)$, the hash of the empty message, and an unfilled node at height $l + 1$ is $E_(l+1) = Hnode(l)(E_l cat E_l)$. The root of a partly filled tree is computed with every unfilled node at height $l$ equal to $E_l$. An anchor is the root of the rehashed tree at a block boundary.
+The height 255 is the `LEAF_TAG` of @PQZcashTree. With leaves at height 0, a node at height $l + 1$ whose children at height $l$ are left and right, in that order, is
+$ "node"_(l+1) = Ht(l, p)("left" cat "right"), quad 0 <= l < 32, $
+where $p$, a multiple of $2^(l+1)$, is the position of the first leaf below it. A leaf is _unfilled_ if no note is at its position, and a node if every leaf below it is unfilled. Every unfilled leaf and node is $E$, the 32 zero bytes, whatever its height and position. The root of a partly filled tree is computed with these values, and the root of the empty tree is $E$. An anchor is the root of the rehashed tree at a block boundary.
 
-For a leaf $c in BB^32$, a position $pos in [0, 2^32)$ and a Merkle path $sib = (sib_0, dots, sib_31)$ of siblings in $BB^32$, $MerkleRoot(c, pos, sib)$ is $x_32$, where $x_0 = c$ and, for $0 <= l < 32$,
+For a leaf $c in BB^32$, a position $pos in [0, 2^32)$ and a Merkle path $sib = (sib_0, dots, sib_31)$ of siblings in $BB^32$, $MerkleRoot(c, pos, sib)$ is $x_32$, where $x_0 = c$ and, for $0 <= l < 32$ and with $p_l = pos - (pos mod 2^(l+1))$,
 $ x_(l+1) = cases(
-  Hnode(l)(x_l cat sib_l) & "if bit" l "of" pos "is 0,",
-  Hnode(l)(sib_l cat x_l) & "if it is 1."
+  Ht(l, p_l)(x_l cat sib_l) & "if bit" l "of" pos "is 0,",
+  Ht(l, p_l)(sib_l cat x_l) & "if it is 1."
 ) $
 
 = The statement <sec:statement>
@@ -316,7 +306,7 @@ $ (cm^old, psi^old) = NoteCommit(gd^old, pkd^old, v^old, rho^old, rseed^old), qu
 == Merkle path validity <sec:st-merkle>
 
 If the spent note's value is non-zero, its leaf is in the rehashed tree with root $anchor$:
-$ v^old = 0 quad "or" quad MerkleRoot(Hd("leaf")(LE_32 (Extract(cm^old)) cat LE_32 (rho^old)), pos, sib) = anchor, $
+$ v^old = 0 quad "or" quad MerkleRoot(Ht(255, pos)(LE_32 (Extract(cm^old)) cat LE_32 (rho^old)), pos, sib) = anchor, $
 with $MerkleRoot$ as in @sec:tree.
 
 == Nullifier integrity <sec:st-nullifier>
@@ -422,7 +412,7 @@ Version 0 is the statement of @sec:statement as written. It is the IronwoodJoinS
 
 + *An exceptional Sinsemilla message has no witness* (@sec:hash). This is the condition $ivk in.not {0, bot}$ and $cm != bot$ of @ZIP2005, the rule of @PQZcash since its revision of 9 December 2026, and what the recovery gadgets do @Halo2. The revision of @PQZcash before that, `a838768`, evaluated the hash with complete additions and gave an exceptional message a point. The two rules agree on every message that is not exceptional.
 + *A commitment's randomness is added with the group addition* (@sec:notes, @sec:st-ivk). This is $sans("SinsemillaCommit")$ of @ZcashSpec, and what the recovery gadgets do @Halo2. The rationale of @PQZcash describes this addition, too, as incomplete with a check. That reading would also leave no witness when the hash is $plus.minus [z] R$, for the randomness $z$ and its base $R$, which is $Rcm$ or $Rivk$, and it needs a rule for $z = 0$, where $[z] R = OO$.
-+ *The tree hash is BLAKE3 with the contexts of @sec:hash*, as in the pinned implementation @Orchard. Revision `7073418` of @PQZcash also takes BLAKE3, at every security level, but in `keyed_hash` mode @PQZcashTree, with a key that encodes the pool, the height and the position of the node, so that no two hashes in any of the rehashed trees share a key. Adopting it would change the leaf, make an unfilled node depend on its position, and change @app:constants and @app:vector. Its key is not yet fixed: it contains the number of a ZIP still to be assigned.
++ *The tree hash is keyed by height and position* (@sec:hash), as in revision `7073418` of @PQZcash @PQZcashTree, with two choices that it leaves open. The ZIP number in the key is not yet assigned, and this statement takes 2005. An unfilled node is the 32 zero bytes (@sec:tree): a node hashed from its children under a key that depends on its position would make an empty subtree of height $h$ cost $2^h$ hashes. The pinned implementation @Orchard still hashes with `derive_key`, with a context for the leaf and one for each height, so its anchors differ from those of @app:vector.
 
 #block(sticky: true)[*Not in version 0.* Each of these would change the statement.]
 
@@ -473,7 +463,6 @@ Each of the 12 outputs of $PRF$ is reduced once: seven to a scalar and five to a
   columns: (auto, auto, 1fr, ..countcols),
   align: (left, left, left, right, right, right, right),
   header: ([Hash], [Base], [Fields: first bit, width], [Bits], [Chunks], [Calls], [Count]),
-  breakable: false,
   [$H$ (@sec:st-ivk)], $Qivk$, [$ak$: 0, 255. #h(0.4em) $nk$: 255, 255.], [510], [51], [1], [51],
   [In $cm$ (@sec:notes)], $Qcm$, [$rep(gd)$: 0, 256. #h(0.4em) $rep(pkd)$: 256, 256. #h(0.4em) $v$: 512, 64. #h(0.4em) $rho$: 576, 255. #h(0.4em) $psi$: 831, 255.], [1,086], [109], [4], [436],
   [*Total*], [], [], [], [], [], [*487*],
@@ -484,11 +473,12 @@ The last chunk of a note commitment holds 6 bits of the message, and its 4 high 
 *Tree hash.* Every call is on a 64-byte message, which is one block and one compression.
 
 #tbl(
+  breakable: false,
   columns: (auto, auto, 1fr, ..countcols),
   align: (left, left, left, right, right, right, right),
-  header: ([Call], [Domain], [Message], [Bytes], [Blocks], [Calls], [Count]),
-  [Leaf], [`leaf`], [$LE_32 (cmx) cat LE_32 (rho)$], [64], [1], [2], [2],
-  [Tree node, height $l$], [`node.`$l$], [left $cat$ right], [64], [1], [64], [64],
+  header: ([Call], [Key], [Message], [Bytes], [Blocks], [Calls], [Count]),
+  [Leaf], $Kt(255, pos)$, [$LE_32 (cmx) cat LE_32 (rho)$], [64], [1], [2], [2],
+  [Tree node, height $l + 1$], $Kt(l, p_l)$, [left $cat$ right], [64], [1], [64], [64],
   [*Total*], [], [], [], [], [], [*66*],
 )
 
@@ -523,13 +513,14 @@ This appendix is informative. It lists what the statement changes from the Recov
   [Outputs in the statement], [Each output is a new note's commitment, with $rho$ an input's nullifier, and with $psi$ and $rcm$ derived from its seed (@sec:st-new).], [The Recovery Statement has no outputs: it takes notes to be made while discrete logarithms are hard, by a circuit that leaves $rcm$ free. This statement makes notes when they may not be hard.],
   [Balance in the statement], [The statement has the notes' values and one public value (@sec:st-value). There are no value commitments and no binding signature.], [Value commitments and the binding signature rest on discrete logarithms.],
   [Sighash bound by the proof], [The sighash is a public input and appears in no relation (@sec:sighash). The Recovery Statement verifies a signature of knowledge of $sk$ on it.], [With the key derivations inside the statement, the proof is itself that signature of knowledge.],
-  [Rehashed tree fixed], [BLAKE3 in `derive_key` mode with a domain for the leaf and one for each height (@sec:tree). The Recovery Statement leaves the hash of the rehashed tree abstract.], [A leaf cannot be taken for a node, nor a node of one height for a node of another @PQZcash. Whether to key each hash by its position too @PQZcashTree is to decide (@sec:open).],
+  [Rehashed tree fixed], [BLAKE3 in `keyed_hash` mode, with a key for each leaf and node from its height and position (@sec:tree). The Recovery Statement leaves the hash of the rehashed tree abstract.], [As @PQZcashTree. No two hashes in the tree share a key, so a leaf cannot be taken for a node, nor one node for another. The ZIP number in the key is to confirm (@sec:open).],
+  [Unfilled nodes zero], [Every unfilled node and leaf is the 32 zero bytes (@sec:tree).], [@PQZcashTree leaves them open. Under keys that depend on position, an empty subtree of height $h$ would otherwise cost $2^h$ hashes.],
   [Exceptional messages rejected], [An exceptional Sinsemilla message leaves the statement without a witness (@sec:hash).], [An adversary who can find discrete logarithms can find such messages, so the statement has to give them a meaning. Rejecting them matches the conditions $ivk in.not {0, bot}$ and $cm != bot$ of the Recovery Statement. To confirm (@sec:open).],
 )
 
 = Constants <app:constants>
 
-This appendix gives the values of the constants of @sec:constants, and the context keys of the tree hash (@sec:hash). Coordinates and field elements are integers in hexadecimal.
+This appendix gives the values of the constants of @sec:constants. Coordinates and field elements are integers in hexadecimal.
 
 #block(breakable: false)[
   *Generators.*
@@ -556,27 +547,18 @@ This appendix gives the values of the constants of @sec:constants, and the conte
 
 #hextbl(..data.poseidon-spot)
 
-*Context keys.* The context key of a domain is the BLAKE3 hash of its context string with the flag `DERIVE_KEY_CONTEXT`. The tree hash of a 64-byte $m$ is then one compression of $m$ with that key as chaining value, counter 0, block length 64 and flags `CHUNK_START`, `CHUNK_END`, `ROOT` and `DERIVE_KEY_MATERIAL` @BLAKE3. Each key below is 32 bytes in order. Its eight 32-bit words are little-endian.
-
-#tbl(
-  columns: (labelcol, 1fr),
-  inset: (x: 6pt, top: 2.2pt, bottom: 3.4pt),
-  header: ([Domain], [Context key]),
-  ..data.context-keys.map(k => (raw(k.at(0)), raw(k.at(1)))).flatten(),
-)
-
-The unfilled leaf and the root of the empty tree (@sec:tree) are
+*Tree hash.* The tree hash has no constants: its keys are given byte by byte in @sec:hash, and an unfilled node is zero. A hash of a 64-byte $m$ is one compression of $m$ with the key as chaining value, counter 0, block length 64 and flags `CHUNK_START`, `CHUNK_END`, `ROOT` and `KEYED_HASH` @BLAKE3. The key's eight 32-bit words are little-endian. For example, in byte order,
 
 #hextbl(
-  ($E_0$, data.empty-leaf),
-  ($E_32$, data.empty-root),
+  header: ([Key], [Hexadecimal]),
+  ($Kt(255, 0)$, data.tree-key-leaf-0),
 )
 
 = Test vector <app:vector>
 
-This appendix is informative. The vector is a transfer exported from the pinned implementation @Orchard. Its inputs have values 9 and 5, its outputs 7 and 6, and $vbal = 1$. Input 1 is of the external scope and input 2 of the internal scope. Field elements and scalars are integers in hexadecimal. Byte strings are in byte order.
+This appendix is informative. The keys and notes are those of a transfer exported from the pinned implementation @Orchard. Its leaves and $anchor$ are computed with the tree hash of @sec:tree, which that implementation does not use yet (@sec:open). Its inputs have values 9 and 5, its outputs 7 and 6, and $vbal = 1$. Input 1 is of the external scope and input 2 of the internal scope. Field elements and scalars are integers in hexadecimal. Byte strings are in byte order.
 
-The tree holds the two spent notes, at positions 0 and 1, and nothing else. So $sib_0$ of each input is the leaf of the other, and $sib_l = E_l$ for $1 <= l < 32$ (@sec:tree). The private inputs below, with these paths, determine every other value. For input 2 and output 2 only the private inputs and the results are listed.
+The tree holds the two spent notes, at positions 0 and 1, and nothing else. So $sib_0$ of each input is the leaf of the other, and $sib_l = E$, the 32 zero bytes, for $1 <= l < 32$ (@sec:tree). The private inputs below, with these paths, determine every other value. For input 2 and output 2 only the private inputs and the results are listed.
 
 #hextbl(
   ([Keys],),

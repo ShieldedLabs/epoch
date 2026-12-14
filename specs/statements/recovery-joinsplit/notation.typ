@@ -58,7 +58,7 @@
 #let ToScalar = $sans("ToScalar")$
 #let Poseidon = $sans("Poseidon")$
 #let SHash = $sans("SinsemillaHash")$
-#let Hd(d) = $sans("H")_mono(#d)$ // tree hash under a domain
-#let Hnode(l) = $sans("H")_(mono("node.")#l)$
+#let Ht(l, p) = $sans("H")_(#l, #p)$ // tree hash at a height and a position
+#let Kt(l, p) = $K_(#l, #p)$ // its key
 #let NoteCommit = $sans("NoteCommit")$
 #let MerkleRoot = $sans("MerkleRoot")$

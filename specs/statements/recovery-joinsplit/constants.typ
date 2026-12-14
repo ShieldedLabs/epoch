@@ -1,6 +1,7 @@
-// Values for the Recovery JoinSplit statement: generators, digests, context keys and a test
-// vector. Generated from an evaluator of the statement and checked against the BLAKE3
-// library and the fixture. Do not edit by hand.
+// Values for the Recovery JoinSplit statement: generators, digests and a test vector.
+// Generated from an evaluator of the statement and checked against the fixture. The tree
+// values (the key, the leaves and the anchor) follow the keyed tree hash of the spec and were
+// computed from the fixture's leaf preimages with the BLAKE3 library. Do not edit by hand.
 
 #import "notation.typ": *
 
@@ -41,45 +42,7 @@
   ($Poseidon(1, 2)$, "3555a5ecb43c9998030ad4b06e7982eb3b4600ce9023c6838975dc0794bde34c"),
 )
 
-#let context-keys = (
-  ("leaf", "4d2e135b2e45ff48a23557fbde128e9870f459fa0bc30e0150612af990522630"),
-  ("node.0", "c4339b8249af2d9d5ce927ad8e56f28f7fcc38048667ed417a8c5e59fcf48d00"),
-  ("node.1", "b906f58d3d2975723f4cb841ec3bfcd9255ef3dce7c6a31d024b298681c611b3"),
-  ("node.2", "e1cc85f18c6687a00dc50cfecf5fb1b9fdfbf41f4958406cb8f24d11056d7822"),
-  ("node.3", "9728352a6acb6b3a1fafa8dd45b0f87fd0573b57015d2f3227a8bb9aa010979a"),
-  ("node.4", "9244a2334169f1325acefbbae8d6d279d50503ca14f50ff84954cc929fdec837"),
-  ("node.5", "69d041f3bde2b36a14bd5b268d778127e75c7d8ee184439c8d662c7fd775ce0c"),
-  ("node.6", "33139e5600c974fb15c6142f249a748600d2b48613ece8770024e91170517e97"),
-  ("node.7", "c1526189a1db4ab188674cc7248e98991a81e34aeb12f2c5b7631c5beec22bd4"),
-  ("node.8", "25cac37c7fff2443ddba095205bbf9b1351f29949329c9192e1f7c68c3d5f5b0"),
-  ("node.9", "1c69857295ec0b9979e2b897fbbcf6bdfabe7ad764ce709fbe82635961986750"),
-  ("node.10", "ff50c650d46335a776fb39158f1ba3f44e7947bd8e78589e99c0f573ce75f518"),
-  ("node.11", "69289b0692fe6a1a184bce332721c037c7b24b4b34472fe71bd060c4b51a790f"),
-  ("node.12", "fe739d2e3a5c5367d95c1be80bc76b2c5ccc1e900f95f4a323acb5d50b12564b"),
-  ("node.13", "cc14e4f83ef6335011d28dbeb043838fcbf8e92d288cacaf2e8cacc126aa6eb7"),
-  ("node.14", "53126221fdb8a8723bebbd81be53e731118536c83b574c4de71957d69522e587"),
-  ("node.15", "d4f3674e12beaa65c77f981cc3fdd661d4dec6598be0cc229412f95d8fab8390"),
-  ("node.16", "30414ece0598f83274d6c0674a5cdf5b5e45de9c8a81d69350791e3e9bfe3ae4"),
-  ("node.17", "6bc0d06cfac757e751bf3c019936c7e97c687ad1d5e70b903218f4af2bed3be2"),
-  ("node.18", "e8575d37d88a67b5d05debb7e5d9f6920082533f7e612744ba136cf24bde0781"),
-  ("node.19", "f2d00ba6078f0f64389a06bf0b50c10c1b6bba1719905ea0b4ae14e30f9336a6"),
-  ("node.20", "c1b5a784a23b20a80c13e33cf08df094fba891148d8724caf3f9a35a1c7d0867"),
-  ("node.21", "6f47f3c3c32f69b0aa28b14a00cdcfbe3e0be060d268b0f9eb0cba31f334688e"),
-  ("node.22", "84011a0003a95ccb12ca5ac27244a11277d29949cf0313b03964a74555ee1719"),
-  ("node.23", "0f9bb4d139d9ae7dc44fb7905ebe7b1f2ff3aacf7e1978b6e51ab9df8b3e1a5f"),
-  ("node.24", "6b02dc7562a86e1a4c08c0698fa9d41d5ba94c7dc5450d58ad1eac6b88b063ae"),
-  ("node.25", "f11fba3bf12dfd247dad701e5e07c1e9b29240fe0014f04016178475e7cc05e6"),
-  ("node.26", "c1cd2146c3b6731d70c950743aa1b394a32cda711f700aa9fc4ba2fbc30fcb0d"),
-  ("node.27", "0f7bb7ff6d9cbe0e72b5b15f5e0a4fd1abcf58524013fc0594a2cec6edf3b0b5"),
-  ("node.28", "9bf0e2132c1a0197ed0aed23f358b7b1eba6855e0c16c54577664c42e75ba539"),
-  ("node.29", "fd8c8ee5d854fdae8872144516d58144ccd7be6b6ffd3af63b5c31e2a40a8686"),
-  ("node.30", "ba34e5c9586214fb380d92147f78648f61903c80568422ba8f653103c7d4761a"),
-  ("node.31", "5274ccfb68ae9be64364a6b8eaae626b17047b82110625b8c2e510ca22b11f74"),
-)
-
-#let empty-leaf = "abdf7e2713e60b195ae4ce27c6f7680560b5f9e37b2fbd29dc4028ec9457575d"
-
-#let empty-root = "1a61023dc0f817524cfdee457e35769329e337f94d0fef9b80a1d03d2daedbda"
+#let tree-key-leaf-0 = "5a63617368205a495020323030352049726f6e776f6f6400ff00000000000000"
 
 #let vector-keys = (
   ($sk$, "0496ebd75c07f7cd1499e74ed5c9bb038f1fc97267718c3b850b2002dec8a36c"),
@@ -100,7 +63,7 @@
   ($psi^old$, "1441f38ec588fbaf7434fc3094a173f963a0f623677a8fbf878a9bc2e8410d4e"),
   ($rcm^old$, "341ac65df7078b293be5fb8730b986fefbc680f9d1788565733509731358049a"),
   ($Extract(cm^old)$, "0ca5bbc288e24b00c5d64ee9e0f373bd43567e548be7850eaee59190cef990ea"),
-  ([Leaf], "1d9cac3b6fc4517f32d16f5ff80dbfc726abab9f5781f88a8f2ca5d9b46e12dc"),
+  ([Leaf], "cd81d4903d20c8b986c1c5a6c426ccfa560863ec144aacf60c78156e1c7be086"),
   ($nf_1$, "20a7af165e144b3dc07fb28dbd336aec789a44ea611342b1b2c71f92f5f4e339"),
 )
 
@@ -108,7 +71,8 @@
   ($rseed^old$, "eece4a06c87b790a4aaafaaf4a2f6989ebfabe9deb5961272b46186839dd1e4e"),
   ($rho^old$, "09adf6ec5bca3ebb60be8ff69522c64444b8f817bc270086639d44982afe789f"),
   ($LE_32 (rep(gd^old))$, "c3ba14ab23b94fc9fda225f5005a5cca03cc1b7e04b163a858e5a729cbfd312e"),
-  ([Leaf], "b7d2539a2b41d3688d299159edfbf0070bf212aacda3d5b1d18db69427b8b0fb"),
+  ($Extract(cm^old)$, "201bfadbe0897240d7550b349d186c58d642ad6fe6ef2346afa760fe1188206b"),
+  ([Leaf], "359cd9afe841c3c3c1a118c4292d4f473f0f22b23434823f02482b4558f51995"),
   ($nf_2$, "14fd8720d79261914d23b78b3a4beacb42350369d483d8fc1fc888ba06475791"),
 )
 
@@ -129,8 +93,8 @@
 )
 
 #let vector-public = (
-  ($anchor$, "fccdccfd1a8421c5f2d84209c2f3409f375be15f0e6d8dbd658d6ca283d2db9e"),
+  ($anchor$, "9745b3b3ed730f7156109a962188cb4ec221749939e7e95ca80247c1e86cbc64"),
   ($sighash$, "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"),
 )
 
-#let public-digest = "02b96421eecdfb2dfd5807ce4202ece1ddc15f2d9f72386e2fb7f37e71b2c06e"
+#let public-digest = "9c55fe079f00d12c5c898b95c4ad4a687668802777a2acd43cf63f328a7c10a2"
