@@ -1,5 +1,5 @@
 /-!
-# Circuit IR
+# Chip IR
 
 The IR that circuits are written in before they are lowered to the chip R1CS of
 `Epoch/R1CS.lean`: a straight-line program over vectors of bits.
@@ -11,10 +11,10 @@ earlier expressions by their position in the list. Vector widths are powers of t
 Bit 0 is the least significant bit when a vector is read as an integer.
 
 This mirrors the Rust IR (`crates/arithmetization/src/ir`). Placement, which Rust's `ChipLayout`
-computes, is a separate pass in `Epoch/Circuit/Lowering.lean`.
+computes, is a separate pass in `Epoch/Arithmetization/Lowering.lean`.
 -/
 
-namespace Circuit
+namespace Arithmetization
 
 /-- How an expression's bits are computed. Positions refer to earlier expressions. -/
 inductive Op where
@@ -132,4 +132,4 @@ def Chip.Holds (chip : Chip) (v : Nat → Bits) : Prop :=
     (value v chip.expressions c.a i && value v chip.expressions c.b i) =
       value v chip.expressions c.c i
 
-end Circuit
+end Arithmetization

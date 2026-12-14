@@ -1,5 +1,5 @@
-import Epoch.Circuit.Blake3
-import Epoch.Proofs.Circuit.Builder
+import Epoch.Gadgets.Blake3
+import Epoch.Proofs.Arithmetization.Builder
 
 /-!
 # Soundness of the BLAKE3 compression chip
@@ -10,9 +10,9 @@ builder program has a `Spec`, and the parts compose with `Spec.bind`, `Spec.ofFn
 `Spec.foldlM`.
 -/
 
-namespace Circuit.Blake3
+namespace Gadgets.Blake3
 
-open Builder
+open Arithmetization Arithmetization.Builder
 
 /-- The words of a state of 16 vectors. -/
 def words (F : BuildState) (v : Nat → Bits) (st : Vector Vec 16) : Vector (BitVec 32) 16 :=
@@ -394,4 +394,4 @@ theorem compression_sound (v : Nat → Bits) (h : compressionChip.Holds v) :
   rw [e₁, e₂]
   simp [_root_.Blake3.chainingValue, _root_.Blake3.compress]
 
-end Circuit.Blake3
+end Gadgets.Blake3

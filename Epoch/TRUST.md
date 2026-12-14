@@ -13,11 +13,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
 2. **Circuit to specification (proved).** The circuit is a `ChipSystem` `C`, as defined in
    `Epoch/R1CS.lean`. A soundness theorem shows that every witness satisfying `C` on a public
    input holds a witness meeting the specification for the statement that public input states.
-   For the Merkle path, `Circuit.MerklePath.sound_of_satisfies` covers every public input, not
+   For the Merkle path, `Examples.MerklePath.sound_of_satisfies` covers every public input, not
    only those the reduction encodes: a satisfiable public input is the encoding of some root,
    because the system pins each public word's bits above the root word's 32 to zero, and the
    witness meets the specification for that root.
-   `Circuit.MerklePath.sound` is the same result as Joseph's `Reduction.Sound`. These proofs are
+   `Examples.MerklePath.sound` is the same result as Joseph's `Reduction.Sound`. These proofs are
    about Lean objects only. A Lean copy of the
    circuit builder produces each chip's IR; the kernel checks once per chip that it is well
    formed and that its rows fit, in one linear pass each; and `lower_sound` lowers the IR to

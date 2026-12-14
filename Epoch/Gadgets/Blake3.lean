@@ -1,5 +1,5 @@
 import Epoch.Blake3
-import Epoch.Circuit.Builder
+import Epoch.Arithmetization.Builder
 
 /-!
 # BLAKE3 compression chip
@@ -14,9 +14,9 @@ the block are swapped with words 4–7 if the narrow bit is 1, then words 0–7 
 wide bit is 1.
 -/
 
-namespace Circuit.Blake3
+namespace Gadgets.Blake3
 
-open Builder
+open Arithmetization Arithmetization.Builder
 
 /-- Swap words `i` and `j` of `words` if `mask`, a bit broadcast to 32 bits, is all ones:
 commit `t = mask ∧ (x ⊕ y)` and use `(x ⊕ t, y ⊕ t)`. -/
@@ -168,4 +168,4 @@ def swapWords (b : Bool) (pairs : List (Fin 16 × Fin 16)) (w : Vector (BitVec 3
 def swapBlock (narrow wide : Bool) (block : Vector (BitVec 32) 16) : Vector (BitVec 32) 16 :=
   swapWords wide widePairs (swapWords narrow narrowPairs block)
 
-end Circuit.Blake3
+end Gadgets.Blake3
