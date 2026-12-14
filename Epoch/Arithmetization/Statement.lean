@@ -181,19 +181,22 @@ def privateInputs (n width : Nat) : StatementM (Vector Value n) :=
   Vector.ofFnM fun _ => privateInput width
 
 /-- Where one input of a call gets its value: the private input it is, if it is one whole that
-lives nowhere yet, which then lives here; else the expression. -/
-def bindInput (target : InvocationVector) (value : Value) : StatementM InputSource := do
-  let s ← get
+lives nowhere yet, which then lives in `target`; else the expression. -/
+def StatementBuilder.bindInput (s : StatementBuilder) (target : InvocationVector) (value : Value) :
+    InputSource × StatementBuilder :=
   match value.asWholePrivate with
   | some id =>
     match s.privateInputs[id]? with
     | some (width, none) =>
       if width = value.width then
-        set { s with privateInputs := s.privateInputs.set! id (width, some target) }
-        return .privateInput id
-      else return .expression value
-    | _ => return .expression value
-  | none => return .expression value
+        (.privateInput id, { s with privateInputs := s.privateInputs.set! id (width, some target) })
+      else (.expression value, s)
+    | _ => (.expression value, s)
+  | none => (.expression value, s)
+
+/-- Binds one input of a call: see `StatementBuilder.bindInput`. -/
+def bindInput (target : InvocationVector) (value : Value) : StatementM InputSource :=
+  modifyGet fun s => s.bindInput target value
 
 /-- The next invocation of region `region`, with `inputs` in its chip's declaration order.
 Returns its outputs, in declaration order. -/
@@ -201,8 +204,7 @@ def call (region : Nat) (inputs : List Value) : StatementM (List Value) := do
   let r := (← get).regions[region]!
   let invocation := r.invocations
   let target := fun committed => InvocationVector.mk region invocation committed
-  let sources ← (r.chip.inputs.zip inputs).mapM fun (named, value) =>
-    bindInput (target named.id) value
+  let sources ← (r.chip.inputs.zip inputs).mapM fun p => bindInput (target p.1.id) p.2
   modify fun s => { s with
     regions := s.regions.modify region fun r =>
       { r with inputSources := r.inputSources ++ sources.toArray, invocations := invocation + 1 }

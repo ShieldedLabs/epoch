@@ -387,13 +387,6 @@ def RefOf (P : Array (List PortSpec)) (p : Placement InvocationVector) (ref : Na
   ref.1 = p.source.region ∧ ref.2.1 = p.source.invocation ∧
     (p.source.region < P.size → P[p.source.region]![ref.2.2]? = some p.port)
 
-theorem getElem?_of_prefix {α : Type} {l l' : List α} (h : l <+: l') {i : Nat} {x : α}
-    (hx : l[i]? = some x) : l'[i]? = some x := by
-  obtain ⟨t, rfl⟩ := h
-  rcases Nat.lt_or_ge i l.length with hlt | hge
-  · rw [List.getElem?_append_left hlt, hx]
-  · rw [List.getElem?_eq_none hge] at hx; contradiction
-
 theorem RefOf.grow {P P' : Array (List PortSpec)} (h : PortsGrow P P')
     {p : Placement InvocationVector} {ref : Nat × Nat × Nat} (hr : RefOf P p ref) :
     RefOf P' p ref := by
