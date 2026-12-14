@@ -1,7 +1,6 @@
-// Values for the Recovery JoinSplit statement: generators, digests and a test vector.
-// Generated from an evaluator of the statement and checked against the fixture. The tree
-// values (the key, the leaves and the anchor) follow the keyed tree hash of the spec and were
-// computed from the fixture's leaf preimages with the BLAKE3 library. Do not edit by hand.
+// Values for the Recovery JoinSplit statement: generators, digests and a tree hash key.
+// Generated from an evaluator of the statement. The key follows the keyed tree hash of the
+// spec and was checked with the BLAKE3 library. Do not edit by hand.
 
 #import "notation.typ": *
 
@@ -43,58 +42,3 @@
 )
 
 #let tree-key-leaf-0 = "5a63617368205a495020323030352049726f6e776f6f6400ff00000000000000"
-
-#let vector-keys = (
-  ($sk$, "0496ebd75c07f7cd1499e74ed5c9bb038f1fc97267718c3b850b2002dec8a36c"),
-  ($ask$, "046747674ed73554e50a611d2b40b5bb81af69b42c63c943a1a87483ba8020b4"),
-  ($ak$, "0dd782cd0191a89202c14c8880476627b97d885e4c7d940875d0681fe51da96c"),
-  ($nk$, "30de6cb6db48a5367e8ccdf0288efa4ecb9f2d0059a24a2effd15de7c990c28b"),
-  ($rivke$, "2d874d4b965624230b2ba5a9966744d0158e2a6f9c88419ab929be1a64b53237"),
-  ($rivki$, "0d3dd6f66e5ce229639e5920477333650c2beb6ec8e7fa4dba5d5f20469933c3"),
-  ($ivke$, "1160c227f8f46846165cc3bc249f42af716bec83e29a39c75536e7ece740a432"),
-  ($ivki$, "15073589c083139fb4a3b8a7f1b9057ab365074d708a0b5349463c11292b2dd0"),
-)
-
-#let vector-input = (
-  ($rseed^old$, "0d7dc0189d7e5a093b13e9585d9fccc6be623443e951880367272e4cd8de564e"),
-  ($rho^old$, "1246f25f2b46707acbca43b7323b36761d7410e414e9ebf9ef819b69d623987a"),
-  ($LE_32 (rep(gd^old))$, "cb9d0692b929df280584a396d296868ac33a8f979cd2589473ed8205a65bc511"),
-  ($LE_32 (rep(pkd^old))$, "a0016d1f9020a71f9ca7364e5384b9973253528604008bb508018e39f6f730b0"),
-  ($psi^old$, "1441f38ec588fbaf7434fc3094a173f963a0f623677a8fbf878a9bc2e8410d4e"),
-  ($rcm^old$, "341ac65df7078b293be5fb8730b986fefbc680f9d1788565733509731358049a"),
-  ($Extract(cm^old)$, "0ca5bbc288e24b00c5d64ee9e0f373bd43567e548be7850eaee59190cef990ea"),
-  ([Leaf], "cd81d4903d20c8b986c1c5a6c426ccfa560863ec144aacf60c78156e1c7be086"),
-  ($nf_1$, "20a7af165e144b3dc07fb28dbd336aec789a44ea611342b1b2c71f92f5f4e339"),
-)
-
-#let vector-input-2 = (
-  ($rseed^old$, "eece4a06c87b790a4aaafaaf4a2f6989ebfabe9deb5961272b46186839dd1e4e"),
-  ($rho^old$, "09adf6ec5bca3ebb60be8ff69522c64444b8f817bc270086639d44982afe789f"),
-  ($LE_32 (rep(gd^old))$, "c3ba14ab23b94fc9fda225f5005a5cca03cc1b7e04b163a858e5a729cbfd312e"),
-  ($Extract(cm^old)$, "201bfadbe0897240d7550b349d186c58d642ad6fe6ef2346afa760fe1188206b"),
-  ([Leaf], "359cd9afe841c3c3c1a118c4292d4f473f0f22b23434823f02482b4558f51995"),
-  ($nf_2$, "14fd8720d79261914d23b78b3a4beacb42350369d483d8fc1fc888ba06475791"),
-)
-
-#let vector-output = (
-  ($rseed^new$, "99b4cae7f2c870ec5456ae33eb923ad654bccf018f7eab4758e171f2367f1dd0"),
-  ($LE_32 (rep(gd^new))$, "9c78e69bed09230f0c8000af4ad615a2c4bc99dfdaa0dd17eee8b973fc3ab01a"),
-  ($LE_32 (rep(pkd^new))$, "a8654da35ff25a74046b74aaf0feb45b4f9912d50f008a7f227aee65f7efc410"),
-  ($psi^new$, "36a61c8ba642b16ffa8bce1bff81a9b891e2f221ab1b8306c1c0c5ad01c18db8"),
-  ($rcm^new$, "198f36b0dc99e00fc02660c66ed57c586bdf0574ec0c0e2914143af94deda678"),
-  ($cmxn(1)$, "0ecf57736264e8f7d5dfe1fdf16a47c9b84a8e742126e73b0d9962d94b28f031"),
-)
-
-#let vector-output-2 = (
-  ($rseed^new$, "51fb7ab74158c97a6c2c140faff65abd99a28f9026d26cc008b10b7f87c9c9ca"),
-  ($LE_32 (rep(gd^new))$, "717569fd374bd55de0b87cf30ba63a41d6e93befe9e780ecad8f8e6827a42e83"),
-  ($LE_32 (rep(pkd^new))$, "3a16227333e21bdc55223604e9e8bede53ec7abab8c48115d2107319f0acea93"),
-  ($cmxn(2)$, "1bb73eda050f9d8f9493a25b94380c259beb438bc6a70a3f7d742895d002f932"),
-)
-
-#let vector-public = (
-  ($anchor$, "9745b3b3ed730f7156109a962188cb4ec221749939e7e95ca80247c1e86cbc64"),
-  ($sighash$, "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"),
-)
-
-#let public-digest = "9c55fe079f00d12c5c898b95c4ad4a687668802777a2acd43cf63f328a7c10a2"

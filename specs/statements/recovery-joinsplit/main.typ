@@ -2,7 +2,7 @@
 // Build: typst compile main.typ   (or open in VS Code with Tinymist for live preview)
 
 #import "notation.typ": *
-#import "constants.typ" as data // generated values: generators, digests, test vector
+#import "constants.typ" as data // generated values: generators, digests
 
 // ---------- Document setup ----------
 #set document(title: "Recovery JoinSplit statement")
@@ -406,13 +406,13 @@ Two assumptions recur. The _random-oracle assumption_: $PRF$ behaves as a random
 
 = Status <sec:open>
 
-Version 0 is the statement of @sec:statement as written. It is the IronwoodJoinSplit of @PQZcash at revision `7073418` with the three decisions below made. Any other outcome changes the statement. @app:vector gives one test vector. Vectors for a dummy input and for rejected witnesses are to follow.
+Version 0 is the statement of @sec:statement as written. It is the IronwoodJoinSplit of @PQZcash at revision `7073418` with the three decisions below made. Any other outcome changes the statement.
 
 #block(sticky: true)[*Decisions to confirm.*]
 
 + *An exceptional Sinsemilla message has no witness* (@sec:hash). This is the condition $ivk in.not {0, bot}$ and $cm != bot$ of @ZIP2005, the rule of @PQZcash since its revision of 9 December 2026, and what the recovery gadgets do @Halo2. The revision of @PQZcash before that, `a838768`, evaluated the hash with complete additions and gave an exceptional message a point. The two rules agree on every message that is not exceptional.
 + *A commitment's randomness is added with the group addition* (@sec:notes, @sec:st-ivk). This is $sans("SinsemillaCommit")$ of @ZcashSpec, and what the recovery gadgets do @Halo2. The rationale of @PQZcash describes this addition, too, as incomplete with a check. That reading would also leave no witness when the hash is $plus.minus [z] R$, for the randomness $z$ and its base $R$, which is $Rcm$ or $Rivk$, and it needs a rule for $z = 0$, where $[z] R = OO$.
-+ *The tree hash is keyed by height and position* (@sec:hash), as in revision `7073418` of @PQZcash @PQZcashTree, with two choices that it leaves open. The ZIP number in the key is not yet assigned, and this statement takes 2005. An unfilled node is the 32 zero bytes (@sec:tree): a node hashed from its children under a key that depends on its position would make an empty subtree of height $h$ cost $2^h$ hashes. The pinned implementation @Orchard still hashes with `derive_key`, with a context for the leaf and one for each height, so its anchors differ from those of @app:vector.
++ *The tree hash is keyed by height and position* (@sec:hash), as in revision `7073418` of @PQZcash @PQZcashTree, with two choices that it leaves open. The ZIP number in the key is not yet assigned, and this statement takes 2005. An unfilled node is the 32 zero bytes (@sec:tree): a node hashed from its children under a key that depends on its position would make an empty subtree of height $h$ cost $2^h$ hashes. The pinned implementation @Orchard still hashes with `derive_key`, with a context for the leaf and one for each height, so its anchors differ.
 
 #block(sticky: true)[*Not in version 0.* Each of these would change the statement.]
 
@@ -554,31 +554,6 @@ This appendix gives the values of the constants of @sec:constants. Coordinates a
   ($Kt(255, 0)$, data.tree-key-leaf-0),
 )
 
-= Test vector <app:vector>
-
-This appendix is informative. The keys and notes are those of a transfer exported from the pinned implementation @Orchard. Its leaves and $anchor$ are computed with the tree hash of @sec:tree, which that implementation does not use yet (@sec:open). Its inputs have values 9 and 5, its outputs 7 and 6, and $vbal = 1$. Input 1 is of the external scope and input 2 of the internal scope. Field elements and scalars are integers in hexadecimal. Byte strings are in byte order.
-
-The tree holds the two spent notes, at positions 0 and 1, and nothing else. So $sib_0$ of each input is the leaf of the other, and $sib_l = E$, the 32 zero bytes, for $1 <= l < 32$ (@sec:tree). The private inputs below, with these paths, determine every other value. For input 2 and output 2 only the private inputs and the results are listed.
-
-#hextbl(
-  ([Keys],),
-  ..data.vector-keys,
-  ([Input 1, with $internal = 0$, $v^old = 9$ and $pos = 0$],),
-  ..data.vector-input,
-  ([Input 2, with $internal = 1$, $v^old = 5$ and $pos = 1$],),
-  ..data.vector-input-2,
-  ([Output 1, with $v^new = 7$ and $rho^new = nf_1$],),
-  ..data.vector-output,
-  ([Output 2, with $v^new = 6$ and $rho^new = nf_2$],),
-  ..data.vector-output-2,
-  ([Other public inputs, with $vbal = 1$],),
-  ..data.vector-public,
-)
-
-The public input string is 200 bytes with SHA-256 digest
-
-#align(center, raw(data.public-digest))
-
 = Notes for circuits <app:circuit>
 
 This appendix is informative. Each item follows from @sec:definitions and @sec:statement. A circuit that omits one accepts a witness that does not satisfy the statement, or rejects one that does.
@@ -587,7 +562,7 @@ This appendix is informative. Each item follows from @sec:definitions and @sec:s
 + *Canonical field elements.* Wherever a field element is hashed or compared, its bits are those of its representative below $q$. This covers $ak$, $nk$, $rho$, $psi$ and $cmx$, both coordinates of a point in $rep$, and the four field elements of the public input string, whose 256 bits are all compared.
 + *Private points.* $gd^old$ and $gd^new$ satisfy the curve equation. $pkd^new$ satisfies it or is $OO$. No point has a zero coordinate, so a pair of zeros can stand for $OO$.
 + *Parity.* Bit 255 of $rep((x, y))$ is the low bit of the representative of $y$ below $q$.
-+ *Sinsemilla.* Both additions of every chunk carry the check that the $x$-coordinates differ. No separate check that an operand is the identity is needed. A circuit with complete additions, as in revision `a838768` of @PQZcash, accepts a witness with an exceptional message (decision 1 of @sec:open). The vector of @app:vector has none.
++ *Sinsemilla.* Both additions of every chunk carry the check that the $x$-coordinates differ. No separate check that an operand is the identity is needed. A circuit with complete additions, as in revision `a838768` of @PQZcash, accepts a witness with an exceptional message (decision 1 of @sec:open).
 + *Scalars.* $ask$, $rivke$, $rivki$ and $rcm$ range over $[0, r)$, $ivk$ over $[1, q)$ and the scalar of a nullifier over $[0, q)$. Each multiplication has to equal $[k] P$ over its whole range, including $k = 0$. Incomplete additions inside a multiplication are sound where the range of the scalar rules out their exceptional cases @PQZcash.
 + *Identities.* $akP = OO$ and $ivk = 0$ are rejected. A note commitment, and the sum in a nullifier, may be $OO$, and its extraction is then 0.
 + *Nullifier.* $Poseidon(nk, rho) + psi$ is reduced modulo $q$, not modulo $r$.
