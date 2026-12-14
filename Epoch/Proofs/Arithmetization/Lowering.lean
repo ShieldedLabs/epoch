@@ -16,28 +16,19 @@ open R1CS
 /-! ## Evaluating forms -/
 
 /-- The XOR of the bits at `cols`. -/
-def xorColumns (bit : Nat → Bool) (cols : List Nat) : Bool :=
-  cols.foldl (fun acc c => acc ^^ bit c) false
+abbrev xorColumns (bit : Nat → Bool) (cols : List Nat) : Bool := xorList (cols.map bit)
 
 /-- A form's value: the XOR of its columns' bits and its constant. -/
 def Form.eval (bit : Nat → Bool) (f : Form) : Bool := xorColumns bit f.cols ^^ f.const
 
 theorem foldl_xor (bit : Nat → Bool) (cols : List Nat) (a : Bool) :
-    cols.foldl (fun acc c => acc ^^ bit c) a = (a ^^ xorColumns bit cols) := by
-  induction cols generalizing a with
-  | nil => simp [xorColumns]
-  | cons c cs ih =>
-    simp only [List.foldl_cons, xorColumns]
-    rw [ih, ih (false ^^ bit c)]
-    cases a <;> cases bit c <;> simp
+    cols.foldl (fun acc c => acc ^^ bit c) a = (a ^^ xorColumns bit cols) :=
+  foldl_xor_eq_xorList bit cols a
 
 @[simp] theorem xorColumns_nil (bit : Nat → Bool) : xorColumns bit [] = false := rfl
 
 @[simp] theorem xorColumns_cons (bit : Nat → Bool) (c : Nat) (cs : List Nat) :
-    xorColumns bit (c :: cs) = (bit c ^^ xorColumns bit cs) := by
-  simp only [xorColumns, List.foldl_cons]
-  rw [foldl_xor]
-  cases bit c <;> simp [xorColumns]
+    xorColumns bit (c :: cs) = (bit c ^^ xorColumns bit cs) := rfl
 
 theorem xorColumns_addColumns (bit : Nat → Bool) (xs ys : List Nat) :
     xorColumns bit (addColumns xs ys) = (xorColumns bit xs ^^ xorColumns bit ys) := by
@@ -299,61 +290,6 @@ theorem lower_io_getLsbD (chip : Chip) (name : String) (ports : List PortSpec)
   · rename_i h; simp [Form.eval, h, Chip.decode, Nat.add_assoc]
   · rename_i h; simp [Form.eval, Form.zero, h]
 
-/-! ## Statements: list facts -/
-
-/-- `R` relates the lists element by element. -/
-inductive Forall₂ {α β : Type} (R : α → β → Prop) : List α → List β → Prop
-  | nil : Forall₂ R [] []
-  | cons {a : α} {b : β} {l : List α} {l' : List β} : R a b → Forall₂ R l l' →
-      Forall₂ R (a :: l) (b :: l')
-
-theorem Forall₂.imp {α β : Type} {R S : α → β → Prop} (h : ∀ a b, R a b → S a b) :
-    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → Forall₂ S l l'
-  | _, _, .nil => .nil
-  | _, _, .cons hab rest => .cons (h _ _ hab) (rest.imp h)
-
-theorem Forall₂.append {α β : Type} {R : α → β → Prop} :
-    ∀ {l₁ : List α} {l₁' : List β} {l₂ : List α} {l₂' : List β},
-      Forall₂ R l₁ l₁' → Forall₂ R l₂ l₂' → Forall₂ R (l₁ ++ l₂) (l₁' ++ l₂')
-  | _, _, _, _, .nil, h => h
-  | _, _, _, _, .cons hab rest, h => .cons hab (rest.append h)
-
-theorem forall₂_of_mapM_eq_some {α β : Type} {f : α → Option β} :
-    ∀ {l : List α} {l' : List β}, l.mapM f = some l' → Forall₂ (fun a b => f a = some b) l l'
-  | [], l', h => by simp at h; subst h; exact .nil
-  | a :: l, l', h => by
-    rw [List.mapM_cons] at h
-    cases ha : f a with
-    | none => simp [ha] at h
-    | some b =>
-      cases hl : l.mapM f with
-      | none => simp [ha, hl] at h
-      | some bs =>
-        simp [ha, hl] at h; subst h
-        exact .cons ha (forall₂_of_mapM_eq_some hl)
-
-theorem exists_of_forall₂_mem {α β : Type} {R : α → β → Prop} :
-    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → ∀ {a}, a ∈ l → ∃ b ∈ l', R a b
-  | _, _, .nil, _, h => by simp at h
-  | _, _, .cons hab rest, a, h => by
-    rcases List.mem_cons.mp h with rfl | h
-    · exact ⟨_, List.mem_cons_self, hab⟩
-    · obtain ⟨b, hb, hr⟩ := exists_of_forall₂_mem rest h
-      exact ⟨b, List.mem_cons_of_mem _ hb, hr⟩
-
-theorem map_eq_of_forall₂ {α β γ : Type} {R : α → β → Prop} {f : α → γ} {g : β → γ}
-    (hfg : ∀ a b, R a b → f a = g b) :
-    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → l.map f = l'.map g
-  | _, _, .nil => rfl
-  | _, _, .cons hab rest => by simp [hfg _ _ hab, map_eq_of_forall₂ hfg rest]
-
-/-- The XOR of `f` over `l`, folded from `init`. -/
-theorem foldl_xor_eq_xorList {α : Type} (f : α → Bool) :
-    ∀ (l : List α) (init : Bool),
-      l.foldl (fun acc a => acc ^^ f a) init = (init ^^ xorList (l.map f))
-  | [], init => by simp
-  | a :: l, init => by rw [List.foldl_cons, foldl_xor_eq_xorList f l]; simp
-
 /-! ## Statements: ports -/
 
 /-- Each region's ports in `P` start each region's ports in `P'`. -/
@@ -561,12 +497,6 @@ theorem xorList_publicBits (val : Nat → Bits) (row : Nat) :
 
 /-! ## Statements: soundness of lowering -/
 
-theorem Forall₂.compose {α β γ : Type} {R : α → β → Prop} {S : β → γ → Prop} :
-    ∀ {l₁ : List α} {l₂ : List β} {l₃ : List γ}, Forall₂ R l₁ l₂ → Forall₂ S l₂ l₃ →
-      Forall₂ (fun a c => ∃ b, R a b ∧ S b c) l₁ l₃
-  | _, _, _, .nil, .nil => .nil
-  | _, _, _, .cons hab rest, .cons hbc rest' => .cons ⟨_, hab, hbc⟩ (rest.compose rest')
-
 theorem size_chipRegions (S : Statement) : S.chipRegions.size = S.regions.size := by
   simp [Statement.chipRegions]
 
@@ -601,6 +531,31 @@ theorem holds_of_eq {R : R1CS.Chip} {chip : Chip} {name : String} {ports : List 
     (h : R.GatesHold w) : chip.Holds (chip.decode w) := by
   subst hR; exact lower_sound chip name ports hfit w h
 
+/-- **What a lowered statement is.** If `S` lowers to `C`, then `C` is `S`'s shape, regions and
+the checks its raw checks become, and its chips' rows fit them. Proofs about `C` start here. -/
+theorem Statement.lower_cases (S : Statement) {C : ChipSystem} (hC : S.lower = some C)
+    {motive : ChipSystem → Prop}
+    (h : ∀ (l : List (IOCheck S.publicWidths.size S.chipRegions))
+      (hv : ChipSystem.Valid S.shape S.chipRegions l.toArray),
+      S.regions.all (·.chip.RowsFit) = true →
+      S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) = some l →
+      motive (ChipSystem.ofValid S.shape S.chipRegions l.toArray hv)) :
+    motive C := by
+  unfold Statement.lower at hC
+  by_cases hfit : S.privatesHomed = true ∧ S.regions.all (·.chip.RowsFit) = true
+  case neg => simp only [hfit, ↓reduceIte, reduceCtorEq] at hC
+  simp only [hfit, and_self, ↓reduceIte] at hC
+  cases hl : S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) with
+  | none => simp [hl] at hC
+  | some l =>
+  simp only [hl] at hC
+  unfold checkedSystem at hC
+  split at hC
+  case isFalse => contradiction
+  rename_i hv
+  cases hC
+  exact h l hv hfit.2 hl
+
 /-- **Lowering a statement is sound.** If the chip system a statement lowers to is satisfied,
 every invocation's chip constraints hold on its vectors, every copy constraint holds, and each
 public word's bits above its value's width are zero. -/
@@ -611,19 +566,15 @@ theorem Statement.lower_sound (S : Statement) {C : ChipSystem} (hC : S.lower = s
     (∀ c ∈ S.copyConstraints, c.Holds (vectorBits S C W) (publicBits C pub)) ∧
     (∀ j, j < S.publicWidths.size → ∀ i, S.publicWidths[j]! ≤ i → i < 64 →
       publicBits C pub j i = false) := by
-  unfold Statement.lower at hC
-  by_cases hfit : S.privatesHomed = true ∧ S.regions.all (·.chip.RowsFit) = true
-  case neg => simp only [hfit, ↓reduceIte, reduceCtorEq] at hC
-  simp only [hfit, and_self, ↓reduceIte] at hC
-  replace hfit := hfit.2
-  cases hl : S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) with
-  | none => simp [hl] at hC
-  | some l =>
-  simp only [hl] at hC
-  unfold checkedSystem at hC
-  split at hC
-  case isFalse => contradiction
-  cases hC
+  revert pub W hsat
+  refine S.lower_cases hC (motive := fun C => ∀ (pub : PublicInput C.publicWords)
+    (W : Witness C.wordLog), C.Satisfies pub W →
+    (∀ r inv, r < S.regions.size → inv < (S.regions[r]!).invocations →
+      (S.regions[r]!).chip.Holds fun id => vectorBits S C W ⟨r, inv, id⟩) ∧
+    (∀ c ∈ S.copyConstraints, c.Holds (vectorBits S C W) (publicBits C pub)) ∧
+    (∀ j, j < S.publicWidths.size → ∀ i, S.publicWidths[j]! ≤ i → i < 64 →
+      publicBits C pub j i = false)) ?_
+  intro l _ hfit hl pub W hsat
   obtain ⟨hchips, hchecks⟩ := (ChipSystem.satisfies_iff _ pub W).mp hsat
   have hlist := forall₂_of_mapM_eq_some hl
   refine ⟨?_, ?_, ?_⟩
@@ -731,20 +682,20 @@ theorem Statement.lower_sound (S : Statement) {C : ChipSystem} (hC : S.lower = s
 
 /-- A lowered statement has one public word per public value. -/
 theorem Statement.lower_publicWords (S : Statement) {C : ChipSystem} (hC : S.lower = some C) :
-    C.publicWords = S.publicWidths.size := by
-  unfold Statement.lower at hC
-  by_cases hfit : S.privatesHomed = true ∧ S.regions.all (·.chip.RowsFit) = true
-  case neg => simp only [hfit, ↓reduceIte, reduceCtorEq] at hC
-  simp only [hfit, and_self, ↓reduceIte] at hC
-  replace hfit := hfit.2
-  cases hl : S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) with
-  | none => simp [hl] at hC
-  | some l =>
-  simp only [hl] at hC
-  unfold checkedSystem at hC
-  split at hC
-  case isFalse => contradiction
-  cases hC
-  rfl
+    C.publicWords = S.publicWidths.size :=
+  S.lower_cases hC (motive := fun C => C.publicWords = S.publicWidths.size)
+    fun _ _ _ _ => rfl
+
+/-- **A satisfiable public input is canonical.** Each public word's bits at or above its value's
+width are zero, so the word is its value, zero-extended. -/
+theorem Statement.publicInput_canonical (S : Statement) {C : ChipSystem} (hC : S.lower = some C)
+    (pub : PublicInput C.publicWords) (W : Witness C.wordLog) (hsat : C.Satisfies pub W)
+    (j : Fin C.publicWords) (i : Nat) (hi : S.publicWidths[j.val]! ≤ i) :
+    (pub j).getLsbD i = false := by
+  by_cases h64 : i < 64
+  · have hj : j.val < S.publicWidths.size := Statement.lower_publicWords S hC ▸ j.isLt
+    have := (Statement.lower_sound S hC pub W hsat).2.2 j.val hj i hi h64
+    simpa [publicBits, j.isLt] using this
+  · exact BitVec.getLsbD_of_ge _ _ (by omega)
 
 end Arithmetization

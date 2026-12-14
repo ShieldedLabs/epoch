@@ -1,5 +1,6 @@
 import Epoch.Arithmetization.Builder
 import Epoch.Proofs.Arithmetization.Addition
+import Epoch.Proofs.Arithmetization.Program
 
 /-!
 # Specifications of builder programs
@@ -177,22 +178,39 @@ end Positions
 
 /-! ## Specifications -/
 
-/-- A specification of `prog`. Run from any well-formed state, it grows the state, its result
-`r` satisfies `P r`, and `φ r F v` holds in every state `F` the run grows into that reads only
-earlier positions and whose constraints hold on `v`. -/
-def Spec {α : Type} (prog : BuilderM α) (P : α → Prop)
+/-- The chip builder's states, as specifications see them: a finished state holds on committed
+vectors `v` when it reads only earlier positions and its constraints hold on `v`. -/
+def chipLogic : Logic BuildState (Nat → Bits) where
+  WF    := BuildState.WF
+  Grows := Grows
+  refl  := Grows.refl
+  trans := Grows.trans
+  Holds := fun F v => F.ReadsEarlier ∧ F.Sat v
+
+/-- A specification of chip program `prog` (see `Logic.Spec`): its result `r` satisfies `P r`, a
+fact about the result alone such as its width, and `φ r F v` holds in every state `F` the run
+grows into that reads only earlier positions and whose constraints hold on `v`. -/
+abbrev Spec {α : Type} (prog : BuilderM α) (P : α → Prop)
     (φ : α → BuildState → (Nat → Bits) → Prop) : Prop :=
-  ∀ s : BuildState, s.WF →
-    Grows s (prog.run s).2 ∧ P (prog.run s).1 ∧
-      ∀ F v, Grows (prog.run s).2 F → F.ReadsEarlier → F.Sat v → φ (prog.run s).1 F v
+  chipLogic.Spec (fun _ => True) prog (fun _ r _ => P r) φ
 
 namespace Spec
 
 variable {α β γ : Type}
 
+/-- A specification from a proof about one run: it grows the state, its result satisfies `P`,
+and `φ` holds in every state it grows into that reads only earlier positions and holds. -/
+theorem ofRun {prog : BuilderM α} {P : α → Prop} {φ : α → BuildState → (Nat → Bits) → Prop}
+    (h : ∀ s : BuildState, s.WF → Grows s (prog.run s).2 ∧ P (prog.run s).1 ∧
+      ∀ F v, Grows (prog.run s).2 F → F.ReadsEarlier → F.Sat v → φ (prog.run s).1 F v) :
+    Spec prog P φ := fun s hs _ =>
+  let ⟨g, p, sem⟩ := h s hs
+  ⟨g.wf hs, g, p, fun F v hG ⟨hR, hS⟩ => sem F v hG hR hS⟩
+
 theorem pure {a : α} {P : α → Prop} {φ : α → BuildState → (Nat → Bits) → Prop} (hP : P a)
     (hφ : ∀ F v, φ a F v) : Spec (Pure.pure a) P φ :=
-  fun s _ => ⟨Grows.refl s, hP, fun F v _ _ _ => hφ F v⟩
+  Logic.mono (Logic.pure a) (fun _ h => h) (fun _ _ _ _ _ ⟨h, _⟩ => h ▸ hP)
+    (fun _ _ F v _ _ _ h => h ▸ hφ F v)
 
 /-- Returning `a` gives `a`, and says nothing about values. -/
 theorem pure_eq (a : α) : Spec (Pure.pure a) (· = a) (fun _ _ _ => True) :=
@@ -201,9 +219,9 @@ theorem pure_eq (a : α) : Spec (Pure.pure a) (· = a) (fun _ _ _ => True) :=
 /-- Weaken what a specification says. -/
 theorem mono {prog : BuilderM α} {P P' : α → Prop} {φ φ' : α → BuildState → (Nat → Bits) → Prop}
     (h : Spec prog P φ) (hP : ∀ r, P r → P' r) (hφ : ∀ r F v, P r → φ r F v → φ' r F v) :
-    Spec prog P' φ' := fun s hs =>
-  let ⟨g, p, sem⟩ := h s hs
-  ⟨g, hP _ p, fun F v hG hR hS => hφ _ F v p (sem F v hG hR hS)⟩
+    Spec prog P' φ' :=
+  Logic.mono h (fun _ h => h) (fun _ _ _ _ _ h => hP _ h)
+    (fun _ _ F v _ hr _ h => hφ _ F v hr h)
 
 /-- One program after another: the second may rely on the first's result facts, and the
 values of both hold at the end. -/
@@ -212,11 +230,12 @@ theorem bind {x : BuilderM α} {f : α → BuilderM β} {P : α → Prop}
     {ψ : α → β → BuildState → (Nat → Bits) → Prop}
     (hx : Spec x P φ) (hf : ∀ a, P a → Spec (f a) (Q a) (ψ a)) :
     Spec (x >>= f) (fun b => ∃ a, P a ∧ Q a b)
-      (fun b F v => ∃ a, P a ∧ Q a b ∧ φ a F v ∧ ψ a b F v) := fun s hs =>
-  let ⟨g₁, p₁, sem₁⟩ := hx s hs
-  let ⟨g₂, p₂, sem₂⟩ := hf _ p₁ _ (g₁.wf hs)
-  ⟨g₁.trans g₂, ⟨_, p₁, p₂⟩,
-    fun F v hG hR hS => ⟨_, p₁, p₂, sem₁ F v (g₂.trans hG) hR hS, sem₂ F v hG hR hS⟩⟩
+      (fun b F v => ∃ a, P a ∧ Q a b ∧ φ a F v ∧ ψ a b F v) := by
+  refine Logic.mono (Logic.bindP P hx (fun _ _ _ _ h => h) fun a ha =>
+    Logic.mono (φ' := fun b F v => Q a b ∧ ψ a b F v) (hf a ha) (fun _ _ => trivial)
+      (fun _ _ _ _ _ h => h) (fun _ _ _ _ _ hQ _ h => ⟨hQ, h⟩)) (fun _ h => h) ?_ ?_
+  · rintro s b u - - ⟨a, t, ha, hb⟩; exact ⟨a, ha, hb⟩
+  · rintro s b F v - - - ⟨a, ha, hφ, hQ, hψ⟩; exact ⟨a, ha, hQ, hφ, hψ⟩
 
 /-- A vector of programs, run in order. -/
 theorem ofFnM {n : Nat} {f : Fin n → BuilderM α} {P : Fin n → α → Prop}
@@ -242,17 +261,11 @@ theorem foldlM {δ : Type} {f : β → γ → BuilderM β} (I : β → Prop)
     (μ : β → BuildState → (Nat → Bits) → δ) (step : BuildState → (Nat → Bits) → δ → γ → δ)
     (h : ∀ acc x, I acc → Spec (f acc x) I (fun r F v => μ r F v = step F v (μ acc F v) x)) :
     ∀ (xs : List γ) (init : β), I init →
-      Spec (xs.foldlM f init) I (fun r F v => μ r F v = xs.foldl (step F v) (μ init F v)) := by
-  intro xs
-  induction xs with
-  | nil => intro init hI; exact pure hI fun _ _ => rfl
-  | cons x xs ih =>
-    intro init hI
-    rw [List.foldlM_cons]
-    refine mono (bind (h init x hI) fun acc hacc => ih acc hacc) ?_ ?_
-    · rintro r ⟨_, _, hr⟩; exact hr
-    · rintro r F v - ⟨acc, -, -, e₁, e₂⟩
-      rw [e₂, e₁, List.foldl_cons]
+      Spec (xs.foldlM f init) I (fun r F v => μ r F v = xs.foldl (step F v) (μ init F v)) :=
+  fun xs init hI => Logic.mono (Logic.foldlM (fun _ => True) I xs μ step
+    (fun acc x _ hacc => Logic.mono (h acc x hacc) (fun _ _ => trivial)
+      (fun _ _ _ _ _ h => ⟨trivial, h⟩) (fun _ _ _ _ _ _ _ h => h)) init hI)
+    (fun _ h => h) (fun _ _ _ _ _ h => h.2) (fun _ _ _ _ _ _ _ h => h)
 
 end Spec
 
@@ -270,7 +283,7 @@ theorem run_addExpression (op : Op) (width : Nat) (s : BuildState) :
 theorem addExpression_spec (op : Op) (w : Nat) :
     Spec (addExpression op w) (fun r => r.width = w)
       (fun r F v => F.val v r.expr = op.eval v (F.val v) w) := by
-  intro s hs
+  refine Spec.ofRun fun s hs => ?_
   rw [run_addExpression]
   refine ⟨⟨⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, fun h => ⟨by simp [h.1], h.2⟩⟩, rfl,
     fun F v hG hR _ => ?_⟩
@@ -307,7 +320,7 @@ theorem run_addCommitted (w : Nat) (s : BuildState) :
 /-- A new committed vector has width `w`; what it holds is up to the constraints. -/
 theorem addCommitted_spec (w : Nat) :
     Spec (addCommitted w) (fun r => r.width = w) (fun _ _ _ => True) := by
-  intro s _
+  refine Spec.ofRun fun s _ => ?_
   rw [run_addCommitted]
   exact ⟨⟨⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, fun h => ⟨by simp [h.1], by simp [h.2]⟩⟩,
     rfl, fun _ _ _ _ _ => trivial⟩
@@ -325,7 +338,7 @@ theorem run_input (name : String) (w : Nat) (s : BuildState) :
 theorem input_spec (name : String) (w : Nat) :
     Spec (input name w) (fun r => r.width = w)
       (fun r F v => F.Input v name r) := by
-  intro s hs
+  refine Spec.ofRun fun s hs => ?_
   rw [run_input]
   refine ⟨⟨⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩,
     fun h => ⟨by simp [h.1], by simp [h.2]⟩⟩, rfl, fun F v hG hR _ => ?_⟩
@@ -355,7 +368,7 @@ theorem run_and (x y : Vec) (s : BuildState) :
 theorem and_spec (x y : Vec) :
     Spec (and x y) (fun r => r.width = x.width)
       (fun r F v => ∀ i < x.width, F.val v r.expr i = (F.val v x.expr i && F.val v y.expr i)) := by
-  intro s hs
+  refine Spec.ofRun fun s hs => ?_
   rw [run_and]
   refine ⟨⟨⟨[_], rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩,
     fun h => ⟨by simp [h.1], by simp [h.2]⟩⟩, rfl, fun F v hG _ hS i hi => ?_⟩
@@ -375,7 +388,7 @@ theorem run_assertZero (d : Vec) (s : BuildState) :
 theorem assertZero_spec (d : Vec) :
     Spec (assertZero d) (fun _ => True)
       (fun _ F v => ∀ i < d.width, F.val v d.expr i = false) := by
-  intro s hs
+  refine Spec.ofRun fun s hs => ?_
   rw [run_assertZero]
   refine ⟨⟨⟨[_, _], rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩,
     fun h => ⟨by simp [h.1], h.2⟩⟩, trivial, fun F v hG hR hS i hi => ?_⟩
@@ -419,7 +432,7 @@ theorem run_output_new (name : String) (value : Vec) (s : BuildState)
 /-- `output name value` names a committed vector equal to `value` below its width. -/
 theorem output_spec (name : String) (value : Vec) :
     Spec (output name value) (fun _ => True) (fun _ F v => F.Output v name value) := by
-  intro s hs
+  refine Spec.ofRun fun s hs => ?_
   cases hc : committedId? s value with
   | some id =>
     -- `value` is committed vector `id` already.
@@ -490,7 +503,7 @@ theorem pushAdditionRows_spec (x y sum : Vec) (w : Nat) (hx : x.width = w) (hy :
     Spec (pushAdditionRows x y sum) (fun _ => True)
       (fun _ F v => ∀ i < w, F.val v sum.expr i =
         (F.word v w x + F.word v w y).getLsbD i) := by
-  intro s hs
+  refine Spec.ofRun fun s hs => ?_
   rw [run_pushAdditionRows]
   refine ⟨⟨⟨_, rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, fun h => ⟨by simp [h.1], h.2⟩⟩, trivial,
     fun F v hG hR hS => ?_⟩

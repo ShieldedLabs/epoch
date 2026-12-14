@@ -31,38 +31,38 @@ constants, the leaf, then each layer's sibling and position bit as private input
 
 open Transaction in
 /-- The key of layer `l`, as constants. -/
-def nodeKey (l : Nat) : Vector Value 8 :=
+def nodeKey (l : Nat) : Vector (Value 32) 8 :=
   (domainKey (nodeDomain l)).map fun word => Value.constant 32 word.toNat
 
 /-- The private inputs of one layer: its sibling, then its position bit. -/
-def layerInputs : StatementM (Vector Value 8 × Value) := do
+def layerInputs : StatementM (Vector (Value 32) 8 × Value 1) := do
   let sibling ← privateInputs 8 32
   let bit ← privateInputs 1 1
   return (sibling, bit[0])
 
 /-- What the program returns, as the Rust example keeps them: the leaf, each layer's sibling and
 position bit, and the public values the root is. -/
-structure Handles where
-  leaf : Vector Value 8
-  path : List (Vector Value 8 × Value)
+structure Handles (n : Nat) where
+  leaf : Vector (Value 32) 8
+  path : Vector (Vector (Value 32) 8 × Value 1) n
   root : List Nat
 
 /-- The statement program at depth `n`, after the compression region `blake3`. -/
-def body (n blake3 : Nat) : StatementM Handles := do
-  let keys := (List.range n).map nodeKey
+def body (n blake3 : Nat) : StatementM (Handles n) := do
+  let keys := Vector.ofFn fun l : Fin n => nodeKey l
   let leaf ← privateInputs 8 32
-  let path ← (List.range n).mapM fun _ => layerInputs
+  let path ← Vector.ofFnM fun _ : Fin n => layerInputs
   let root ← merkleRoot blake3 keys leaf path
   let rootIds ← publicOutput root.toList
   return ⟨leaf, path, rootIds⟩
 
 /-- The statement program at depth `n`. -/
-def program (n : Nat) : StatementM Handles := do
+def program (n : Nat) : StatementM (Handles n) := do
   let blake3 ← Gadgets.Blake3.new
   body n blake3
 
 /-- The program's handles. -/
-def handles (n : Nat) : Handles := ((program n).run {}).1
+def handles (n : Nat) : Handles n := ((program n).run {}).1
 
 /-- The statement the program builds, before it is finished: where each private input lives. -/
 def built (n : Nat) : StatementBuilder := ((program n).run {}).2
@@ -104,17 +104,17 @@ def encodePublic (C : ChipSystem) (root : Digest) : PublicInput C.publicWords :=
 open Transaction in
 /-- The root public input `pub` states: the low 32 bits of each of the first 8 public words. -/
 def rootOf (C : ChipSystem) (pub : PublicInput C.publicWords) : Digest :=
-  Vector.ofFn fun j : Fin 8 => publicWord C pub j
+  Vector.ofFn fun j : Fin 8 => publicWord 32 C pub j
 
 /-- The private witness that witness `W` of `C`, on public input `pub`, holds: the values of the
 program's handles. -/
 def extract (n : Nat) (C : ChipSystem) (pub : PublicInput C.publicWords)
     (W : R1CS.Witness C.wordLog) : PathWitness n :=
   let value := (built n).eval (vectorBits (statement n) C W) (publicBits C pub)
-  { leaf := Vector.ofFn fun k => toWord 32 (value (handles n).leaf[k])
-    bits := Vector.ofFn fun l => value ((handles n).path.getD l default).2 0
+  { leaf := Vector.ofFn fun k => toWord 32 (value (handles n).leaf[k].expr)
+    bits := Vector.ofFn fun l => value (handles n).path[l].2.expr 0
     sib  := Vector.ofFn fun l => Vector.ofFn fun k =>
-      toWord 32 (value ((handles n).path.getD l default).1[k]) }
+      toWord 32 (value (handles n).path[l].1[k].expr) }
 
 open Transaction in
 /-- The reduction from the statement to the chip system `C`. Completeness is not covered here,

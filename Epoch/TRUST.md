@@ -13,16 +13,19 @@ Lean, which are checked by compiled code, and which do not exist yet.
 2. **Circuit to specification (proved).** The circuit is a statement program in Lean, which
    mirrors the Rust one operation for operation, and the `ChipSystem` `C` it lowers to, as
    defined in `Epoch/R1CS.lean`. The proof has three layers, each proved once and reused:
-   - **Lowering** (`Epoch/Proofs/Arithmetization`). `Statement.lower_sound` holds for every
-     statement: if `C` is satisfied, every invocation's chip constraints hold on its vectors,
-     every copy constraint holds, and each public word's bits above its value's width are zero.
-     `lower_sound` does the same for every chip, and the specifications of the statement
-     builder's operations say what the copy constraints mean: each call's inputs equal the
-     values passed, and each public output its value.
+   - **Lowering** (`Epoch/Proofs/Arithmetization`). Chip and statement programs share one
+     program logic (`Program.lean`: `Logic.Spec` and its combinators). `Statement.lower_sound`
+     holds for every statement: if `C` is satisfied, every invocation's chip constraints hold on
+     its vectors, every copy constraint holds, and each public word's bits above its value's
+     width are zero (`Statement.publicInput_canonical`). `lower_sound` does the same for every
+     chip, and the specifications of the statement builder's operations say what the copy
+     constraints mean: through a chip's interface table (`callChip_spec`), each call's inputs
+     equal the values passed and its outputs are typed, and each public output is its value.
    - **Gadgets** (`Epoch/Proofs/Gadgets`). A Lean copy of the chip builder produces each chip's
      IR, and the chip's proof is about that program; the kernel checks once per chip that it is
      well formed, and that its interface is as calls bind it. The BLAKE3 gadgets' specifications
-     (`compress_spec`, `hash_spec`, `merkleNode_spec`, `merkleRoot_spec`) build on the chip's.
+     (`compress_spec`, `hash_spec`, `merkleNode_spec`, and `merkleRoot_spec`, stated against
+     the transaction statement's `merkleRoot`) build on the chip's.
    - **Statements** (`Epoch/Proofs/Examples`). A statement's proof composes its program's
      specification from the gadgets', and reads it as the statement's specification.
 
@@ -83,7 +86,7 @@ Lean, which are checked by compiled code, and which do not exist yet.
   testing the method, not literally part of the transaction circuit. The transaction requires
   the root to equal the anchor only when the value is nonzero, which needs a conditional check
   built from gates. Placing the Merkle path inside a larger statement is covered: its
-  specification holds in every statement its program grows into (`StatementSpec`). What is
+  specification holds in every statement its program grows into (`Logic.Spec`). What is
   missing is the transaction's program and its other chips.
 - **The public input layout.** The Merkle path system takes the root as eight 64-bit public
   words, each holding one 32-bit word in its low half. This is the slice's own layout, not the
@@ -108,11 +111,12 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## Known costs of extending it
 
-- **Widths.** A value's width is not part of its type, so a specification that needs one, such
-  as a call's input widths matching its chip's, takes it as a hypothesis, and each program
-  carries its results' widths through `StatementSpec.bindP`. With values of 1, 32 and 64 bits and
-  slices, these side conditions grow with the transaction; carrying widths in the specifications'
-  well-formedness, or in `Value`'s type, would remove most of them.
+- **Widths in the chip builder.** Statement values carry their width in their type
+  (`Value w`), so statement programs and their proofs need no width facts, and a call's widths
+  are checked once per chip, by its interface table. Chip-builder vectors (`Vec`) still carry
+  their width at run time, so a chip's proof threads width facts through its program, as the
+  compression chip's does; the transaction's chips would each do so again, which typing `Vec` by
+  width would remove.
 - **Lean-only instances.** Lowering fails, as Rust's `finish` panics, if a private input lives in
   no call input; the other checks Rust's `finish` makes are not mirrored, so a statement CI never
   exports could lower in Lean where Rust would reject it. The proofs hold for it all the same.
