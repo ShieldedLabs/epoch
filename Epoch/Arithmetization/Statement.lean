@@ -1,0 +1,282 @@
+import Epoch.Arithmetization.IR
+
+/-!
+# Statement builder
+
+A Lean mirror of the Rust `StatementBuilder` (`crates/arithmetization/src/statement.rs`): a
+statement is calls to regions, each region one chip stamped into invocations, and values are
+GF(2)-linear expressions over the regions' committed vectors, the public values and the private
+inputs. Each call input becomes one copy constraint, the input vector XOR its expression, except
+the first input to take a private input whole: the private input lives there, with no
+constraint. `finish` turns the calls and public outputs into copy constraints, in Rust's order,
+with every private input read where it lives.
+
+Each operation does what Rust's does, in the same order, so that a statement written here lowers
+to the same chip system; a compiled check compares the two. Rust's checks of misuse, which panic,
+are not mirrored: a statement that would panic in Rust is not one the check can pass.
+
+A call takes its inputs in the chip's declaration order and returns its outputs in that order;
+Rust's binding by name only reorders them.
+-/
+
+namespace Arithmetization
+
+/-- A committed vector of one invocation of a region. -/
+structure InvocationVector where
+  region     : Nat
+  invocation : Nat
+  committed  : Nat
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Where the bits of an expression come from. -/
+inductive Origin where
+  | invocation (vector : InvocationVector)
+  | publicValue (id : Nat)
+  | privateInput (id : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Bits `sourceLow` onward of `source`, `length` of them, placed at rows `destinationLow` onward
+of a copy constraint or expression. -/
+structure Placement (S : Type) where
+  source         : S
+  sourceLow      : Nat
+  destinationLow : Nat
+  length         : Nat
+  deriving DecidableEq, Repr
+
+/-- All `width` bits of `source`, at rows 0 onward. -/
+def Placement.whole {S : Type} (source : S) (width : Nat) : Placement S := ⟨source, 0, 0, width⟩
+
+/-- A value of up to 64 bits: the XOR of its placements and its constant. -/
+structure LinearExpression where
+  width    : Nat
+  terms    : List (Placement Origin)
+  constant : Nat
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A value of the statement. Rust's `Value` is a handle to one of these. -/
+abbrev Value := LinearExpression
+
+/-- The constant `value`, of `width` bits. -/
+def Value.constant (width value : Nat) : Value := ⟨width, [], value⟩
+
+/-- All `width` bits of `origin`. -/
+def LinearExpression.whole (width : Nat) (origin : Origin) : LinearExpression :=
+  ⟨width, [Placement.whole origin width], 0⟩
+
+/-- The private input this expression is, if it is exactly one, whole. -/
+def LinearExpression.asWholePrivate (e : LinearExpression) : Option Nat :=
+  match e.terms with
+  | [⟨.privateInput id, 0, 0, length⟩] =>
+    if length = e.width ∧ e.constant = 0 then some id else none
+  | _ => none
+
+/-! ## Normal form
+
+Rust sorts by the derived order: an invocation vector before a public value before a private
+input, and fields in declaration order. -/
+
+/-- The sort key of an origin. -/
+def Origin.key : Origin → List Int
+  | .invocation v => [0, v.region, v.invocation, v.committed]
+  | .publicValue id => [1, id]
+  | .privateInput id => [2, id]
+
+/-- Lexicographic `≤` on keys. -/
+def keyLe : List Int → List Int → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | x :: xs, y :: ys => x < y || (x == y && keyLe xs ys)
+
+/-- One placed bit: its origin, its offset (source bit minus row) and its row. -/
+abbrev PlacedBit := Origin × Int × Nat
+
+def PlacedBit.key (b : PlacedBit) : List Int := b.1.key ++ [b.2.1, (b.2.2 : Int)]
+
+def Placement.key (p : Placement Origin) : List Int :=
+  p.source.key ++ [(p.sourceLow : Int), p.destinationLow, p.length]
+
+/-- The bits a placement places. -/
+def Placement.bits (p : Placement Origin) : List PlacedBit :=
+  (List.range p.length).map fun t =>
+    (p.source, (p.sourceLow : Int) - p.destinationLow, p.destinationLow + t)
+
+/-- Drops each bit that equals the one before it kept, as a stack: of a sorted list, the bits
+placed an odd number of times. The result is last bit first. -/
+def cancelPairs (bits : List PlacedBit) : List PlacedBit :=
+  bits.foldl (fun kept bit => match kept with
+    | last :: rest => if last = bit then rest else bit :: kept
+    | [] => [bit]) []
+
+/-- Runs of bits of one origin and offset on consecutive rows, as placements, last first. -/
+def mergeRuns (bits : List PlacedBit) : List (Placement Origin) :=
+  bits.foldl (fun placements (origin, offset, row) =>
+    let sourceLow := (row + offset).toNat
+    match placements with
+    | last :: rest =>
+      if last.source = origin ∧ last.destinationLow + last.length = row ∧
+          last.sourceLow + last.length = sourceLow then
+        { last with length := last.length + 1 } :: rest
+      else ⟨origin, sourceLow, row, 1⟩ :: placements
+    | [] => [⟨origin, sourceLow, row, 1⟩]) []
+
+/-- XORs away bits placed twice on one row, merges runs of the same source and offset, and
+sorts, as Rust's `normalize`. -/
+def normalize (terms : List (Placement Origin)) : List (Placement Origin) :=
+  let bits := (terms.flatMap Placement.bits).mergeSort fun a b => keyLe a.key b.key
+  let kept := (cancelPairs bits).reverse
+  (mergeRuns kept).reverse.mergeSort fun a b => keyLe a.key b.key
+
+/-! ## Regions and the builder -/
+
+/-- Where one input of one invocation gets its value. -/
+inductive InputSource where
+  /-- The private input that lives in this input, with no copy constraint. -/
+  | privateInput (id : Nat)
+  /-- An expression, which a copy constraint equates the input with. -/
+  | expression (e : LinearExpression)
+  deriving Inhabited
+
+/-- One chip with the sources of its invocations' inputs: input `i` of invocation `s` at
+`s * inputs + i`. -/
+structure Region where
+  name         : String
+  chip         : Chip
+  invocations  : Nat
+  inputSources : Array InputSource
+  deriving Inhabited
+
+/-- The width of committed vector `id` of `chip`. -/
+def Chip.committedWidth (chip : Chip) (id : Nat) : Nat := chip.committedWidths.getD id 0
+
+/-- The statement built so far. -/
+structure StatementBuilder where
+  regions         : Array Region := #[]
+  publicWidths    : Array Nat := #[]
+  publicOutputs   : Array (Nat × LinearExpression) := #[]
+  /-- Each private input's width, and the call input it lives in once a call takes it whole. -/
+  privateInputs   : Array (Nat × Option InvocationVector) := #[]
+  invocationOrder : Array (Nat × Nat) := #[]
+
+abbrev StatementM := StateM StatementBuilder
+
+/-- Adds a region of `chip`. Returns its position. -/
+def addRegion (name : String) (chip : Chip) : StatementM Nat :=
+  modifyGet fun s => (s.regions.size, { s with regions := s.regions.push ⟨name, chip, 0, #[]⟩ })
+
+/-- A private input of `width` bits. -/
+def privateInput (width : Nat) : StatementM Value :=
+  modifyGet fun s =>
+    (LinearExpression.whole width (.privateInput s.privateInputs.size),
+     { s with privateInputs := s.privateInputs.push (width, none) })
+
+/-- `n` private inputs of `width` bits, as Rust's `private_input::<n>`. -/
+def privateInputs (n width : Nat) : StatementM (Vector Value n) :=
+  Vector.ofFnM fun _ => privateInput width
+
+/-- Where one input of a call gets its value: the private input it is, if it is one whole that
+lives nowhere yet, which then lives here; else the expression. -/
+def bindInput (target : InvocationVector) (value : Value) : StatementM InputSource := do
+  let s ← get
+  match value.asWholePrivate with
+  | some id =>
+    match s.privateInputs[id]? with
+    | some (width, none) =>
+      if width = value.width then
+        set { s with privateInputs := s.privateInputs.set! id (width, some target) }
+        return .privateInput id
+      else return .expression value
+    | _ => return .expression value
+  | none => return .expression value
+
+/-- The next invocation of region `region`, with `inputs` in its chip's declaration order.
+Returns its outputs, in declaration order. -/
+def call (region : Nat) (inputs : List Value) : StatementM (List Value) := do
+  let r := (← get).regions[region]!
+  let invocation := r.invocations
+  let target := fun committed => InvocationVector.mk region invocation committed
+  let sources ← (r.chip.inputs.zip inputs).mapM fun (named, value) =>
+    bindInput (target named.id) value
+  modify fun s => { s with
+    regions := s.regions.modify region fun r =>
+      { r with inputSources := r.inputSources ++ sources.toArray, invocations := invocation + 1 }
+    invocationOrder := s.invocationOrder.push (region, invocation) }
+  return r.chip.outputs.map fun named =>
+    LinearExpression.whole (r.chip.committedWidth named.id) (.invocation (target named.id))
+
+/-- Makes each value public. Returns their positions among the public values. -/
+def publicOutput (values : List Value) : StatementM (List Nat) :=
+  values.mapM fun value => modifyGet fun s =>
+    (s.publicWidths.size,
+     { s with publicWidths := s.publicWidths.push value.width
+              publicOutputs := s.publicOutputs.push (s.publicWidths.size, value) })
+
+/-! ## Finishing -/
+
+/-- A copy constraint: the XOR of the committed placements is the constant XOR the public
+placements, on each of its rows. -/
+structure CopyConstraint where
+  committed : List (Placement InvocationVector)
+  publics   : List (Placement Nat)
+  constant  : Nat
+  deriving DecidableEq, Repr
+
+/-- A finished statement: its regions, the widths of its public values, and its copy
+constraints. -/
+structure Statement where
+  regions         : Array Region
+  publicWidths    : Array Nat
+  copyConstraints : List CopyConstraint
+
+/-- `e` with every private input replaced by the invocation vector it lives in. -/
+def StatementBuilder.resolve (s : StatementBuilder) (e : LinearExpression) : LinearExpression :=
+  { e with terms := normalize (e.terms.map fun p =>
+      match p.source with
+      | .privateInput id =>
+        match s.privateInputs[id]? with
+        | some (_, some home) => { p with source := .invocation home }
+        | _ => p
+      | _ => p) }
+
+/-- A copy constraint from normalized terms, split into committed and public placements. -/
+def copyConstraint (terms : List (Placement Origin)) (constant : Nat) : CopyConstraint where
+  committed := terms.filterMap fun p => match p.source with
+    | .invocation v => some { p with source := v }
+    | _ => none
+  publics := terms.filterMap fun p => match p.source with
+    | .publicValue id => some { p with source := id }
+    | _ => none
+  constant := constant
+
+/-- The copy constraint equating `target`, `width` bits wide, with `e`. -/
+def StatementBuilder.equate (s : StatementBuilder) (e : LinearExpression) (target : Origin)
+    (width : Nat) : CopyConstraint :=
+  let e := s.resolve e
+  copyConstraint (normalize (e.terms ++ [Placement.whole target width])) e.constant
+
+/-- The copy constraints of invocation `invocation` of region `region`: one per input fed by
+an expression, in declaration order. -/
+def StatementBuilder.callConstraints (s : StatementBuilder) (region invocation : Nat) :
+    List CopyConstraint :=
+  let r := s.regions[region]!
+  r.chip.inputs.zipIdx.filterMap fun (named, i) =>
+    match r.inputSources[invocation * r.chip.inputs.length + i]! with
+    | .privateInput _ => none
+    | .expression e =>
+      some (s.equate e (.invocation ⟨region, invocation, named.id⟩)
+        (r.chip.committedWidth named.id))
+
+/-- The statement: each call's copy constraints in call order, then each public output's. -/
+def StatementBuilder.finish (s : StatementBuilder) : Statement where
+  regions := s.regions
+  publicWidths := s.publicWidths
+  copyConstraints :=
+    s.invocationOrder.toList.flatMap (fun (region, invocation) =>
+      s.callConstraints region invocation) ++
+    s.publicOutputs.toList.map fun (id, e) => s.equate e (.publicValue id) e.width
+
+/-- Run a statement program from the empty builder and finish it. -/
+def buildStatement {α : Type} (program : StatementM α) : Statement :=
+  (program.run {}).2.finish
+
+end Arithmetization

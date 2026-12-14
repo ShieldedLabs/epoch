@@ -1,11 +1,15 @@
 import Epoch.Blake3
 import Epoch.Arithmetization.Builder
+import Epoch.Arithmetization.Statement
 
 /-!
-# BLAKE3 compression chip
+# BLAKE3 in circuits
 
-A Lean mirror of `compression_chip` in `crates/arithmetization-gadgets/src/blake3.rs`:
-one compression of a block of the first chunk, with the next chaining value as its output.
+A Lean mirror of `crates/arithmetization-gadgets/src/blake3.rs`: the compression chip, and the
+statement gadgets that hash with it.
+
+The compression chip is one compression of a block of the first chunk, with the next chaining
+value as its output.
 
 The inputs are the chaining value (8 words, `chaining_value_0` onward), the block (16 words,
 `block_0` onward), `block_length`, `flags`, and the swap bits `swap_wide` and `swap_narrow`.
@@ -167,5 +171,67 @@ def swapWords (b : Bool) (pairs : List (Fin 16 × Fin 16)) (w : Vector (BitVec 3
 `wide`. -/
 def swapBlock (narrow wide : Bool) (block : Vector (BitVec 32) 16) : Vector (BitVec 32) 16 :=
   swapWords wide widePairs (swapWords narrow narrowPairs block)
+
+/-! ## In a statement
+
+Every hash of a statement is calls to one compression region, as Rust's `Blake3` handle makes
+them. -/
+
+/-- Adds the compression region. Returns its position, which the gadgets below take. -/
+def new : StatementM Nat := addRegion "blake3 compression" compressionChip
+
+/-- The conditional swap a compression applies to its block. -/
+inductive Swap where
+  /-- Both swap bits pinned to 0. -/
+  | none
+  /-- Words 0–7 with words 8–15 when the bit is 1. -/
+  | wide (bit : Value)
+  /-- Words 0–3 with words 4–7 when the bit is 1. -/
+  | narrow (bit : Value)
+
+/-- The inputs of one compression call, in the chip's declaration order. The swap bit that
+`swap` does not use is pinned to 0. -/
+def callInputs (cv : Vector Value 8) (block : Vector Value 16) (blockLength flags : Value)
+    (swap : Swap) : List Value :=
+  let zero := Value.constant 1 0
+  let (wide, narrow) := match swap with
+    | .none => (zero, zero)
+    | .wide bit => (bit, zero)
+    | .narrow bit => (zero, bit)
+  cv.toList ++ block.toList ++ [blockLength, flags, wide, narrow]
+
+/-- The flags of block `index` of `blocks`, in keyed hashing. -/
+def blockFlags (index blocks : Nat) : Nat :=
+  (_root_.Blake3.KEYED_HASH ||| (if index = 0 then _root_.Blake3.CHUNK_START else 0) |||
+    (if index + 1 = blocks then _root_.Blake3.CHUNK_END ||| _root_.Blake3.ROOT else 0)).toNat
+
+/-- The keyed hash of a message of `length` bytes, at most one chunk, held as little-endian
+words, with `swap` applied to the first block: one call per block, each from the chaining value
+the one before outputs. -/
+def hash (region : Nat) (key : Vector Value 8) (message : List Value) (length : Nat)
+    (swap : Swap) : StatementM (Vector Value 8) := do
+  let blocks := (length + 63) / 64
+  let zero := Value.constant 32 0
+  (List.range blocks).foldlM (fun cv index => do
+    let words := (message.drop (index * 16)).take 16
+    let block := Vector.ofFn fun i : Fin 16 => words.getD i.val zero
+    let blockLength := if index + 1 = blocks then length - index * 64 else 64
+    let swap := if index = 0 then swap else .none
+    let outputs ← call region (callInputs cv block (Value.constant 32 blockLength)
+      (Value.constant 32 (blockFlags index blocks)) swap)
+    return Vector.ofFn fun k : Fin 8 => outputs.getD k.val default) key
+
+/-- A 32-byte Merkle node: the keyed hash of `child` and `sibling`, with `child` first if `bit`
+is 0 and second if it is 1. -/
+def merkleNode (region : Nat) (key child sibling : Vector Value 8) (bit : Value) :
+    StatementM (Vector Value 8) :=
+  hash region key (child.toList ++ sibling.toList) 64 (.wide bit)
+
+/-- The root of a 32-byte Merkle tree above `leaf`: `path` lists, from the leaf up, each layer's
+sibling and position bit, and layer `l` hashes under `keys[l]`. -/
+def merkleRoot (region : Nat) (keys : List (Vector Value 8)) (leaf : Vector Value 8)
+    (path : List (Vector Value 8 × Value)) : StatementM (Vector Value 8) :=
+  (keys.zip path).foldlM (fun node (key, sibling, bit) => merkleNode region key node sibling bit)
+    leaf
 
 end Gadgets.Blake3

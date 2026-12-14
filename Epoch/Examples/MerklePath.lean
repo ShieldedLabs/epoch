@@ -1,5 +1,6 @@
 import Epoch.Gadgets.Blake3
 import Epoch.Arithmetization.Lowering
+import Epoch.Arithmetization.Layout
 import Epoch.Transaction.Tree
 
 /-!
@@ -22,6 +23,32 @@ word's high 32 bits to zero, so a root has one public input.
 namespace Examples.MerklePath
 
 open R1CS Arithmetization Gadgets.Blake3
+
+/-! ## The statement program
+
+The statement as `export_merkle_path.rs` builds it: the layer keys as constants, the leaf, then
+each layer's sibling and position bit as private inputs, the root by `merkleRoot`, and the root
+public. -/
+
+open Transaction in
+/-- The key of layer `l`, as constants. -/
+def nodeKey (l : Nat) : Vector Value 8 :=
+  (domainKey (nodeDomain l)).map fun word => Value.constant 32 word.toNat
+
+/-- The statement program at depth `n`. -/
+def program (n : Nat) : StatementM Unit := do
+  let blake3 ← Gadgets.Blake3.new
+  let keys := (List.range n).map nodeKey
+  let leaf ← privateInputs 8 32
+  let path ← (List.range n).mapM fun _ => do
+    let sibling ← privateInputs 8 32
+    let bit ← privateInputs 1 1
+    return (sibling, bit[0])
+  let root ← merkleRoot blake3 keys leaf path
+  let _ ← publicOutput root.toList
+
+/-- The statement at depth `n`. -/
+def statement (n : Nat) : Statement := buildStatement (program n)
 
 /-! ## Ports
 
@@ -61,7 +88,8 @@ def chip : R1CS.Chip := compressionChip.lower "blake3 compression" ports
 variable (n : Nat) [NeZero n]
 
 /-- One region: `n` invocations of the compression chip, one per layer. -/
-def regions : Array Region := #[{ chip := chip, invocations := n, wordBase := 0, gateBase := 0 }]
+def regions : Array R1CS.Region :=
+  #[{ chip := chip, invocations := n, wordBase := 0, gateBase := 0 }]
 
 /-! ## I/O checks -/
 

@@ -62,7 +62,7 @@ structure Chip where
   andConstraints  : List AndConstraint
   inputs          : List NamedVector
   outputs         : List NamedVector
-  deriving DecidableEq, Repr
+  deriving DecidableEq, Repr, Inhabited
 
 /-- The committed vector of the first entry named `name` in `vectors`, or 0 if there is none. -/
 def NamedVector.lookup (vectors : List NamedVector) (name : String) : Nat :=

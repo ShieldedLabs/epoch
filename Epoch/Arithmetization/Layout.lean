@@ -1,12 +1,15 @@
-import Epoch.Arithmetization.IR
+import Epoch.Arithmetization.Statement
 
 /-!
 # Layout
 
-Where one invocation of a chip puts its committed vectors and its AND constraints, as Rust's
-`ChipLayout` (`crates/arithmetization/src/layout.rs`) computes it. Each block goes at the next
-multiple of its width, in order; the invocation has the least power of two of columns, and of
-rows, that holds them, and at least one 64-bit word of each.
+Where everything goes, as `crates/arithmetization/src/layout.rs` computes it.
+
+- One invocation of a chip (Rust's `ChipLayout`): each committed vector and AND constraint goes
+  at the next multiple of its width, in order; the invocation has the least power of two of
+  columns, and of rows, that holds them, and at least one 64-bit word of each.
+- A statement (Rust's `StatementLayout`): each region's invocations are one span of columns and
+  one of rows, aligned to an invocation. Spans go in order of alignment, largest first.
 -/
 
 namespace Arithmetization
@@ -78,5 +81,35 @@ def Chip.rowBits (chip : Chip) : Nat :=
 so; the kernel checks it once per chip, in one linear pass, rather than a proof showing it. -/
 def Chip.RowsFit (chip : Chip) : Bool :=
   rowsFitFrom (2 ^ chip.rowBits) 0 chip.placedConstraints
+
+/-! ## Statements -/
+
+/-- Places spans of `(log2 of alignment, length)`, largest alignment first and otherwise in the
+order given, each at the next multiple of its alignment. Returns each span's offset, in the
+order given, and log2 of the total, rounded up to a power of two and to every alignment. -/
+def placeSpans (spans : List (Nat × Nat)) : List Nat × Nat :=
+  let order := (List.range spans.length).mergeSort fun i j =>
+    (spans.getD j (0, 0)).1 ≤ (spans.getD i (0, 0)).1
+  let (offsets, cursor) := order.foldl (fun (offsets, cursor) i =>
+    let (alignment, length) := spans.getD i (0, 0)
+    let offset := nextMultiple cursor (2 ^ alignment)
+    (offsets.set i offset, offset + length)) (List.replicate spans.length 0, 0)
+  (offsets, max (ceilLog2 cursor) ((spans.map (·.1)).foldl max 0))
+
+/-- Where a statement's regions go: each region's first column and first row, and log2 of the
+statement's columns and rows. -/
+structure StatementLayout where
+  columnOffsets : List Nat
+  rowOffsets    : List Nat
+  columnBits    : Nat
+  rowBits       : Nat
+
+/-- Lays out every region of `regions`. -/
+def StatementLayout.new (regions : List Region) : StatementLayout :=
+  let (columnOffsets, columnBits) := placeSpans (regions.map fun r =>
+    (r.chip.columnBits, r.invocations * 2 ^ r.chip.columnBits))
+  let (rowOffsets, rowBits) := placeSpans (regions.map fun r =>
+    (r.chip.rowBits, r.invocations * 2 ^ r.chip.rowBits))
+  { columnOffsets, rowOffsets, columnBits, rowBits }
 
 end Arithmetization
