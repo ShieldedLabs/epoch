@@ -61,11 +61,17 @@ def program (n : Nat) : StatementM (Handles n) := do
   let blake3 ← Gadgets.Blake3.new
   body n blake3
 
-/-- The program's handles. -/
-def handles (n : Nat) : Handles n := ((program n).run {}).1
+/-- The program's handles. It is irreducible, as `built` is, so that no proof evaluates the
+program, whose cost grows with the depth; `handles_eq` unfolds it. -/
+@[irreducible] def handles (n : Nat) : Handles n := ((program n).run {}).1
 
-/-- The statement the program builds, before it is finished: where each private input lives. -/
-def built (n : Nat) : StatementBuilder := ((program n).run {}).2
+theorem handles_eq (n : Nat) : handles n = ((program n).run {}).1 := by unfold handles; rfl
+
+/-- The statement the program builds, before it is finished: where each private input lives.
+`built_eq` unfolds it. -/
+@[irreducible] def built (n : Nat) : StatementBuilder := ((program n).run {}).2
+
+theorem built_eq (n : Nat) : built n = ((program n).run {}).2 := by unfold built; rfl
 
 /-- The statement at depth `n`. -/
 def statement (n : Nat) : Statement := (built n).finish

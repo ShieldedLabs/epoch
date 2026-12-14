@@ -82,6 +82,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - Lean's compiler and runtime, its JSON parser, and the check program, for step 3 and for the
   BLAKE3 test vectors, which are `#guard`s run by compiled evaluation.
 - The `blake3` crate, as the reference the test vector compares against.
+- Rust's `ChipSystem::to_json`, which writes the system that step 3 compares. Step 3 shows that
+  Lean's `C` equals what Rust exports, not what Rust holds in memory; until the verifier reads a
+  canonical encoding of `C` and binds its hash (step 4), the export is trusted to be faithful.
 - The CI workflow and the actions it pins: `lean-action` and the `axiom-audit` tool, which
   checks that every theorem uses only the standard axioms.
 
@@ -113,6 +116,26 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **Extraction.** `Reduction.Sound.decode_extracted` and `badEvent_imp` are one-line
   logical steps: there is no model of an extractor, its probability of success, or its running
   time.
+
+## Conventions for extending it
+
+- **A proof walks its program.** `Logic.Spec.intro`, then one `Logic.step` (`Spec.step` for a
+  chip) per part of the program that has a specification, then `Logic.done` or `Logic.last`. The
+  end receives every step's fact in program order, so adding a line to a program adds one step
+  and one name to its proof. Loops use `Logic.foldlM` and `Logic.ofFnM`.
+- **Widths are types.** Chip vectors are `Vec w` and statement values are `Value w`; neither
+  programs nor proofs state widths.
+- **A chip is called through its interface.** Each chip states its `Interface` in segments, as
+  its calls pass them, and checks it once with `decide +kernel`. Its call's specification then
+  reads each segment with `wordsOf_of_inputs`, `InputIs.wordOf` or `InputIs.bit`, and its outputs
+  with `wordsOf_outputsAs`, and applies the chip's theorem.
+- **Nothing evaluates a program.** Chips, a statement's built state and its handles are
+  `@[irreducible]`, each with an `_eq` lemma proved in its defining module. Proofs never use
+  `rfl`, `show` or `decide` against them; the kernel evaluates each chip only for its
+  well-formedness and interface checks.
+- **Public inputs are decoded generically.** A statement whose public values are words of one
+  width uses `encodeWords` and `decodeWords`, and `Statement.encodeWords_decodeWords` proves its
+  round trip.
 
 ## Known costs of extending it
 

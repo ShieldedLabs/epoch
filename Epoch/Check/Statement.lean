@@ -52,40 +52,57 @@ def leanOperand {n : Nat} (op : LocalOperand n) : List (List (Nat × Nat)) × Na
   ((List.finRange 64).map fun k => (op.lanes k).toList.map fun r => (r.word.val, r.bit.val),
    op.const.toNat)
 
-/-- Compare `n` JSON operands with `get`, lengths first. -/
+/-- Compare `n` JSON operands with `get`, lengths first, naming the first lane that differs. -/
 def compareOperands (what : String) (js : Array Json) (n : Nat)
     (get : Fin n → List (List (Nat × Nat)) × Nat) : Out Unit := do
   if js.size != n then fail s!"{what}: {js.size} operands, expected {n}"; return
   for i in List.finRange n do
-    if (← parseOperand js[i.val]!) != get i then fail s!"{what} {i.val}"
+    let (rust, rustConst) ← parseOperand js[i.val]!
+    let (lean, leanConst) := get i
+    match (List.range (max rust.length lean.length)).find? fun k => rust[k]? != lean[k]? with
+    | some k => fail s!"{what} {i.val}, lane {k}: Rust {rust[k]?}, Lean {lean[k]?}"
+    | none =>
+      if rustConst != leanConst then
+        fail s!"{what} {i.val}, constant: Rust {rustConst}, Lean {leanConst}"
 
 /-- `json`, as `ChipSystem::to_json` writes it, is `C`: the shape, every region and its chip
 (every gate operand and port), and every I/O check, with every array's length checked before
-its elements. -/
+its elements. Each mismatch names where it is, such as the region, its chip and the gate. -/
 def checkSystem (C : ChipSystem) (json : Json) : Out Unit := do
   object "system" json ["publicWords", "wordLog", "gateLog", "copyLog", "regions", "ioChecks"]
   for (k, v) in [("publicWords", C.publicWords), ("wordLog", C.wordLog), ("gateLog", C.gateLog),
       ("copyLog", C.copyLog)] do
-    if (← nat json k) != v then fail k
+    let got ← nat json k
+    if got != v then fail s!"{k}: Rust {got}, Lean {v}"
   let regions ← arr json "regions"
-  if regions.size != C.regions.size then fail "number of regions"; return
-  for (reg, rj) in C.regions.toList.zip regions.toList do
-    object "region" rj ["chip", "invocations", "wordBase", "gateBase"]
+  if regions.size != C.regions.size then
+    fail s!"number of regions: Rust {regions.size}, Lean {C.regions.size}"; return
+  for ((reg, rj), r) in (C.regions.toList.zip regions.toList).zipIdx do
+    let place := s!"region {r} ({reg.chip.name})"
+    object place rj ["chip", "invocations", "wordBase", "gateBase"]
     for (k, v) in [("invocations", reg.invocations), ("wordBase", reg.wordBase),
         ("gateBase", reg.gateBase)] do
-      if (← nat rj k) != v then fail s!"region {k}"
+      let got ← nat rj k
+      if got != v then fail s!"{place}: {k}: Rust {got}, Lean {v}"
     let cj ← field rj "chip"
-    object "chip" cj ["name", "wordLog", "gateLog", "numIO", "a", "b", "c", "io"]
-    if (← nat.liftExcept (← field cj "name").getStr?) != reg.chip.name then fail "chip name"
+    object s!"{place}: chip" cj ["name", "wordLog", "gateLog", "numIO", "a", "b", "c", "io"]
+    let name ← nat.liftExcept (← field cj "name").getStr?
+    if name != reg.chip.name then fail s!"{place}: chip name: Rust {name}"
     for (k, v) in [("wordLog", reg.chip.wordLog), ("gateLog", reg.chip.gateLog),
         ("numIO", reg.chip.numIO)] do
-      if (← nat cj k) != v then fail s!"chip {k}"
-    compareOperands "port" (← arr cj "io") reg.chip.numIO fun p => leanOperand (reg.chip.io p)
-    compareOperands "a" (← arr cj "a") (2 ^ reg.chip.gateLog) fun g => leanOperand (reg.chip.a g)
-    compareOperands "b" (← arr cj "b") (2 ^ reg.chip.gateLog) fun g => leanOperand (reg.chip.b g)
-    compareOperands "c" (← arr cj "c") (2 ^ reg.chip.gateLog) fun g => leanOperand (reg.chip.c g)
+      let got ← nat cj k
+      if got != v then fail s!"{place}: chip {k}: Rust {got}, Lean {v}"
+    compareOperands s!"{place}: port" (← arr cj "io") reg.chip.numIO
+      fun p => leanOperand (reg.chip.io p)
+    compareOperands s!"{place}: gate a" (← arr cj "a") (2 ^ reg.chip.gateLog)
+      fun g => leanOperand (reg.chip.a g)
+    compareOperands s!"{place}: gate b" (← arr cj "b") (2 ^ reg.chip.gateLog)
+      fun g => leanOperand (reg.chip.b g)
+    compareOperands s!"{place}: gate c" (← arr cj "c") (2 ^ reg.chip.gateLog)
+      fun g => leanOperand (reg.chip.c g)
   let checks ← arr json "ioChecks"
-  if checks.size != C.ioChecks.size then fail "number of I/O checks"; return
+  if checks.size != C.ioChecks.size then
+    fail s!"number of I/O checks: Rust {checks.size}, Lean {C.ioChecks.size}"; return
   for (ch, cj, i) in
       (C.ioChecks.toList.zip checks.toList).zipIdx.map (fun ((a, b), i) => (a, b, i)) do
     object "I/O check" cj ["chipPorts", "pub"]
@@ -94,8 +111,9 @@ def checkSystem (C : ChipSystem) (json : Json) : Out Unit := do
       object "port reference" p ["region", "inv", "port"]
       pure (← nat p "region", ← nat p "inv", ← nat p "port")
     if rp != ch.chipPorts.toList.map (fun p => (p.region.val, p.inv.val, p.port.val)) then
-      fail s!"check {i} ports"
-    if (← parseOperand (← field cj "pub")) != leanOperand ch.pub then fail s!"check {i} public"
+      fail s!"I/O check {i}: ports: Rust {rp}"
+    if (← parseOperand (← field cj "pub")) != leanOperand ch.pub then
+      fail s!"I/O check {i}: public operand"
 
 /-- The witness `witness` satisfies `C` on public words `words`, as `System.check` decides. -/
 def checkWitness (C : ChipSystem) (words : List Nat) (witness : Array Nat) : Out Unit := do

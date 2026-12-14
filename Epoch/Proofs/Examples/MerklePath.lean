@@ -109,11 +109,12 @@ theorem program_spec (n : Nat) :
               wordsOf (built n) vec pubBits layer.1))[k].getLsbD row := by
   obtain ⟨-, -, ⟨hroot, hwidths⟩, sem⟩ := body_spec n 0 #[] afterNew afterNew_wf afterNew_frame
   rw [run_program] at hroot hwidths sem
-  have hroot' : (handles n).root = List.range 8 := by rw [handles, hroot]; simp
-  refine ⟨hroot', by rw [built]; simpa using hwidths, fun vec pubBits hH pos hpos k row hrow => ?_⟩
+  rw [← handles_eq] at hroot sem
+  rw [← built_eq] at hwidths sem
+  have hroot' : (handles n).root = List.range 8 := by rw [hroot]; simp
+  refine ⟨hroot', by simpa using hwidths, fun vec pubBits hH pos hpos k row hrow => ?_⟩
   have := sem (built n) (vec, pubBits) (StatementBuilder.Grows.refl _) hH pos hpos k row hrow
-  rwa [show ((program n).run {}).1 = handles n from rfl, hroot',
-    List.getD_eq_getElem?_getD, List.getElem?_range k.isLt, Option.getD_some] at this
+  rwa [hroot', List.getD_eq_getElem?_getD, List.getElem?_range k.isLt, Option.getD_some] at this
 
 theorem publicWords_eq (n : Nat) {C : ChipSystem} (hC : (statement n).lower = some C) :
     C.publicWords = 8 :=
