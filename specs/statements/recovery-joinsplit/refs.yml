@@ -2,8 +2,22 @@ PQZcash:
   type: web
   title: "Post-Quantum Zcash: The IronwoodJoinSplit"
   author: ["Hopwood, Daira-Emma"]
-  date: 2026-12-11
-  url: https://github.com/zcash/pqzcash/blob/8efdb254c81b467c5ca337c3a34b566c62c33691/ragu-pcs/statement-ironwood-joinsplit.md
+  date: 2026-12-13
+  url: https://github.com/zcash/pqzcash/blob/707341860ddd11569f3f3774645870f215caa063/ragu-pcs/statement-ironwood-joinsplit.md
+
+PQZcashTree:
+  type: web
+  title: "Post-Quantum Zcash: Commitment tree rehashing"
+  author: ["Hopwood, Daira-Emma"]
+  date: 2026-12-13
+  url: https://github.com/zcash/pqzcash/blob/707341860ddd11569f3f3774645870f215caa063/ragu-pcs/commitment-tree-hash.md
+
+PQZcashRho:
+  type: web
+  title: "Post-Quantum Zcash: An output's ρ"
+  author: ["Hopwood, Daira-Emma"]
+  date: 2026-12-13
+  url: https://github.com/zcash/pqzcash/blob/707341860ddd11569f3f3774645870f215caa063/ragu-pcs/output-rho.md
 
 ZIP2005:
   type: report

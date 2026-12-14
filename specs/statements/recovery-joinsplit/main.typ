@@ -82,7 +82,7 @@ A Recovery JoinSplit has two _inputs_, which spend two notes under one spending 
 
 *Roles.* The _prover_ holds the _witness_, the private inputs: $sk$, the notes and their Merkle paths. It builds the transaction, which fixes the sighash, and then proves (@sec:auth). There is no separate signer. _Validators_ verify the proof and apply the consensus rules (@sec:consensus).
 
-*Out of scope.* Note encryption and memos; the transaction format, including the byte encoding of the sighash; consensus rules beyond what @sec:consensus assumes; the proof system, including the encoding of a proof; keys that have a separate quantum spending key, the $sans("use_qsk")$ branch of @ZIP2005; a route by which a hardware wallet authorizes a spend without exporting $sk$.
+*Out of scope.* Note encryption and memos; the transaction format, including the byte encoding of the sighash; consensus rules beyond what @sec:consensus assumes; the proof system, including the encoding of a proof; keys that have a separate quantum spending key, the $sans("use_qsk")$ branch of @ZIP2005; a route by which a hardware wallet authorizes a spend without exporting $sk$; the statements that move notes of the Sprout, Sapling and Orchard pools into the Ironwood pool, which @PQZcash calls the ToIronwood statements.
 
 *Conventions.* The key words MUST, MUST NOT, SHOULD and MAY are to be interpreted as described in @RFC2119. Layout and notation follow @TxStatement where the statements overlap, and @ZcashSpec for Ironwood's values.
 
@@ -361,7 +361,7 @@ The prover MUST keep $sk$ secret, and the proving system MUST be zero knowledge 
 
 This section states what the statement relies on validators to do with a transaction's public values, outside the proof. The sources define no transaction format and no consensus rules for a Recovery JoinSplit (@sec:open). A protocol that deploys the statement MUST make a validator reject a transaction for which any check below fails and, when a block containing the transaction is accepted, apply every state update below. The properties of @sec:claims rest on these checks.
 
-A validator keeps the state of the Ironwood pool: its note commitment tree, its nullifier set and its chain value pool balance. It also keeps the rehashed tree (@sec:tree), which has a leaf for every commitment of the note commitment tree, including those that Ironwood Actions create, and the roots that the rehashed tree had at each earlier block boundary of the same chain.
+A validator keeps the state of the Ironwood pool: its note commitment tree, its nullifier set and its chain value pool balance. It also keeps the rehashed tree (@sec:tree), which has a leaf for every commitment of the note commitment tree, including those that Ironwood Actions and the ToIronwood statements create, and the roots that the rehashed tree had at each earlier block boundary of the same chain.
 
 #tbl(
   columns: (auto, 1.4fr, 1fr),
@@ -380,7 +380,7 @@ The nullifier set is the Ironwood pool's own. A note has the same nullifier whet
 
 The statement is intended to give the following properties against an adversary who can find discrete logarithms on the Pallas curve, whether classical or quantum. None is proved here. @ZIP2005 gives arguments in the random oracle model for properties 1 to 6 of its Recovery Statement, and they have not been redone for this statement. Each property is stated with what it should rest on.
 
-Two assumptions recur. The _random-oracle assumption_: $PRF$ behaves as a random oracle, and its uses are independent of one another because their inputs differ in the first byte after the key (@app:hashing). The _creation assumption_: every commitment in the tree was made either by this statement or by an Ironwood Action while discrete logarithms were hard to find @PQZcash.
+Two assumptions recur. The _random-oracle assumption_: $PRF$ behaves as a random oracle, and its uses are independent of one another because their inputs differ in the first byte after the key (@app:hashing). The _creation assumption_: every commitment in the tree was made in one of three ways @PQZcash: by this statement; by a ToIronwood statement, which derives an output's $psi$ and $rcm$ as @sec:st-new does; or by an Ironwood Action while discrete logarithms were hard to find.
 
 #tbl(
   columns: (auto, 1fr, 1fr),
@@ -391,7 +391,7 @@ Two assumptions recur. The _random-oracle assumption_: $PRF$ behaves as a random
   [4], [*Key binding.* An incoming viewing key determines the spending key's $ak$, $nk$ and scope.], [The random-oracle assumption on the derivations of @sec:st-auth @ZIP2005.],
   [5], [*One nullifier per note.* A leaf of the tree determines the nullifier that spends it.], [Properties 3 and 4.],
   [6], [*No nullifier collisions.* No two distinct notes have the same nullifier, so spending one note cannot make another unspendable.], [The random-oracle assumption on the derivation of $rcm$; property 4 @ZIP2005.],
-  [7], [*Spendability.* A note its recipient accepted can be spent by the holder of its spending key, while the tree has room for the commitments of the spending transaction.], [Property 6; completeness of the proof system; the anchor rule of @sec:consensus; no exceptional message in the note's commitment or in the keys. A note made by this statement had the same commitment computed when it was made, a note made by an Ironwood Action falls under the creation assumption, and nobody but the spender chooses the keys @PQZcash.],
+  [7], [*Spendability.* A note its recipient accepted can be spent by the holder of its spending key, while the tree has room for the commitments of the spending transaction.], [Property 6; completeness of the proof system; the anchor rule of @sec:consensus; no exceptional message in the note's commitment or in the keys. A note made by this statement or a ToIronwood statement had the same commitment computed when it was made, a note made by an Ironwood Action falls under the creation assumption, and nobody but the spender chooses the keys @PQZcash. No two notes in the tree share $rho$: it is a nullifier, which validators keep unique, or, for a note made by a ToIronwood statement, a hash that is no nullifier @PQZcashRho.],
   [8], [*Non-malleability.* A proof for one public input string cannot be turned into a proof for another, including one with a different $sighash$, without the witness.], [Simulation extractability of the proof system. Knowledge soundness is not enough.],
   [9], [*Witness privacy.* A proof reveals nothing about $sk$, the notes spent and their positions, the values, or the recipients.], [Zero knowledge of the proof system.],
   [10], [*Spend unlinkability.* A nullifier is unlinkable to its note without $nk$, including by the note's sender.], [Property 9; PRF security of $Poseidon$ keyed by $nk$.],
@@ -401,13 +401,13 @@ Two assumptions recur. The _random-oracle assumption_: $PRF$ behaves as a random
 
 = Status <sec:open>
 
-Version 0 is the statement of @sec:statement as written. It is the IronwoodJoinSplit of @PQZcash at revision `8efdb25` with the three decisions below made. Any other outcome changes the statement. @app:vector gives one test vector. Vectors for a dummy input and for rejected witnesses are to follow.
+Version 0 is the statement of @sec:statement as written. It is the IronwoodJoinSplit of @PQZcash at revision `7073418` with the three decisions below made. Any other outcome changes the statement. @app:vector gives one test vector. Vectors for a dummy input and for rejected witnesses are to follow.
 
 #block(sticky: true)[*Decisions to confirm.*]
 
 + *An exceptional Sinsemilla message has no witness* (@sec:hash). This is the condition $ivk in.not {0, bot}$ and $cm != bot$ of @ZIP2005, the rule of @PQZcash since its revision of 9 December 2026, and what the recovery gadgets do @Halo2. The revision of @PQZcash before that, `a838768`, evaluated the hash with complete additions and gave an exceptional message a point. The two rules agree on every message that is not exceptional.
 + *A commitment's randomness is added with the group addition* (@sec:notes, @sec:st-ivk). This is $sans("SinsemillaCommit")$ of @ZcashSpec, and what the recovery gadgets do @Halo2. The rationale of @PQZcash describes this addition, too, as incomplete with a check. That reading would also leave no witness when the hash is $plus.minus [z] R$, for the randomness $z$ and its base $R$, which is $Rcm$ or $Rivk$, and it needs a rule for $z = 0$, where $[z] R = OO$.
-+ *The tree hash is BLAKE3 with the contexts of @sec:hash*, as in the pinned implementation @Orchard. @PQZcash fixes the depth and the domain separation and leaves the hash open: BLAKE3, or BLAKE2b-384 at its higher security floor.
++ *The tree hash is BLAKE3 with the contexts of @sec:hash*, as in the pinned implementation @Orchard. Revision `7073418` of @PQZcash also takes BLAKE3, at every security level, but in `keyed_hash` mode @PQZcashTree, with a key that encodes the pool, the height and the position of the node, so that no two hashes in any of the rehashed trees share a key. Adopting it would change the leaf, make an unfilled node depend on its position, and change @app:constants and @app:vector. Its key is not yet fixed: it contains the number of a ZIP still to be assigned.
 
 #block(sticky: true)[*Not in version 0.* Each of these would change the statement.]
 
@@ -507,7 +507,7 @@ This appendix is informative. It lists what the statement changes from the Recov
   [Outputs in the statement], [Each output is a new note's commitment, with $rho$ an input's nullifier, and with $psi$ and $rcm$ derived from its seed (@sec:st-new).], [The Recovery Statement has no outputs: it takes notes to be made while discrete logarithms are hard, by a circuit that leaves $rcm$ free. This statement makes notes when they may not be hard.],
   [Balance in the statement], [The statement has the notes' values and one public value (@sec:st-value). There are no value commitments and no binding signature.], [Value commitments and the binding signature rest on discrete logarithms.],
   [Sighash bound by the proof], [The sighash is a public input and appears in no relation (@sec:sighash). The Recovery Statement verifies a signature of knowledge of $sk$ on it.], [With the key derivations inside the statement, the proof is itself that signature of knowledge.],
-  [Rehashed tree fixed], [BLAKE3 in `derive_key` mode with a domain for the leaf and one for each height (@sec:tree). The Recovery Statement leaves the hash of the rehashed tree abstract.], [A leaf cannot be taken for a node, nor a node of one height for a node of another @PQZcash. The choice of BLAKE3 is to confirm (@sec:open).],
+  [Rehashed tree fixed], [BLAKE3 in `derive_key` mode with a domain for the leaf and one for each height (@sec:tree). The Recovery Statement leaves the hash of the rehashed tree abstract.], [A leaf cannot be taken for a node, nor a node of one height for a node of another @PQZcash. @PQZcashTree keys each hash by its position too, which is to decide (@sec:open).],
   [Exceptional messages rejected], [An exceptional Sinsemilla message leaves the statement without a witness (@sec:hash).], [An adversary who can find discrete logarithms can find such messages, so the statement has to give them a meaning. Rejecting them matches the conditions $ivk in.not {0, bot}$ and $cm != bot$ of the Recovery Statement. To confirm (@sec:open).],
 )
 
