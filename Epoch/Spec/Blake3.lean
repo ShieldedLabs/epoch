@@ -1,10 +1,10 @@
 /-!
 # BLAKE3
 
-The BLAKE3 hash function for messages of at most one chunk (1,024 bytes), in its `hash` and
-`keyed_hash` modes with the default 32-byte output, following Section 2 of the BLAKE3
-specification. Words are 32 bits, and bytes map to words little-endian. Longer messages need
-the chunk tree, which is not defined here: `hash` and `keyedHash` give `none` for them.
+The BLAKE3 hash function, in its `hash` and `keyed_hash` modes with the default 32-byte output,
+following Section 2 of the BLAKE3 specification: a message is split into chunks of 1,024 bytes,
+each chunk is compressed block by block, and the chunks' chaining values are merged by parent
+nodes in a binary tree. Words are 32 bits, and bytes map to words little-endian.
 
 `Epoch/Tests/Blake3Vectors.lean` checks these definitions against BLAKE3's test vectors.
 -/
@@ -23,6 +23,8 @@ def IV : Vector Word 8 :=
 def CHUNK_START : Word := 0x01#32
 /-- Domain flag: this block ends a chunk. -/
 def CHUNK_END : Word := 0x02#32
+/-- Domain flag: this block is a parent node of the chunk tree. -/
+def PARENT : Word := 0x04#32
 /-- Domain flag: this block produces the root output. -/
 def ROOT : Word := 0x08#32
 /-- Domain flag: the hash is keyed. -/
@@ -106,48 +108,72 @@ def bytesOfWord (w : Word) : List Byte :=
 def block (words : List Word) : Vector Word 16 :=
   Vector.ofFn fun i => words.getD i.val 0
 
-/-! ## Hashing one chunk -/
+/-! ## Hashing -/
 
-/-- The chaining value after the blocks of a chunk whose words are `words` and whose last
-`len` bytes remain, with `mode` flags on every block. `fuel` bounds the number of blocks;
-any value of at least `len / 64 + 1` gives the same result. -/
-def chunkBlocks (mode : Word) :
+/-- The chaining value of a chunk whose words are `words` and whose last `len` bytes remain,
+from chaining value `cv`, with counter `counter`, `mode` flags on every block and `root` flags
+on its last. `fuel` bounds the number of blocks; a chunk has at most 16. -/
+def chunkBlocks (mode root : Word) (counter : BitVec 64) :
     Nat → Vector Word 8 → List Word → Nat → Bool → Vector Word 8
   | 0, cv, _, _, _ => cv
   | fuel + 1, cv, words, len, first =>
     let startFlag := if first then CHUNK_START else 0
     if len ≤ 64 then
-      chainingValue cv (block words) 0 (BitVec.ofNat 32 len)
-        (mode ||| startFlag ||| CHUNK_END ||| ROOT)
+      chainingValue cv (block words) counter (BitVec.ofNat 32 len)
+        (mode ||| startFlag ||| CHUNK_END ||| root)
     else
-      chunkBlocks mode fuel
-        (chainingValue cv (block words) 0 64#32 (mode ||| startFlag))
+      chunkBlocks mode root counter fuel
+        (chainingValue cv (block words) counter 64#32 (mode ||| startFlag))
         (words.drop 16) (len - 64) false
 
-/-- The 8-word output of hashing a message of at most one chunk, given as little-endian
-`words` of `len` bytes, from chaining value `key` with `mode` flags. For `len` over 1,024 the
-result is not BLAKE3. -/
+/-- The number of chunks in the left subtree of a tree over a message of `len` bytes, more than
+one chunk: the largest power of 2 below the number of chunks. -/
+def leftChunks (len : Nat) : Nat := 2 ^ ((len - 1) / 1024).log2
+
+theorem leftChunks_bounds {len : Nat} (h : 1024 < len) :
+    1024 ≤ 1024 * leftChunks len ∧ 1024 * leftChunks len < len := by
+  have hm : (len - 1) / 1024 ≠ 0 := by omega
+  have hle := Nat.log2_self_le hm
+  have hpos := Nat.one_le_two_pow (n := ((len - 1) / 1024).log2)
+  unfold leftChunks
+  constructor <;> omega
+
+/-- The chaining value of the subtree over the chunks of a message's `words` from chunk `first`,
+`len` bytes, keyed by `key`, with `mode` flags, and `root` flags on its output: one chunk, or a
+parent node over a left subtree of the largest power of 2 of chunks below their number, and a
+right subtree of the rest. -/
+def subtree (key : Vector Word 8) (mode root : Word) (words : List Word) (first len : Nat) :
+    Vector Word 8 :=
+  if h : len ≤ 1024 then
+    chunkBlocks mode root (BitVec.ofNat 64 first) 16 key words len true
+  else
+    let n := leftChunks len
+    have := leftChunks_bounds (Nat.lt_of_not_le h)
+    let left := subtree key mode 0 words first (1024 * n)
+    let right := subtree key mode 0 (words.drop (256 * n)) (first + n) (len - 1024 * n)
+    chainingValue key (left ++ right) 0 64#32 (mode ||| PARENT ||| root)
+termination_by len
+decreasing_by all_goals omega
+
+/-- The 8-word output of hashing a message given as little-endian `words` of `len` bytes, from
+key `key` with `mode` flags. -/
 def hashWords (key : Vector Word 8) (mode : Word) (words : List Word) (len : Nat) : Vector Word 8 :=
-  chunkBlocks mode 16 key words len true
+  subtree key mode ROOT words 0 len
 
 /-- The bytes of an 8-word output. -/
 def digestBytes (d : Vector Word 8) : List Byte :=
   d.toList.flatMap bytesOfWord
 
-/-- BLAKE3 `hash` of a message of at most 1,024 bytes, or `none` for a longer one. -/
-def hash (msg : List Byte) : Option (List Byte) :=
-  if msg.length ≤ 1024 then some (digestBytes (hashWords IV 0 (wordsOfBytes msg) msg.length))
-  else none
+/-- BLAKE3 `hash`. -/
+def hash (msg : List Byte) : List Byte :=
+  digestBytes (hashWords IV 0 (wordsOfBytes msg) msg.length)
 
 /-- The 8 little-endian words of a 32-byte key. -/
 def keyWords (key : List Byte) : Vector Word 8 :=
   Vector.ofFn fun i => (wordsOfBytes key).getD i.val 0
 
-/-- BLAKE3 `keyed_hash` of a message of at most 1,024 bytes under a 32-byte key, or `none` for a
-longer message. -/
-def keyedHash (key : List Byte) (msg : List Byte) : Option (List Byte) :=
-  if msg.length ≤ 1024 then
-    some (digestBytes (hashWords (keyWords key) KEYED_HASH (wordsOfBytes msg) msg.length))
-  else none
+/-- BLAKE3 `keyed_hash` under a 32-byte key. -/
+def keyedHash (key : List Byte) (msg : List Byte) : List Byte :=
+  digestBytes (hashWords (keyWords key) KEYED_HASH (wordsOfBytes msg) msg.length)
 
 end Blake3

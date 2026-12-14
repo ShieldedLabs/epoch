@@ -432,7 +432,8 @@ theorem keyedNode_eq (key left right : Vector (BitVec 32) 8) :
     keyedNode key left right =
       _root_.Blake3.chainingValue key (_root_.Blake3.block (left.toList ++ right.toList))
         0 64#32 0x1B#32 := by
-  simp only [keyedNode, _root_.Blake3.hashWords, _root_.Blake3.chunkBlocks]
+  rw [keyedNode, _root_.Blake3.hashWords, _root_.Blake3.subtree, dite_eq_left (by decide)]
+  simp only [_root_.Blake3.chunkBlocks]
   rfl
 
 /-! ## In a statement -/
