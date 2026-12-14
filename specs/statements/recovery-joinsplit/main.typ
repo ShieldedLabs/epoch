@@ -93,6 +93,25 @@ Three functions of points are used.
 - *Encoding.* $rep(OO) = 0$ and $rep((x, y)) = x + 2^255 dot (y mod 2)$, an integer below $2^256$. The bytes $LE_32 (rep(P))$ are $sans("repr")_PP (P)$ of @ZcashSpec.
 - *Incomplete addition.* $P iadd P' = P + P'$ if $P$ and $P'$ are points of $PPs$ whose $x$-coordinates differ. Otherwise $P iadd P' = bot$, also when $P$ or $P'$ is $bot$. Two points whose $x$-coordinates differ are neither equal nor each other's negatives, so their sum is not $OO$.
 
+== Constants <sec:constants>
+
+The statement uses the following constants of Ironwood. $sans("GroupHash")^PP$ is the hash to the Pallas curve of @ZcashSpec. The statement never evaluates it, and depends on the constants through their values alone, which @app:constants gives or fixes by a digest.
+
+#tbl(
+  columns: (auto, 1fr, auto),
+  header: ([Constant], [Definition in @ZcashSpec], [Used in]),
+  [$G$], [$sans("GroupHash")^PP (mono("\"z.cash:Orchard\""), mono("\"G\""))$], [@sec:st-auth],
+  [$K$], [$sans("GroupHash")^PP (mono("\"z.cash:Orchard\""), mono("\"K\""))$], [@sec:st-nullifier],
+  [$Qivk$], [$sans("GroupHash")^PP (mono("\"z.cash:SinsemillaQ\""), mono("\"z.cash:Orchard-CommitIvk-M\""))$], [@sec:st-ivk],
+  [$Rivk$], [$sans("GroupHash")^PP (mono("\"z.cash:Orchard-CommitIvk-r\""), mono("\"\""))$], [@sec:st-ivk],
+  [$Qcm$], [$sans("GroupHash")^PP (mono("\"z.cash:SinsemillaQ\""), mono("\"z.cash:Orchard-NoteCommit-M\""))$], [@sec:notes],
+  [$Rcm$], [$sans("GroupHash")^PP (mono("\"z.cash:Orchard-NoteCommit-r\""), mono("\"\""))$], [@sec:notes],
+  [$S(u)$], [$sans("GroupHash")^PP (mono("\"z.cash:SinsemillaS\""), LE_4 (u))$, for $0 <= u < 1024$], [@sec:hash],
+  [$RC$, $MDS$], [The $64 times 3$ round constants and the $3 times 3$ matrix of the Poseidon instance $sans("P128Pow5T3")$ over $FF$], [@sec:hash],
+)
+
+The first seven rows are points of $PPs$.
+
 == Hash functions <sec:hash>
 
 *Expansion PRF.* For a key $k in BB^32$ and an input $t$ of one or more bytes,
@@ -126,25 +145,6 @@ the `derive_key` mode of @BLAKE3 with context string $C_D$, key material $m$ and
 )
 
 `derive_key` hashes the context string to a _context key_ and then hashes the message under that key. The context keys are constants (@app:constants), so a hash of a 64-byte message is one BLAKE3 compression.
-
-== Constants <sec:constants>
-
-The statement uses the following constants of Ironwood. $sans("GroupHash")^PP$ is the hash to the Pallas curve of @ZcashSpec. The statement never evaluates it, and depends on the constants through their values alone, which @app:constants gives or fixes by a digest.
-
-#tbl(
-  columns: (auto, 1fr, auto),
-  header: ([Constant], [Definition in @ZcashSpec], [Used in]),
-  [$G$], [$sans("GroupHash")^PP (mono("\"z.cash:Orchard\""), mono("\"G\""))$], [@sec:st-auth],
-  [$K$], [$sans("GroupHash")^PP (mono("\"z.cash:Orchard\""), mono("\"K\""))$], [@sec:st-nullifier],
-  [$Qivk$], [$sans("GroupHash")^PP (mono("\"z.cash:SinsemillaQ\""), mono("\"z.cash:Orchard-CommitIvk-M\""))$], [@sec:st-ivk],
-  [$Rivk$], [$sans("GroupHash")^PP (mono("\"z.cash:Orchard-CommitIvk-r\""), mono("\"\""))$], [@sec:st-ivk],
-  [$Qcm$], [$sans("GroupHash")^PP (mono("\"z.cash:SinsemillaQ\""), mono("\"z.cash:Orchard-NoteCommit-M\""))$], [@sec:notes],
-  [$Rcm$], [$sans("GroupHash")^PP (mono("\"z.cash:Orchard-NoteCommit-r\""), mono("\"\""))$], [@sec:notes],
-  [$S(u)$], [$sans("GroupHash")^PP (mono("\"z.cash:SinsemillaS\""), LE_4 (u))$, for $0 <= u < 1024$], [@sec:hash],
-  [$RC$, $MDS$], [The $64 times 3$ round constants and the $3 times 3$ matrix of the Poseidon instance $sans("P128Pow5T3")$ over $FF$], [@sec:hash],
-)
-
-The first seven rows are points of $PPs$.
 
 == Notes <sec:notes>
 
