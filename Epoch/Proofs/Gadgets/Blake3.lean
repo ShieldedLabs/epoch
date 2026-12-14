@@ -1,5 +1,6 @@
 import Epoch.Gadgets.Blake3
 import Epoch.Proofs.Arithmetization.Builder
+import Epoch.Arithmetization.Layout
 
 /-!
 # Soundness of the BLAKE3 compression chip
@@ -393,5 +394,14 @@ theorem compression_sound (v : Nat → Bits) (h : compressionChip.Holds v) :
   simp only [Fin.getElem_fin]
   rw [e₁, e₂]
   simp [_root_.Blake3.chainingValue, _root_.Blake3.compress]
+
+/-- The compression chip's rows fit its gates: one linear pass over its constraints. -/
+theorem compression_rowsFit : compressionChip.RowsFit = true := by decide +kernel
+
+/-- An invocation of the compression chip has `2 ^ 14` columns, `2 ^ 8` words. -/
+theorem compression_columnBits : compressionChip.columnBits = 14 := by decide +kernel
+
+/-- An invocation of the compression chip has `2 ^ 14` rows, `2 ^ 8` gates. -/
+theorem compression_rowBits : compressionChip.rowBits = 14 := by decide +kernel
 
 end Gadgets.Blake3

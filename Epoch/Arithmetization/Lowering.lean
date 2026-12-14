@@ -1,12 +1,11 @@
-import Epoch.Arithmetization.IR
+import Epoch.Arithmetization.Layout
 import Epoch.R1CS
 
 /-!
 # Lowering a chip to the R1CS
 
-One invocation of a circuit `Chip` as an `R1CS.Chip` of `Epoch/R1CS.lean`, as the Rust
-`chip_system` module builds it, using the placement `Chip.layout` computes as Rust's `ChipLayout`
-does:
+One invocation of a `Chip` as an `R1CS.Chip` of `Epoch/R1CS.lean`, as Rust's `lowering` module
+builds it, at the placement and size of `Epoch/Arithmetization/Layout.lean`:
 
 - Columns are packed 64 to a word: column `c` is bit `c % 64` of word `c / 64`.
 - Rows are packed 64 to a gate: row `r` is lane `r % 64` of gate `r / 64`. Bit `i` of an AND
@@ -14,8 +13,8 @@ does:
 - Each bit of an expression is an affine form over the columns: a list of columns to XOR and a
   constant bit.
 
-The chip's size is given, not computed: `RowsFit` says the constraints' rows come in order,
-without overlapping, and fit it. Rows need this because two constraints on one row would
+`RowsFit` says the constraints' rows come in order, without overlapping, and fit the chip. Rows
+need this because two constraints on one row would
 overwrite the lane and drop one of them from the chip. Columns need no such check: lowering's
 soundness concludes that the constraints hold on the assignment `decode` reads from the words,
 and overlapping or out-of-range columns only restrict which assignment that is, while what a
@@ -25,50 +24,6 @@ chip's proofs derive holds for every assignment satisfying its constraints.
 namespace Arithmetization
 
 open R1CS
-
-/-! ## Layout -/
-
-/-- The first multiple of `w` at or after `cursor`: where a block of width `w` goes. Rust rejects
-width 0; such a block goes at the cursor. -/
-def nextMultiple (cursor w : Nat) : Nat := if w = 0 then cursor else (cursor + w - 1) / w * w
-
-/-- The first column of each block of widths `widths`, placed in order from `cursor`, each at
-the next multiple of its width. -/
-def placeBlocks : Nat → List Nat → List Nat
-  | _, [] => []
-  | cursor, w :: ws =>
-    let column := nextMultiple cursor w
-    column :: placeBlocks (column + w) ws
-
-/-- An AND constraint with its first row: bit `i` is at row `row + i`. -/
-structure PlacedConstraint extends AndConstraint where
-  row : Nat
-
-/-- The constraints placed in order from row `cursor`, each at the next multiple of its width. -/
-def placeConstraints : Nat → List AndConstraint → List PlacedConstraint
-  | _, [] => []
-  | cursor, c :: cs =>
-    let row := nextMultiple cursor c.width
-    { c with row } :: placeConstraints (row + c.width) cs
-
-/-- The first column of each committed vector of `chip`. -/
-def Chip.columns (chip : Chip) : List Nat := placeBlocks 0 chip.committedWidths
-
-/-- The AND constraints of `chip`, placed. -/
-def Chip.placedConstraints (chip : Chip) : List PlacedConstraint :=
-  placeConstraints 0 chip.andConstraints
-
-/-- The constraints' rows come in order from `cursor`, without overlapping, and end by
-`bound`. -/
-def rowsFitFrom (bound : Nat) : Nat → List PlacedConstraint → Bool
-  | _, [] => true
-  | cursor, c :: cs =>
-    cursor ≤ c.row && c.row + c.width ≤ bound && rowsFitFrom bound (c.row + c.width) cs
-
-/-- The AND constraints of `chip` fit, in order and without overlapping, in `2 ^ gateLog` gates of
-64 rows. -/
-def Chip.RowsFit (chip : Chip) (gateLog : Nat) : Bool :=
-  rowsFitFrom (2 ^ gateLog * 64) 0 chip.placedConstraints
 
 /-! ## Affine forms -/
 
@@ -177,24 +132,24 @@ def Chip.gateOperands (chip : Chip) (table : Array (Array Form)) (placed : List 
   Array.ofFn fun g : Fin count =>
     operandOfForms numWords fun k => chip.rowForm table placed side (64 * g.val + k.val)
 
-/-- One invocation of `chip` as an R1CS chip named `name`, with ports `ports`, `2 ^ wordLog` words
-and `2 ^ gateLog` gates. -/
-def Chip.lower (chip : Chip) (name : String) (ports : List PortSpec)
-    (wordLog gateLog : Nat) : R1CS.Chip :=
+/-- One invocation of `chip` as an R1CS chip named `name`, with ports `ports`, at the size its
+layout gives it, as Rust's `lower_chip` and `lower_statement` build it. -/
+def Chip.lower (chip : Chip) (name : String) (ports : List PortSpec) : R1CS.Chip :=
   let col := chip.column
   let table := chip.formTable
   let placed := chip.placedConstraints
-  let numWords := 2 ^ wordLog
-  let aOperands := chip.gateOperands table placed (·.a) numWords (2 ^ gateLog)
-  let bOperands := chip.gateOperands table placed (·.b) numWords (2 ^ gateLog)
-  let cOperands := chip.gateOperands table placed (·.c) numWords (2 ^ gateLog)
+  let numWords := 2 ^ (chip.columnBits - 6)
+  let gates := 2 ^ (chip.rowBits - 6)
+  let aOperands := chip.gateOperands table placed (·.a) numWords gates
+  let bOperands := chip.gateOperands table placed (·.b) numWords gates
+  let cOperands := chip.gateOperands table placed (·.c) numWords gates
   { name    := name
-    wordLog := wordLog
-    gateLog := gateLog
+    wordLog := chip.columnBits - 6
+    gateLog := chip.rowBits - 6
     numIO   := ports.length
-    a := fun g => aOperands[g.val]'(by simp [aOperands, Chip.gateOperands])
-    b := fun g => bOperands[g.val]'(by simp [bOperands, Chip.gateOperands])
-    c := fun g => cOperands[g.val]'(by simp [cOperands, Chip.gateOperands])
+    a := fun g => aOperands[g.val]'(by simp [aOperands, gates, Chip.gateOperands])
+    b := fun g => bOperands[g.val]'(by simp [bOperands, gates, Chip.gateOperands])
+    c := fun g => cOperands[g.val]'(by simp [cOperands, gates, Chip.gateOperands])
     io := fun p =>
       let port := ports[p.val]'(by simp)
       operandOfForms numWords fun k =>

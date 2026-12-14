@@ -152,9 +152,6 @@ theorem merkleRoot_chain {n : Nat} [NeZero n] (child sib out : Fin n → Digest)
 
 /-! ## Ports and checks -/
 
-/-- The compression chip's rows fit its `2 ^ 8` gates: one linear pass over its constraints. -/
-theorem compression_rowsFit : compressionChip.RowsFit 8 = true := by decide +kernel
-
 theorem ports_length : ports.length = 27 := by simp [ports]
 
 /-- Port `p`. -/
@@ -200,14 +197,6 @@ theorem port_flags : portAt ⟨flagsPort, by decide⟩ = vectorPort flagsId := b
   rw [portAt_eq]; rfl
 theorem port_narrow : portAt ⟨narrowPort, by decide⟩ = vectorPort swapNarrowId 1 := by
   rw [portAt_eq]; rfl
-
-theorem chip_io (p : Fin 27) :
-    chip.io ⟨p.val, by show p.val < ports.length; rw [ports_length]; exact p.isLt⟩ =
-      operandOfForms (2 ^ 8) (fun k : Lane =>
-        if (portAt p).lane ≤ k.val ∧ k.val < (portAt p).lane + (portAt p).length then
-          (⟨[compressionChip.column (portAt p).id + (portAt p).low +
-            (k.val - (portAt p).lane)], false⟩ : Form)
-        else Form.zero) := rfl
 
 theorem pack64_false : pack64 (fun _ => false) = 0#64 :=
   BitVec.eq_of_getLsbD_eq fun i hi => by rw [getLsbD_pack64 _ ⟨i, hi⟩]; simp
@@ -255,15 +244,14 @@ theorem evalPort_bit (W : R1CS.Witness (system n).wordLog) (l : Fin n) (p : Fin 
     ((system n).evalPort W (portRef n l p)).getLsbD k =
       (decide (k < (portAt p).length) && committed W l (portAt p).id k) := by
   obtain ⟨hlane, hlow⟩ := ports_lane_low p
-  rw [(evalPort_unfold W l p).trans (congrArg _ (chip_io p))]
-  refine (lane_operandOfForms _ _ ⟨k, hk⟩).trans ?_
-  simp only [hlane, hlow, Nat.zero_le, true_and, Nat.zero_add, Nat.add_zero, Nat.sub_zero]
-  split
-  · rename_i hlt
-    simp [Form.eval, hlt, committed, Chip.decode]
-    rfl
-  · rename_i hlt
-    simp [Form.eval, Form.zero, hlt]
+  rw [evalPort_unfold]
+  refine (lower_io_getLsbD compressionChip "blake3 compression" ports _
+    ⟨p.val, by rw [ports_length]; exact p.isLt⟩ hk).trans ?_
+  change (decide ((portAt p).lane ≤ k ∧ k < (portAt p).lane + (portAt p).length) &&
+    compressionChip.decode _ (portAt p).id ((portAt p).low + (k - (portAt p).lane))) = _
+  rw [hlane, hlow]
+  simp only [Nat.zero_le, true_and, Nat.zero_add, Nat.sub_zero]
+  rfl
 
 /-- A port whose check pins it to the constant `c` reads `c`. -/
 theorem constCheck_spec {pub : PublicInput 8} {W : R1CS.Witness (system n).wordLog} {l : Fin n}
@@ -392,7 +380,7 @@ theorem spec_of_satisfies (pub : PublicInput (system n).publicWords)
   obtain ⟨hchips, hchecks⟩ := ((system n).satisfies_iff pub W).mp hsat
   -- Each invocation's constraints hold.
   have hHolds : ∀ l : Fin n, compressionChip.Holds (committed W l) := fun l =>
-    lower_sound compressionChip "blake3 compression" ports 8 8 compression_rowsFit _
+    lower_sound compressionChip "blake3 compression" ports compression_rowsFit _
       (hchips ⟨0, by simp [system, regions]⟩ ⟨l.val, l.isLt⟩)
   have check := fun c (hc : c ∈ (system n).ioChecks.toList) => hchecks c hc
   -- What the checks pin.
