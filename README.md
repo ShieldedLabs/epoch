@@ -12,6 +12,9 @@ Each specification is a [Typst](https://typst.app) document; build it with `typs
   statement proved by a post-quantum shielded transaction, with BLAKE3 as its only primitive.
 - [Hash-based spend authorization signature](specs/signature/main.typ): the stateless
   signature scheme that the transaction statement verifies inside its proof.
+- [Recovery JoinSplit statement](specs/statements/recovery-joinsplit/main.typ): the statement
+  proved by a transfer within the Ironwood pool that stays sound when discrete logarithms on
+  Pallas can be found.
 
 ## License
 
