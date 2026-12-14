@@ -13,16 +13,28 @@
 #show heading.where(level: 1): set block(above: 2em, below: 1em)
 #show link: set text(fill: blue)
 
+// Delimiters keep their natural size. Nothing in this document needs a stretched one, and
+// stretching would size the brackets around a superscript "old" differently from "new".
+#set math.lr(size: 1em)
+#set math.cases(gap: 0.5em)
+
 // A table in the house style: rules above and below, bold header.
-// Cells are not justified. A table stays on one page unless `breakable` is set.
-#let tbl(columns: (), align: left, header: (), breakable: false, ..body) = block(breakable: breakable, {
+// Cells are not justified. A table may continue on the next page, with its header repeated,
+// but a row is never split.
+// The inset below a row is larger than the one above it: a line of text is measured from its
+// cap height to its baseline, and descenders and subscripts need room above the next rule.
+#let tbl(columns: (), align: left, header: (), breakable: true, inset: (x: 6pt, top: 3.5pt, bottom: 6pt), ..body) = block(breakable: breakable, context {
+  // Monospace text is smaller than the body text. A strut of the body's cap height gives it the
+  // body's first-line height, so that it shares a baseline with the other cells of its row.
+  let cap = measure[X].height
+  show raw.where(block: false): it => box(width: 0pt, height: cap) + it
   set par(justify: false)
   set table.cell(breakable: false)
   table(
     columns: columns,
     align: align,
     stroke: none,
-    inset: (x: 6pt, y: 4pt),
+    inset: inset,
     table.hline(),
     table.header(..header.map(strong)),
     table.hline(stroke: 0.5pt),
@@ -31,12 +43,20 @@
   )
 })
 
+// A label for a group of rows, across `n` columns. It is a second-level header that is not
+// repeated, so a page break never separates it from the first row of its group.
+#let group(n, label) = table.header(level: 2, repeat: false, table.cell(colspan: n, emph(label)))
+
+// Width of the label column in every table of hexadecimal values, so that the values of
+// consecutive tables start at the same place.
+#let labelcol = 33mm
+
 // A table of named 32-byte values in hexadecimal.
-#let hextbl(header: ([Value], [Hexadecimal]), breakable: false, ..rows) = tbl(
-  columns: (auto, 1fr),
+#let hextbl(header: ([Value], [Hexadecimal]), breakable: true, ..rows) = tbl(
+  columns: (labelcol, 1fr),
   breakable: breakable,
   header: header,
-  ..rows.pos().map(r => if r.len() == 1 { (table.cell(colspan: 2, r.at(0)),) } else { (r.at(0), raw(r.at(1))) }).flatten(),
+  ..rows.pos().map(r => if r.len() == 1 { (group(2, r.at(0)),) } else { (r.at(0), raw(r.at(1))) }).flatten(),
 )
 
 #align(center)[
@@ -197,16 +217,15 @@ Every value is of the type shown. For the private inputs this is part of the sta
 
 #tbl(
   columns: (auto, auto, auto, 1fr),
-  breakable: true,
   header: ([Value], [Type], [One per], [Meaning]),
-  table.cell(colspan: 4)[_Public inputs_],
+  group(4)[Public inputs],
   $anchor$, $BB^32$, [Transaction], [A root of the rehashed tree (@sec:tree)],
   $nf$, $FF$, [Input], [Nullifier of the spent note],
   $cmx^new$, $FF$, [Output], [Commitment of the new note],
   $vbal$, $[-2^63, 2^63)$, [Transaction], [Net value leaving the pool],
   $sighash$, $BB^32$, [Transaction], [Transaction digest (@sec:sighash)],
   table.hline(stroke: 0.5pt),
-  table.cell(colspan: 4)[_Private inputs_],
+  group(4)[Private inputs],
   $sk$, $BB^32$, [Transaction], [Spending key of both spent notes],
   $internal$, ${0, 1}$, [Input], [1 if the spent note's address is internal, as the wallet's change is],
   $gd^old$, $PPs$, [Input], [Diversified base of the spent note's address],
@@ -218,7 +237,7 @@ Every value is of the type shown. For the private inputs this is part of the sta
   $v^new$, $[0, 2^64)$, [Output], [Value of the new note],
   $rseed^new$, $BB^32$, [Output], [Seed of the new note],
   table.hline(stroke: 0.5pt),
-  table.cell(colspan: 4)[_Derived values_],
+  group(4)[Derived values],
   [$ask$, $akP$, $ak$], [$[0, r)$, $PPs$, $FF$], [Transaction], [Spend authorizing and validating keys (@sec:st-auth)],
   $nk$, $FF$, [Transaction], [Nullifier deriving key (@sec:st-auth)],
   [$rivke$, $rivki$], [$[0, r)$], [Transaction], [Randomness of the incoming viewing keys (@sec:st-auth)],
@@ -348,7 +367,6 @@ A validator keeps the state of the Ironwood pool: its note commitment tree, its 
 
 #tbl(
   columns: (auto, 1.4fr, 1fr),
-  breakable: true,
   header: ([Value], [Check], [State update]),
   $sighash$, [None. The validator computes it from the transaction as the transaction format defines (@sec:sighash) and uses that value as the public input.], [None.],
   [Proof], [The proof verifies for the public input string of @sec:prelim.], [None.],
@@ -368,7 +386,6 @@ Two assumptions recur. The _random-oracle assumption_: $PRF$ behaves as a random
 
 #tbl(
   columns: (auto, 1fr, 1fr),
-  breakable: true,
   header: ([\#], [Property], [Rests on]),
   [1], [*Balance.* No Recovery JoinSplit creates value.], [Properties 3 and 5; collision resistance of the tree hash; knowledge soundness of the proof system, with extraction from every proof in the chain; the anchor, nullifier and value balance checks of @sec:consensus; the creation assumption.],
   [2], [*Spend authority.* Spending a note requires the spending key from which its address is derived, and a proof authorizes one sighash.], [An address determines its $ivk$, because $ivk < r$ and $gd != OO$; property 4; the random-oracle assumption, under which finding a spending key for a given $ivk$ is a preimage search; properties 8 and 9.],
@@ -412,21 +429,24 @@ Version 0 is the statement of @sec:statement as written. It is the IronwoodJoinS
 
 = Hash calls and curve operations <app:hashing>
 
+// The four numeric columns have the same widths in each table of hash calls.
+#let countcols = (15.5mm, 18.8mm, 14.5mm, 16.3mm)
+
 This appendix is informative. It lists every hash call and every curve operation in the statement.
 
 *Expansion PRF.* The BLAKE2b message is $k cat t$. A message of $b$ bytes takes $ceil(b \/ 128)$ compressions. The first byte of $t$ separates the uses.
 
 #tbl(
-  columns: (auto, auto, 1fr, auto, auto, auto, auto),
+  columns: (auto, auto, 1fr, ..countcols),
   align: (left, left, left, right, right, right, right),
   header: ([Value], [Key $k$], [Input $t$], [Bytes], [Blocks], [Calls], [Count]),
-  table.cell(colspan: 7)[_Per transaction_],
+  group(7)[Per transaction],
   $ask$, $sk$, [`0x06`], [33], [1], [1], [1],
   $nk$, $sk$, [`0x07`], [33], [1], [1], [1],
   $rivke$, $sk$, [`0x08`], [33], [1], [1], [1],
   $rivki$, $LE_32 (rivke)$, [`0x83` $cat LE_32 (ak) cat LE_32 (nk)$], [97], [1], [1], [1],
   table.hline(stroke: 0.5pt),
-  table.cell(colspan: 7)[_Per note, for two spent notes and two new notes_],
+  group(7)[Per note, for two spent notes and two new notes],
   $psi$, $rseed$, [`0x09` $cat LE_32 (rho)$], [65], [1], [4], [4],
   $rcm$, $rseed$, [`0x0B` $cat LE_32 (rep(gd)) cat LE_32 (rep(pkd)) cat LE_8 (v) cat LE_32 (rho) cat LE_32 (psi)$], [169], [2], [4], [8],
   [*Total*], [], [], [], [], [], [*16*],
@@ -437,7 +457,7 @@ Each of the 12 outputs is reduced once: seven to a scalar and five to a field el
 *Sinsemilla.* A message is an integer, and the table gives the bit at which each field starts and the field's width in bits.
 
 #tbl(
-  columns: (auto, auto, 1fr, auto, auto, auto, auto),
+  columns: (auto, auto, 1fr, ..countcols),
   align: (left, left, left, right, right, right, right),
   header: ([Hash], [Base], [Fields: first bit, width], [Bits], [Chunks], [Calls], [Count]),
   [$H$ (@sec:st-ivk)], $Qivk$, [$ak$: 0, 255. #h(0.4em) $nk$: 255, 255.], [510], [51], [1], [51],
@@ -450,7 +470,7 @@ The last chunk of a note commitment holds 6 bits of the message, and its 4 high 
 *Tree hash.* Every call is on a 64-byte message, which is one block and one compression.
 
 #tbl(
-  columns: (auto, auto, 1fr, auto, auto, auto, auto),
+  columns: (auto, auto, 1fr, ..countcols),
   align: (left, left, left, right, right, right, right),
   header: ([Call], [Domain], [Message], [Bytes], [Blocks], [Calls], [Count]),
   [Leaf], [`leaf`], [$LE_32 (cmx) cat LE_32 (rho)$], [64], [1], [2], [2],
@@ -463,6 +483,7 @@ The last chunk of a note commitment holds 6 bits of the message, and its 4 high 
 #tbl(
   columns: (auto, 1fr, 1fr, 1fr, 1fr),
   align: (left, right, right, right, right),
+  breakable: false,
   header: ([Operation], [Keys], [Per input], [Per output], [Total]),
   [BLAKE2b compressions], [4], [3], [3], [16],
   [Reductions modulo $q$ or $r$], [4], [2], [2], [12],
@@ -480,7 +501,6 @@ This appendix is informative. It lists what the statement changes from the Recov
 
 #tbl(
   columns: (34mm, 1.25fr, 1fr),
-  breakable: true,
   header: ([Change], [In this statement], [Reason]),
   [Keys from $sk$ only], [The statement derives $ak$, $nk$ and $rivke$ from $sk$ (@sec:st-auth). This is $sans("BindKeys")^sans("sk")$ of @ZIP2005 taken into the statement. There is no $sans("qk")$ and no $sans("SoK")^sans("qsk")$.], [Only $sans("use_qsk") = sans("false")$ is modelled for the time being @PQZcash. The other branch is not in version 0 (@sec:open).],
   [No spend authorization signature], [Knowledge of $sk$ authorizes the spend. There is no $sans("rk")$ and no $alpha$.], [RedDSA rests on discrete logarithms.],
@@ -500,7 +520,7 @@ This appendix gives the values of the constants of @sec:constants, and the conte
 #block(breakable: false)[
   *Generators.*
   #tbl(
-    columns: (auto, auto, 1fr),
+    columns: (labelcol - 7mm, 7mm, 1fr),
     header: ([Point], [], [Coordinate]),
     ..data.generators.map(g => (g.at(0), [$x$], raw(g.at(1)), [], [$y$], raw(g.at(2)))).flatten(),
   )
@@ -511,7 +531,7 @@ This appendix gives the values of the constants of @sec:constants, and the conte
 #align(center, raw(data.sinsemilla-digest))
 
 #tbl(
-  columns: (auto, auto, 1fr),
+  columns: (labelcol - 7mm, 7mm, 1fr),
   header: ([Point], [], [Coordinate]),
   ..data.sinsemilla-spot.map(g => (g.at(0), [$x$], raw(g.at(1)), [], [$y$], raw(g.at(2)))).flatten(),
 )
@@ -524,19 +544,12 @@ This appendix gives the values of the constants of @sec:constants, and the conte
 
 *Context keys.* The context key of a domain is the BLAKE3 hash of its context string with the flag `DERIVE_KEY_CONTEXT`. A tree hash of a 64-byte message $m$ is then one compression of $m$ with that key as the chaining value, counter 0, block length 64 and the flags `CHUNK_START`, `CHUNK_END`, `ROOT` and `DERIVE_KEY_MATERIAL` @BLAKE3. Each key below is 32 bytes in order. Its eight 32-bit words are little-endian.
 
-#block(breakable: true, {
-  set par(justify: false)
-  table(
-    columns: (auto, 1fr),
-    stroke: none,
-    inset: (x: 6pt, y: 2.6pt),
-    table.hline(),
-    table.header(strong[Domain], strong[Context key]),
-    table.hline(stroke: 0.5pt),
-    ..data.context-keys.map(k => (raw(k.at(0)), raw(k.at(1)))).flatten(),
-    table.hline(),
-  )
-})
+#tbl(
+  columns: (labelcol, 1fr),
+  inset: (x: 6pt, top: 2.2pt, bottom: 3.4pt),
+  header: ([Domain], [Context key]),
+  ..data.context-keys.map(k => (raw(k.at(0)), raw(k.at(1)))).flatten(),
+)
 
 The unfilled leaf and the root of the empty tree (@sec:tree) are
 
@@ -552,18 +565,17 @@ This appendix is informative. The vector is a transfer exported from the pinned 
 The tree holds the two spent notes, at positions 0 and 1, and nothing else. So $sib_0$ of each input is the leaf of the other, and $sib_l = E_l$ for $1 <= l < 32$ (@sec:tree). The private inputs below, with these paths, determine every other value. For input 2 and output 2 only the private inputs and the results are listed.
 
 #hextbl(
-  breakable: true,
-  ([_Keys_],),
+  ([Keys],),
   ..data.vector-keys,
-  ([_Input 1, with $internal = 0$, $v^old = 9$ and $pos = 0$_],),
+  ([Input 1, with $internal = 0$, $v^old = 9$ and $pos = 0$],),
   ..data.vector-input,
-  ([_Input 2, with $internal = 1$, $v^old = 5$ and $pos = 1$_],),
+  ([Input 2, with $internal = 1$, $v^old = 5$ and $pos = 1$],),
   ..data.vector-input-2,
-  ([_Output 1, with $v^new = 7$ and $rho^new = nf_1$_],),
+  ([Output 1, with $v^new = 7$ and $rho^new = nf_1$],),
   ..data.vector-output,
-  ([_Output 2, with $v^new = 6$ and $rho^new = nf_2$_],),
+  ([Output 2, with $v^new = 6$ and $rho^new = nf_2$],),
   ..data.vector-output-2,
-  ([_Other public inputs, with $vbal = 1$_],),
+  ([Other public inputs, with $vbal = 1$],),
   ..data.vector-public,
 )
 
