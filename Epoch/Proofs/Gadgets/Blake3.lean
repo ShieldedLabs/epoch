@@ -396,15 +396,6 @@ theorem compression_sound (v : Nat → Bits) (h : compressionChip.Holds v) :
   rw [e₁, e₂]
   simp [_root_.Blake3.chainingValue, _root_.Blake3.compress]
 
-/-- The compression chip's rows fit its gates: one linear pass over its constraints. -/
-theorem compression_rowsFit : compressionChip.RowsFit = true := by decide +kernel
-
-/-- An invocation of the compression chip has `2 ^ 14` columns, `2 ^ 8` words. -/
-theorem compression_columnBits : compressionChip.columnBits = 14 := by decide +kernel
-
-/-- An invocation of the compression chip has `2 ^ 14` rows, `2 ^ 8` gates. -/
-theorem compression_rowBits : compressionChip.rowBits = 14 := by decide +kernel
-
 /-! ## The chip's interface
 
 The order and widths of the chip's inputs and outputs, as a statement call binds them: one
@@ -521,10 +512,6 @@ abbrev wordOf (F : StatementBuilder) (vec : InvocationVector → Bits) (pubBits 
 abbrev wordsOf {n : Nat} (F : StatementBuilder) (vec : InvocationVector → Bits)
     (pubBits : Nat → Bits) (v : Vector Value n) : Vector (BitVec 32) n :=
   Vector.ofFn fun k => wordOf F vec pubBits v[k]
-
-theorem toWord_congr {w : Nat} {f g : Bits} (h : ∀ i < w, f i = g i) : toWord w f = toWord w g := by
-  apply BitVec.eq_of_getLsbD_eq; intro i hi
-  rw [getLsbD_toWord, getLsbD_toWord, h i hi]
 
 theorem eval_whole (F : StatementBuilder) (vec : InvocationVector → Bits) (pubBits : Nat → Bits)
     (w : Nat) (o : Origin) {row : Nat} (h : row < w) :

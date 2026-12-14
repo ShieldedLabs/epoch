@@ -18,12 +18,6 @@ namespace Arithmetization
 `n.next_power_of_two().trailing_zeros()`. -/
 def ceilLog2 (n : Nat) : Nat := if n ≤ 1 then 0 else Nat.log2 (n - 1) + 1
 
-theorem le_two_pow_ceilLog2 (n : Nat) : n ≤ 2 ^ ceilLog2 n := by
-  unfold ceilLog2
-  split
-  · rename_i h; exact Nat.le_trans h Nat.one_le_two_pow
-  · have := @Nat.lt_log2_self (n - 1); omega
-
 /-- The first multiple of `w` at or after `cursor`: where a block of width `w` goes. Rust rejects
 width 0; such a block goes at the cursor. -/
 def nextMultiple (cursor w : Nat) : Nat := if w = 0 then cursor else (cursor + w - 1) / w * w
