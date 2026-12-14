@@ -139,7 +139,7 @@ theorem merkleRoot_chain {n : Nat} [NeZero n] (child sib out : Fin n → Digest)
     | zero =>
       intro hj
       have h0 : (0 : Fin n) = ⟨0, hj⟩ := Fin.ext (by simp)
-      rw [merkleRoot, ← List.drop_zero (l := List.ofFn sib), hdrop 0 hj, merkleRootFrom,
+      rw [Transaction.merkleRoot, ← List.drop_zero (l := List.ofFn sib), hdrop 0 hj, merkleRootFrom,
         hbit 0 hj, hL ⟨0, hj⟩, h0]
       rfl
     | succ j ih =>

@@ -2,9 +2,10 @@ import Epoch.Arithmetization.Layout
 import Epoch.R1CS
 
 /-!
-# Lowering a chip to the R1CS
+# Lowering to the R1CS
 
-One invocation of a `Chip` as an `R1CS.Chip` of `Epoch/R1CS.lean`, as Rust's `lowering` module
+A statement as a `ChipSystem` of `Epoch/R1CS.lean`, as Rust's `lower_statement` builds it, and
+one invocation of a `Chip` as an `R1CS.Chip` of `Epoch/R1CS.lean`, as Rust's `lowering` module
 builds it, at the placement and size of `Epoch/Arithmetization/Layout.lean`:
 
 - Columns are packed 64 to a word: column `c` is bit `c % 64` of word `c / 64`.
@@ -161,5 +162,111 @@ def Chip.lower (chip : Chip) (name : String) (ports : List PortSpec) : R1CS.Chip
 def Chip.decode (chip : Chip) {numWords : Nat} (words : Fin numWords → Word) :
     Nat → Bits :=
   fun id i => columnBit words (chip.column id + i)
+
+/-! ## Statements
+
+A statement's regions become the system's regions, one for one, and each copy constraint one
+I/O check: its committed placements are ports, and its public placements and constant are its
+public operand. A region's chip gets a port for each distinct placement of one of its vectors, in
+order of first use. Then, for each public value narrower than 64 bits, a check with no ports
+pins the bits of its word above its width to zero, so that a public input has one encoding. -/
+
+/-- The position of `port` in `ports`, appending it if it is not there. -/
+def portIndex (ports : List PortSpec) (port : PortSpec) : List PortSpec × Nat :=
+  match ports.findIdx? (· == port) with
+  | some i => (ports, i)
+  | none => (ports ++ [port], ports.length)
+
+/-- An I/O check before its references are checked: its ports as (region, invocation, port),
+its public bits as (lane, public word, bit), and its constant. -/
+structure RawCheck where
+  ports       : List (Nat × Nat × Nat)
+  publicBits  : List (Nat × Nat × Nat)
+  constant    : Nat
+
+/-- The public bits a copy constraint places: bit `sourceLow + t` of the public value at lane
+`destinationLow + t`. -/
+def CopyConstraint.publicBits (c : CopyConstraint) : List (Nat × Nat × Nat) :=
+  c.publics.flatMap fun p =>
+    (List.range p.length).map fun t => (p.destinationLow + t, p.source, p.sourceLow + t)
+
+/-- The ports of each of `regionCount` regions, and the checks of `constraints`, in order. -/
+def assignPorts (regionCount : Nat) (constraints : List CopyConstraint) :
+    Array (List PortSpec) × List RawCheck :=
+  let (ports, checks) := constraints.foldl (fun (ports, checks) c =>
+    let (ports, refs) := c.committed.foldl (fun (ports, refs) p =>
+      let (list, index) :=
+        portIndex ports[p.source.region]! ⟨p.source.committed, p.sourceLow, p.destinationLow,
+          p.length⟩
+      (ports.set! p.source.region list, (p.source.region, p.source.invocation, index) :: refs))
+      (ports, [])
+    (ports, ⟨refs.reverse, c.publicBits, c.constant⟩ :: checks))
+    (Array.replicate regionCount [], [])
+  (ports, checks.reverse)
+
+/-- The checks that pin the bits of each public word above its value's width to zero. -/
+def pinChecks (publicWidths : List Nat) : List RawCheck :=
+  publicWidths.zipIdx.filterMap fun (width, word) =>
+    if width < 64 then
+      some ⟨[], (List.range (64 - width)).map fun t => (width + t, word, width + t), 0⟩
+    else none
+
+/-- The check `c` with its references checked against `pubWords` public words and `regions`. -/
+def RawCheck.toIOCheck? (pubWords : Nat) (regions : Array R1CS.Region) (c : RawCheck) :
+    Option (IOCheck pubWords regions) := do
+  let ports ← c.ports.mapM fun (r, inv, p) =>
+    if hr : r < regions.size then
+      if hi : inv < regions[r].invocations then
+        if hp : p < regions[r].chip.numIO then some ⟨⟨r, hr⟩, ⟨inv, hi⟩, ⟨p, hp⟩⟩ else none
+      else none
+    else none
+  let bits ← c.publicBits.mapM fun (lane, word, bit) =>
+    if h : word < pubWords ∧ bit < 64 then
+      some (lane, (⟨⟨word, h.1⟩, ⟨bit, h.2⟩⟩ : LocalBitRef pubWords))
+    else none
+  let lanes := Array.ofFn fun k : Lane =>
+    (bits.filterMap fun (lane, ref) => if lane = k.val then some ref else none).toArray
+  some { chipPorts := ports.toArray
+         pub := { lanes := fun k => lanes[k.val]'(by simp [lanes]),
+                  const := BitVec.ofNat 64 c.constant } }
+
+instance (reg : R1CS.Region) : Decidable reg.Aligned := inferInstanceAs (Decidable (_ ∧ _))
+instance (reg : R1CS.Region) (wordLog : Nat) : Decidable (reg.FitsWitness wordLog) :=
+  inferInstanceAs (Decidable (_ ≤ _))
+instance (a b c d : Nat) : Decidable (DisjointIntervals a b c d) :=
+  inferInstanceAs (Decidable (_ ∨ _))
+
+/-- The chip system of `shape`, `regions` and `ioChecks`, if they meet its conditions, as Rust's
+`ChipSystem::new` checks them. -/
+def checkedSystem (shape : Shape) (regions : Array R1CS.Region)
+    (ioChecks : Array (IOCheck shape.publicWords regions)) : Option ChipSystem :=
+  if h : (∀ reg ∈ regions.toList, reg.Aligned) ∧
+      (∀ reg ∈ regions.toList, reg.FitsWitness shape.wordLog) ∧
+      (∀ reg ∈ regions.toList, reg.gateEnd ≤ shape.numGates) ∧
+      regions.toList.Pairwise (fun r₁ r₂ =>
+        DisjointIntervals r₁.wordBase r₁.wordEnd r₂.wordBase r₂.wordEnd) ∧
+      regions.toList.Pairwise (fun r₁ r₂ =>
+        DisjointIntervals r₁.gateBase r₁.gateEnd r₂.gateBase r₂.gateEnd) ∧
+      ioChecks.size ≤ shape.numCopies then
+    some { toShape := shape, regions, ioChecks, regionsAligned := h.1, regionsFit := h.2.1,
+           gatesFit := h.2.2.1, wordsDisjoint := h.2.2.2.1, gatesDisjoint := h.2.2.2.2.1,
+           ioChecksFit := h.2.2.2.2.2 }
+  else none
+
+/-- The chip system of statement `S`, or `none` if it does not meet a chip system's
+conditions. -/
+def Statement.lower (S : Statement) : Option ChipSystem :=
+  let layout := StatementLayout.new S.regions.toList
+  let (ports, checks) := assignPorts S.regions.size S.copyConstraints
+  let raw := checks ++ pinChecks S.publicWidths.toList
+  let regions : Array R1CS.Region := S.regions.mapIdx fun i r =>
+    { chip := r.chip.lower r.name ports[i]!, invocations := r.invocations,
+      wordBase := layout.columnOffsets.getD i 0 / 64, gateBase := layout.rowOffsets.getD i 0 / 64 }
+  let pubWords := S.publicWidths.size
+  match raw.mapM (·.toIOCheck? pubWords regions) with
+  | some ioChecks =>
+    checkedSystem ⟨pubWords, layout.columnBits - 6, layout.rowBits - 6, ceilLog2 raw.length⟩
+      regions ioChecks.toArray
+  | none => none
 
 end Arithmetization
