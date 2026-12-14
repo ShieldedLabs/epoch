@@ -190,18 +190,28 @@ def CopyConstraint.publicBits (c : CopyConstraint) : List (Nat × Nat × Nat) :=
   c.publics.flatMap fun p =>
     (List.range p.length).map fun t => (p.destinationLow + t, p.source, p.sourceLow + t)
 
+/-- The port of a committed placement. -/
+def Placement.port (p : Placement InvocationVector) : PortSpec :=
+  ⟨p.source.committed, p.sourceLow, p.destinationLow, p.length⟩
+
+/-- Gives placement `p` its port, adding the port to its region's if it is new, and its
+reference (region, invocation, port) to `refs`, last first. -/
+def portStep (acc : Array (List PortSpec) × List (Nat × Nat × Nat))
+    (p : Placement InvocationVector) :
+    Array (List PortSpec) × List (Nat × Nat × Nat) :=
+  let (list, index) := portIndex acc.1[p.source.region]! p.port
+  (acc.1.set! p.source.region list, (p.source.region, p.source.invocation, index) :: acc.2)
+
+/-- Adds the check of copy constraint `c` to `checks`, last first, giving its placements ports. -/
+def checkStep (acc : Array (List PortSpec) × List RawCheck) (c : CopyConstraint) :
+    Array (List PortSpec) × List RawCheck :=
+  let (ports, refs) := c.committed.foldl portStep (acc.1, [])
+  (ports, ⟨refs.reverse, c.publicBits, c.constant⟩ :: acc.2)
+
 /-- The ports of each of `regionCount` regions, and the checks of `constraints`, in order. -/
 def assignPorts (regionCount : Nat) (constraints : List CopyConstraint) :
     Array (List PortSpec) × List RawCheck :=
-  let (ports, checks) := constraints.foldl (fun (ports, checks) c =>
-    let (ports, refs) := c.committed.foldl (fun (ports, refs) p =>
-      let (list, index) :=
-        portIndex ports[p.source.region]! ⟨p.source.committed, p.sourceLow, p.destinationLow,
-          p.length⟩
-      (ports.set! p.source.region list, (p.source.region, p.source.invocation, index) :: refs))
-      (ports, [])
-    (ports, ⟨refs.reverse, c.publicBits, c.constant⟩ :: checks))
-    (Array.replicate regionCount [], [])
+  let (ports, checks) := constraints.foldl checkStep (Array.replicate regionCount [], [])
   (ports, checks.reverse)
 
 /-- The checks that pin the bits of each public word above its value's width to zero. -/
@@ -211,24 +221,34 @@ def pinChecks (publicWidths : List Nat) : List RawCheck :=
       some ⟨[], (List.range (64 - width)).map fun t => (width + t, word, width + t), 0⟩
     else none
 
-/-- The check `c` with its references checked against `pubWords` public words and `regions`. -/
-def RawCheck.toIOCheck? (pubWords : Nat) (regions : Array R1CS.Region) (c : RawCheck) :
-    Option (IOCheck pubWords regions) := do
-  let ports ← c.ports.mapM fun (r, inv, p) =>
+/-- Port reference (region, invocation, port), checked against `regions`. -/
+def portRef? (regions : Array R1CS.Region) : Nat × Nat × Nat → Option (ChipIORef regions)
+  | (r, inv, p) =>
     if hr : r < regions.size then
       if hi : inv < regions[r].invocations then
         if hp : p < regions[r].chip.numIO then some ⟨⟨r, hr⟩, ⟨inv, hi⟩, ⟨p, hp⟩⟩ else none
       else none
     else none
-  let bits ← c.publicBits.mapM fun (lane, word, bit) =>
-    if h : word < pubWords ∧ bit < 64 then
-      some (lane, (⟨⟨word, h.1⟩, ⟨bit, h.2⟩⟩ : LocalBitRef pubWords))
-    else none
+
+/-- Public bit (lane, public word, bit), checked against `pubWords` public words. -/
+def publicRef? (pubWords : Nat) : Nat × Nat × Nat → Option (Nat × LocalBitRef pubWords)
+  | (lane, word, bit) =>
+    if h : word < pubWords ∧ bit < 64 then some (lane, ⟨⟨word, h.1⟩, ⟨bit, h.2⟩⟩) else none
+
+/-- The public operand with bits `bits` at their lanes, and constant `constant`. Its lanes are
+computed once, into an array. -/
+def publicOperand {pubWords : Nat} (bits : List (Nat × LocalBitRef pubWords)) (constant : Nat) :
+    LocalOperand pubWords :=
   let lanes := Array.ofFn fun k : Lane =>
     (bits.filterMap fun (lane, ref) => if lane = k.val then some ref else none).toArray
-  some { chipPorts := ports.toArray
-         pub := { lanes := fun k => lanes[k.val]'(by simp [lanes]),
-                  const := BitVec.ofNat 64 c.constant } }
+  { lanes := fun k => lanes[k.val]'(by simp [lanes]), const := BitVec.ofNat 64 constant }
+
+/-- The check `c` with its references checked against `pubWords` public words and `regions`. -/
+def RawCheck.toIOCheck? (pubWords : Nat) (regions : Array R1CS.Region) (c : RawCheck) :
+    Option (IOCheck pubWords regions) := do
+  let ports ← c.ports.mapM (portRef? regions)
+  let bits ← c.publicBits.mapM (publicRef? pubWords)
+  some { chipPorts := ports.toArray, pub := publicOperand bits c.constant }
 
 instance (reg : R1CS.Region) : Decidable reg.Aligned := inferInstanceAs (Decidable (_ ∧ _))
 instance (reg : R1CS.Region) (wordLog : Nat) : Decidable (reg.FitsWitness wordLog) :=
@@ -253,20 +273,35 @@ def checkedSystem (shape : Shape) (regions : Array R1CS.Region)
            ioChecksFit := h.2.2.2.2.2 }
   else none
 
-/-- The chip system of statement `S`, or `none` if it does not meet a chip system's
-conditions. -/
+/-- The layout of statement `S`. -/
+def Statement.layout (S : Statement) : StatementLayout := StatementLayout.new S.regions.toList
+
+/-- The ports of each region of `S`. -/
+def Statement.ports (S : Statement) : Array (List PortSpec) :=
+  (assignPorts S.regions.size S.copyConstraints).1
+
+/-- The checks of `S`: one per copy constraint, then the pins. -/
+def Statement.rawChecks (S : Statement) : List RawCheck :=
+  (assignPorts S.regions.size S.copyConstraints).2 ++ pinChecks S.publicWidths.toList
+
+/-- The regions of `S`'s chip system: each chip lowered with its ports, at its layout. -/
+def Statement.chipRegions (S : Statement) : Array R1CS.Region :=
+  S.regions.mapIdx fun i r =>
+    { chip := r.chip.lower r.name S.ports[i]!, invocations := r.invocations,
+      wordBase := S.layout.columnOffsets.getD i 0 / 64,
+      gateBase := S.layout.rowOffsets.getD i 0 / 64 }
+
+/-- The sizes of `S`'s chip system. -/
+abbrev Statement.shape (S : Statement) : Shape :=
+  ⟨S.publicWidths.size, S.layout.columnBits - 6, S.layout.rowBits - 6, ceilLog2 S.rawChecks.length⟩
+
+/-- The chip system of statement `S`, or `none` if it does not meet a chip system's conditions,
+or a chip's rows do not fit it. -/
 def Statement.lower (S : Statement) : Option ChipSystem :=
-  let layout := StatementLayout.new S.regions.toList
-  let (ports, checks) := assignPorts S.regions.size S.copyConstraints
-  let raw := checks ++ pinChecks S.publicWidths.toList
-  let regions : Array R1CS.Region := S.regions.mapIdx fun i r =>
-    { chip := r.chip.lower r.name ports[i]!, invocations := r.invocations,
-      wordBase := layout.columnOffsets.getD i 0 / 64, gateBase := layout.rowOffsets.getD i 0 / 64 }
-  let pubWords := S.publicWidths.size
-  match raw.mapM (·.toIOCheck? pubWords regions) with
-  | some ioChecks =>
-    checkedSystem ⟨pubWords, layout.columnBits - 6, layout.rowBits - 6, ceilLog2 raw.length⟩
-      regions ioChecks.toArray
-  | none => none
+  if S.regions.all (·.chip.RowsFit) then
+    match S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) with
+    | some ioChecks => checkedSystem S.shape S.chipRegions ioChecks.toArray
+    | none => none
+  else none
 
 end Arithmetization

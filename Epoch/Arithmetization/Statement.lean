@@ -101,24 +101,30 @@ def Placement.bits (p : Placement Origin) : List PlacedBit :=
   (List.range p.length).map fun t =>
     (p.source, (p.sourceLow : Int) - p.destinationLow, p.destinationLow + t)
 
-/-- Drops each bit that equals the one before it kept, as a stack: of a sorted list, the bits
-placed an odd number of times. The result is last bit first. -/
-def cancelPairs (bits : List PlacedBit) : List PlacedBit :=
-  bits.foldl (fun kept bit => match kept with
-    | last :: rest => if last = bit then rest else bit :: kept
-    | [] => [bit]) []
+/-- Pushes `bit` onto the stack `kept`, or pops the top if it is the same bit. -/
+def cancelStep (kept : List PlacedBit) (bit : PlacedBit) : List PlacedBit :=
+  match kept with
+  | last :: rest => if last = bit then rest else bit :: kept
+  | [] => [bit]
+
+/-- Of a sorted list, the bits placed an odd number of times, last first. -/
+def cancelPairs (bits : List PlacedBit) : List PlacedBit := bits.foldl cancelStep []
+
+/-- Adds `bit` to the placements, last first: to the last one if it continues it, on the next row
+and source bit of the same origin, and as a new one-bit placement otherwise. -/
+def mergeStep (placements : List (Placement Origin)) (bit : PlacedBit) :
+    List (Placement Origin) :=
+  let sourceLow := ((bit.2.2 : Int) + bit.2.1).toNat
+  match placements with
+  | last :: rest =>
+    if last.source = bit.1 ∧ last.destinationLow + last.length = bit.2.2 ∧
+        last.sourceLow + last.length = sourceLow then
+      { last with length := last.length + 1 } :: rest
+    else ⟨bit.1, sourceLow, bit.2.2, 1⟩ :: placements
+  | [] => [⟨bit.1, sourceLow, bit.2.2, 1⟩]
 
 /-- Runs of bits of one origin and offset on consecutive rows, as placements, last first. -/
-def mergeRuns (bits : List PlacedBit) : List (Placement Origin) :=
-  bits.foldl (fun placements (origin, offset, row) =>
-    let sourceLow := (row + offset).toNat
-    match placements with
-    | last :: rest =>
-      if last.source = origin ∧ last.destinationLow + last.length = row ∧
-          last.sourceLow + last.length = sourceLow then
-        { last with length := last.length + 1 } :: rest
-      else ⟨origin, sourceLow, row, 1⟩ :: placements
-    | [] => [⟨origin, sourceLow, row, 1⟩]) []
+def mergeRuns (bits : List PlacedBit) : List (Placement Origin) := bits.foldl mergeStep []
 
 /-- XORs away bits placed twice on one row, merges runs of the same source and offset, and
 sorts, as Rust's `normalize`. -/
@@ -228,15 +234,21 @@ structure Statement where
   publicWidths    : Array Nat
   copyConstraints : List CopyConstraint
 
+/-- The invocation vector private input `id` lives in, once a call has taken it whole. -/
+def StatementBuilder.home? (s : StatementBuilder) (id : Nat) : Option InvocationVector :=
+  s.privateInputs[id]?.bind (·.2)
+
+/-- `origin`, or the invocation vector it lives in if it is a private input. -/
+def StatementBuilder.resolveOrigin (s : StatementBuilder) : Origin → Origin
+  | .privateInput id =>
+    match s.home? id with
+    | some home => .invocation home
+    | none => .privateInput id
+  | origin => origin
+
 /-- `e` with every private input replaced by the invocation vector it lives in. -/
 def StatementBuilder.resolve (s : StatementBuilder) (e : LinearExpression) : LinearExpression :=
-  { e with terms := normalize (e.terms.map fun p =>
-      match p.source with
-      | .privateInput id =>
-        match s.privateInputs[id]? with
-        | some (_, some home) => { p with source := .invocation home }
-        | _ => p
-      | _ => p) }
+  { e with terms := normalize (e.terms.map fun p => { p with source := s.resolveOrigin p.source }) }
 
 /-- A copy constraint from normalized terms, split into committed and public placements. -/
 def copyConstraint (terms : List (Placement Origin)) (constant : Nat) : CopyConstraint where
