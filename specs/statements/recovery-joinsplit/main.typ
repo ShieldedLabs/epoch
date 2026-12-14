@@ -74,8 +74,8 @@ This document specifies the statement proved by a Recovery JoinSplit, a transfer
 A Recovery JoinSplit spends two notes under one spending key, creates two notes, and has one public value, the net value that leaves the pool. Its notes are Ironwood notes as they are today, with their keys, addresses, commitments and nullifiers unchanged, so it needs no new pool.
 
 *Relation to Ironwood.* In Ironwood @ZcashSpec the Action statement covers one Action, and two elliptic-curve mechanisms outside the proof complete the protocol: a spend authorization signature under a rerandomized key, and a binding signature over additively homomorphic value commitments. Both sign the sighash. Inside the proof, the commitments to keys and to notes bind only while discrete logarithm relations on the Pallas curve are hard to find. This statement assumes that they can be found. It keeps every Ironwood derivation and changes what is proved:
-+ every key is derived from the spending key inside the proof, so knowledge of $sk$ authorizes the spend and there is no signature;
-+ each note's $psi$ and $rcm$ are derived from its seed inside the proof, which binds a commitment to its note @ZIP2005;
++ every key is derived from the spending key $sk$ inside the proof, so knowledge of $sk$ authorizes the spend and there is no signature;
++ each note's commitment trapdoor $rcm$ and nullifier randomness $psi$ are derived from the note's seed inside the proof, which binds a commitment to its note @ZIP2005;
 + membership is proved in a tree of the same commitments, rehashed with BLAKE3 @BLAKE3;
 + the balance is an integer sum inside the proof, and the sighash is a public input.
 @app:changes lists every change from the Recovery Statement with its reason.
@@ -176,7 +176,7 @@ A note is $(gd, pkd, v, rho, rseed)$:
 - $rho in FF$ is the nullifier of the note spent by the input, or by the Ironwood Action, that creates this note.
 - $rseed in BB^32$ is the seed. The sender MUST choose it uniformly at random, independently for each note.
 
-The note's $psi$, its commitment trapdoor $rcm$ and its commitment $cm$ are
+Two values are derived from the seed: $psi$, randomness for the note's nullifier that the commitment also covers, and the commitment trapdoor $rcm$, the randomness of the commitment $cm$.
 $ psi &= ToBase(PRF(rseed, mono("0x09") cat LE_32 (rho))), \
   rcm &= ToScalar(PRF(rseed, mono("0x0B") cat LE_32 (rep(gd)) cat LE_32 (rep(pkd)) cat LE_8 (v) cat LE_32 (rho) cat LE_32 (psi))), \
   cm &= SHash_109 (Qcm, m) + [rcm] Rcm, $
