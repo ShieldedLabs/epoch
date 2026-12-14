@@ -11,7 +11,7 @@ earlier expressions by their position in the list. Vector widths are powers of t
 Bit 0 is the least significant bit when a vector is read as an integer.
 
 This mirrors the Rust IR (`crates/arithmetization/src/ir`). Placement, which Rust's `ChipLayout`
-computes, is a separate pass in `Epoch/Arithmetization/Lowering.lean`.
+computes, is a separate pass in `Epoch/Arithmetization/Layout.lean`.
 -/
 
 namespace Arithmetization
