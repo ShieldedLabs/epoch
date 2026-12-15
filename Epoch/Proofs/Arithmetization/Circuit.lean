@@ -962,12 +962,14 @@ theorem callTyped_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Ch
       Option.map_some, Option.some.injEq] at this
     exact this
   refine Logic.Spec.intro fun s wf hp => ?_
+  have hget : s.regions.getD region default = s.regions[region]! := by
+    rw [getElem!_pos s.regions region (hpre s hp).1]; simp [Array.getD, (hpre s hp).1]
   have hcheck : (checkInterface region I (s.regions[region]!).chip).run s = ((), s) := by
     rw [(hpre s hp).2]; simp only [checkInterface, hI, ↓reduceIte]; rfl
-  show circuitLogic.Post s _ [] _ ((checkInterface region I (s.regions[region]!).chip >>= fun _ =>
-    call region inputs.exprs >>= fun _ =>
-      pure (Values.of I.outputs region (s.regions[region]!).invocations)).run s)
-  rw [StateT.run_bind, hcheck]
+  show circuitLogic.Post s _ [] _ ((checkInterface region I (s.regions.getD region default).chip >>=
+    fun _ => call region inputs.exprs >>= fun _ =>
+      pure (Values.of I.outputs region (s.regions.getD region default).invocations)).run s)
+  rw [hget, StateT.run_bind, hcheck]
   refine Logic.step hcall wf hp fun outs t wf _ ⟨hP, hS, hR, houts⟩ => ?_
   refine Logic.done wf ⟨hP, hS, hR⟩ fun F e _ _ ⟨inv, houts', hholds, hinputs⟩ => ?_
   refine ⟨inv, values_of_eq ?_, hholds, inputsAre_of_flatten F e region inv inputs

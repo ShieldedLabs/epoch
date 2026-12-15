@@ -163,17 +163,21 @@ Lean, which are checked by compiled code, and which do not exist yet.
   well-formedness and interface checks. The kernel ignores `@[irreducible]`, so a proof must
   not leave it to decide that two forms of a chip's vector name are equal: the interface readers
   give each name exactly as the chip's theorem states it (`ids k`, not `(Vector.ofFn ids)[k]`).
-- **A circuit lowers only if it means what its program wrote.** Proved programs keep these
-  rules, since their specifications require them; lowering holds every program to them, so that
-  a circuit not yet proved cannot lower into something else. Each is an error the builder
-  records or `finish` finds (`Circuit.errors`), with a test in `Epoch/Tests/LoweringChecks.lean`:
+- **A circuit lowers only if it means what its program wrote.** Lowering holds every program
+  built with the builder's operations to these rules, so that a circuit not yet proved cannot
+  lower into something else; a program that writes the builder's state directly is outside them.
+  The specifications require the first three (`call_spec`, `callTyped_spec`, `hash_spec`), so a
+  proved program keeps them. Only lowering checks the widths and that each value fits, so a
+  proved circuit must also be shown to lower, as its soundness theorem assumes and CI checks.
+  Each is an error the builder records or `finish` finds (`Circuit.errors`), with a test in
+  `Epoch/Tests/LoweringChecks.lean`:
   - a call's region exists, and its inputs are its chip's in number and width;
   - a typed call's interface is its chip's (`Interface.Of`);
-  - every chip vector and expression, and every public value, is at most 64 bits, which a copy
-    constraint and a public word hold;
-  - every value in a copy constraint fits: its constant below `2 ^ width`, and each placement
-    inside its width and inside its source, which exists;
-  - a hash is at most one chunk.
+  - a hash is at most one chunk;
+  - every chip vector and expression is at most 64 bits, which a copy constraint holds;
+  - every value in a copy constraint fits: at most 64 bits, which also bounds each public value,
+    its constant below `2 ^ width`, and each placement inside its width and inside its source,
+    which exists.
   A new operation adds its rule here, with its test, when its specification assumes something
   lowering could check. And a specification's hypotheses should exclude only what no caller
   needs: `hash_spec` once assumed a non-empty message, which hid that the gadget hashed the empty
@@ -192,7 +196,7 @@ Lean, which are checked by compiled code, and which do not exist yet.
 ## Known costs of extending it
 
 - **What lowering does not check.** Lowering rejects a circuit that does not mean what its
-  program wrote (see the convention below), but not one that means less than was intended: it
+  program wrote (see the conventions above), but not one that means less than was intended: it
   does not check, for example, that every region is called, that every public bit is placed, or
   that every public output reads a committed vector. Such a circuit is still sound, but may not
   prove what was meant.

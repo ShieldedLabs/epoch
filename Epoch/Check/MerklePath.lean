@@ -35,7 +35,10 @@ def privateId {w : Nat} (v : Value w) : Out Nat :=
 /-- Check the depth-`n` circuit on the test vector cut to depth `n`. -/
 def merklePath (n : Nat) : Out Unit := do
   let some C := (MerklePath.circuit n).lower
-    | throw "the circuit does not lower to a chip system"
+    | let c := MerklePath.circuit n
+      let reasons := c.errors ++
+        (if c.privatesHomed then [] else ["a private input lives in no call input"])
+      throw s!"the circuit does not lower to a chip system: {reasons}"
   let leaf := TreeVector.leaf
   let siblings := TreeVector.siblings.take n
   let position := TreeVector.position % 2 ^ n

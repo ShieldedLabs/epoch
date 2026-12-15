@@ -13,8 +13,11 @@ private input read where it lives.
 A program can ask for what no circuit means: a call to a region that does not exist, inputs that
 are not its chip's, a value placed outside its source or its width. The builder records each as
 an error, and `finish` adds what it finds wrong with the whole circuit; a circuit with an error
-does not lower (`Circuit.lower`). Proved programs never make one, since their specifications
-require what the checks check, but a program not yet proved is held to the same.
+does not lower (`Circuit.lower`). This holds for programs built with the builder's operations;
+a program that writes the builder's state directly is outside it. Some rules are also what the
+specifications require (a call's region, inputs and interface, a hash's length), so a proved
+program keeps them; the rest (the widths, and that each value fits) only lowering checks, so a
+proved circuit is also shown to lower, as its soundness theorem assumes.
 
 A call takes its inputs in the chip's declaration order and returns its outputs in that order.
 -/
@@ -317,7 +320,7 @@ def checkInterface (region : Nat) (I : Interface) (chip : Chip) : CircuitM Unit 
 invocation's output vectors. An interface that is not the chip's is an error. -/
 def callTyped (region : Nat) (I : Interface) (inputs : Values I.inputs) :
     CircuitM (Values I.outputs) := do
-  let r := (← get).regions[region]!
+  let r := (← get).regions.getD region default
   checkInterface region I r.chip
   let _ ← call region inputs.exprs
   return Values.of I.outputs region r.invocations
@@ -356,7 +359,8 @@ structure Circuit where
   /-- Whether every private input lives in a call input; lowering fails if one does not. -/
   privatesHomed   : Bool
   /-- What is wrong with the circuit: what its program asked that it cannot mean, and what
-  `finish` finds does not fit. Lowering fails unless there is nothing. -/
+  `finish` finds does not fit. Lowering fails unless there is nothing, and also if a private
+  input lives in no call input or a chip's rows do not fit (`Circuit.lower`). -/
   errors          : List String
 
 /-- The invocation vector private input `id` lives in, once a call has taken it whole. -/
@@ -447,8 +451,9 @@ def CircuitBuilder.callConstraints (s : CircuitBuilder) (region invocation : Nat
 
 /-! ## What must fit -/
 
-/-- The width of `origin` in `s`, if it exists: an invocation vector of an invocation made, a
-public value or a private input. -/
+/-- The width of `origin` in `s`, if it exists: an invocation vector of an invocation made by
+the end of the program (a circuit is a relation, so a value may read an invocation made after
+it, or the invocation it feeds), a public value or a private input. -/
 def CircuitBuilder.originWidth? (s : CircuitBuilder) : Origin → Option Nat
   | .invocation v => s.regions[v.region]?.bind fun r =>
     if v.invocation < r.invocations then r.chip.committedWidths[v.committed]? else none
@@ -464,19 +469,18 @@ def CircuitBuilder.Fits (s : CircuitBuilder) (e : LinearExpression) : Bool :=
       | some w => p.sourceLow + p.length ≤ w
       | none => false
 
-/-- What does not fit in the circuit `s` builds: a chip vector or expression, or a public value,
-wider than 64 bits, which a copy constraint or a public word cannot hold; an invocation without
-a source for each input; and an input or public output expression that does not fit. -/
+/-- What does not fit in the circuit `s` builds: a chip vector or expression wider than 64 bits,
+which a copy constraint cannot hold; and an input or public output expression that does not fit
+(`Fits`), which also keeps every public value, the width of the expression it outputs, to 64
+bits. A call binds all its inputs or, as an error, none (`bindInputs`), so every invocation has a
+source for each input. -/
 def CircuitBuilder.misfits (s : CircuitBuilder) : List String :=
   (s.regions.toList.zipIdx.flatMap fun (r, i) =>
     (if r.chip.committedWidths.all (· ≤ 64) && r.chip.expressions.all (·.width ≤ 64) then []
       else [s!"region {i}'s chip has a vector wider than 64 bits"]) ++
-    (if r.inputSources.size = r.invocations * r.chip.inputs.length then []
-      else [s!"region {i} has invocations without a source for each input"]) ++
     (r.inputSources.toList.zipIdx.filterMap fun (source, k) => match source with
       | .expression e => if s.Fits e then none else some s!"input {k} of region {i} does not fit"
       | .privateInput _ => none)) ++
-  (if s.publicWidths.all (· ≤ 64) then [] else ["a public value is wider than 64 bits"]) ++
   s.publicOutputs.toList.filterMap fun (id, e) =>
     if s.Fits e then none else some s!"public output {id} does not fit"
 
