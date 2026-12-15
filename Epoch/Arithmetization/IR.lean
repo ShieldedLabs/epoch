@@ -10,8 +10,7 @@ for every bit position `i` of the three sides, `a[i] ∧ b[i] = c[i]`. Expressio
 earlier expressions by their position in the list. Vector widths are powers of two up to 64.
 Bit 0 is the least significant bit when a vector is read as an integer.
 
-This mirrors the Rust IR (`crates/arithmetization/src/ir`). Placement, which Rust's `ChipLayout`
-computes, is a separate pass in `Epoch/Arithmetization/Layout.lean`.
+Placement is a separate pass, in `Epoch/Arithmetization/Layout.lean`.
 -/
 
 namespace Arithmetization
@@ -55,13 +54,30 @@ structure NamedVector where
   id   : Nat
   deriving DecidableEq, Repr
 
-/-- The constraints of one invocation, with its named inputs and outputs. -/
+/-- How witness generation computes a committed vector, from expressions before the committed
+vector's own. This is not a constraint: a committed vector is only as constrained as the AND
+constraints make it. -/
+inductive WitnessSource where
+  /-- Supplied from outside the chip, by a copy constraint. -/
+  | input
+  /-- The bitwise AND of two expressions. -/
+  | and (x y : Nat)
+  /-- The sum of two expressions as integers, modulo `2 ^ width`, XORed with a mask if there is
+  one. -/
+  | sum (x y : Nat) (mask : Option Nat)
+  /-- The value of an expression, stored so that a copy constraint can read it. -/
+  | expression (x : Nat)
+  deriving DecidableEq, Repr
+
+/-- The constraints of one invocation, with its named inputs and outputs, and how witness
+generation computes each committed vector. -/
 structure Chip where
   committedWidths : List Nat
   expressions     : List Expression
   andConstraints  : List AndConstraint
   inputs          : List NamedVector
   outputs         : List NamedVector
+  witnessSources  : List WitnessSource
   deriving DecidableEq, Repr, Inhabited
 
 /-- The committed vector of the first entry named `name` in `vectors`, or 0 if there is none. -/

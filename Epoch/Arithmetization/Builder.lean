@@ -32,6 +32,7 @@ structure BuildState where
   constraints    : List AndConstraint := []
   inputs         : List NamedVector := []
   outputs        : List NamedVector := []
+  sources        : List WitnessSource := []
 
 abbrev BuilderM := StateM BuildState
 
@@ -42,6 +43,7 @@ def BuildState.finish (s : BuildState) : Chip where
   andConstraints  := s.constraints.reverse
   inputs          := s.inputs.reverse
   outputs         := s.outputs.reverse
+  witnessSources  := s.sources.reverse
 
 /-- Run a builder program from the empty state and return its chip. -/
 def build (program : BuilderM Unit) : Chip :=
@@ -55,10 +57,12 @@ def addExpression (op : Op) (width : Nat) : BuilderM (Vec width) :=
      { s with expressions := ⟨width, op⟩ :: s.expressions,
               numExpressions := s.numExpressions + 1 })
 
-def addCommitted (width : Nat) : BuilderM (Vec width) := do
+/-- A new committed vector, which witness generation computes from `source`. -/
+def addCommitted (width : Nat) (source : WitnessSource) : BuilderM (Vec width) := do
   let id := (← get).numCommitted
   let vector ← addExpression (.committed id) width
-  modify fun s => { s with committed := width :: s.committed, numCommitted := id + 1 }
+  modify fun s => { s with committed := width :: s.committed, numCommitted := id + 1,
+                           sources := source :: s.sources }
   return vector
 
 /-- Push the AND constraint `a ∧ b = c`. -/
@@ -66,7 +70,7 @@ def pushConstraint {w : Nat} (a b c : Vec w) : BuilderM Unit :=
   modify fun s => { s with constraints := ⟨a.expr, b.expr, c.expr, w⟩ :: s.constraints }
 
 def input (name : String) (width : Nat) : BuilderM (Vec width) := do
-  let vector ← addCommitted width
+  let vector ← addCommitted width .input
   modify fun s => { s with inputs := ⟨name, (s.numCommitted - 1)⟩ :: s.inputs }
   return vector
 
@@ -101,7 +105,7 @@ def broadcast (bit : Vec 1) (width : Nat) : BuilderM (Vec width) :=
   addExpression (.broadcast bit.expr) width
 
 def and (x y : Vec w) : BuilderM (Vec w) := do
-  let product ← addCommitted w
+  let product ← addCommitted w (.and x.expr y.expr)
   pushConstraint x y product
   return product
 
@@ -125,7 +129,7 @@ def output (name : String) (value : Vec w) : BuilderM Unit := do
   match committedId? s value with
   | some id => modify fun t => { t with outputs := ⟨name, id⟩ :: t.outputs }
   | none =>
-    let stored ← addCommitted w
+    let stored ← addCommitted w (.expression value.expr)
     let difference ← xor stored value
     assertZero difference
     modify fun t => { t with outputs := ⟨name, s.numCommitted⟩ :: t.outputs }
@@ -149,13 +153,13 @@ def pushAdditionRows (x y sum : Vec w) : BuilderM (Vec w × Vec w) := do
 
 /-- `x + y` modulo `2 ^ width`, committing the sum. -/
 def wrappingAdd (x y : Vec w) : BuilderM (Vec w) := do
-  let sum ← addCommitted w
+  let sum ← addCommitted w (.sum x.expr y.expr none)
   let _ ← pushAdditionRows x y sum
   return sum
 
 /-- `x + y` modulo `2 ^ width` and `(x + y) ^ mask`, committing the latter. -/
 def wrappingAddXor (x y mask : Vec w) : BuilderM (Vec w × Vec w) := do
-  let sumXorMask ← addCommitted w
+  let sumXorMask ← addCommitted w (.sum x.expr y.expr (some mask.expr))
   let sum ← xor sumXorMask mask
   let _ ← pushAdditionRows x y sum
   return (sum, sumXorMask)

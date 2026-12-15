@@ -301,16 +301,18 @@ theorem broadcast_spec (a : Vec 1) (w : Nat) :
     ChipSpec (broadcast a w) (fun r F v => F.val v r.expr = fun _ => F.val v a.expr 0) :=
   addExpression_spec _ _
 
-theorem run_addCommitted (w : Nat) (s : BuildState) :
-    (addCommitted w).run s =
+theorem run_addCommitted (w : Nat) (source : WitnessSource) (s : BuildState) :
+    (addCommitted w source).run s =
       (⟨s.numExpressions⟩,
        { s with expressions := ⟨w, .committed s.numCommitted⟩ :: s.expressions,
                 numExpressions := s.numExpressions + 1,
                 committed := w :: s.committed,
-                numCommitted := s.numCommitted + 1 }) := rfl
+                numCommitted := s.numCommitted + 1,
+                sources := source :: s.sources }) := rfl
 
 /-- A new committed vector; what it holds is up to the constraints. -/
-theorem addCommitted_spec (w : Nat) : ChipSpec (addCommitted w) (fun _ _ _ => True) := by
+theorem addCommitted_spec (w : Nat) (source : WitnessSource) :
+    ChipSpec (addCommitted w source) (fun _ _ _ => True) := by
   refine ChipSpec.ofRun fun s _ => ?_
   rw [run_addCommitted]
   exact ⟨⟨⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, fun h => ⟨by simp [h.1], by simp [h.2]⟩⟩,
@@ -323,6 +325,7 @@ theorem run_input (name : String) (w : Nat) (s : BuildState) :
                 numExpressions := s.numExpressions + 1,
                 committed := w :: s.committed,
                 numCommitted := s.numCommitted + 1,
+                sources := .input :: s.sources,
                 inputs := ⟨name, s.numCommitted⟩ :: s.inputs }) := rfl
 
 /-- A committed vector, input `name`, is the committed vector the inputs name. -/
@@ -351,6 +354,7 @@ theorem run_and (x y : Vec w) (s : BuildState) :
                 numExpressions := s.numExpressions + 1,
                 committed := w :: s.committed,
                 numCommitted := s.numCommitted + 1,
+                sources := .and x.expr y.expr :: s.sources,
                 constraints := ⟨x.expr, y.expr, s.numExpressions, w⟩ :: s.constraints }) :=
   rfl
 
@@ -410,6 +414,7 @@ theorem run_output_new (name : String) (value : Vec w) (s : BuildState)
         numExpressions := s.numExpressions + 4
         committed := w :: s.committed
         numCommitted := s.numCommitted + 1
+        sources := .expression value.expr :: s.sources
         constraints := ⟨s.numExpressions + 1, s.numExpressions + 2, s.numExpressions + 3,
           w⟩ :: s.constraints
         outputs := ⟨name, s.numCommitted⟩ :: s.outputs }) := by
@@ -652,7 +657,7 @@ end Names
 theorem wrappingAdd_spec {w : Nat} (x y : Vec w) (hw : 2 ≤ w) :
     ChipSpec (wrappingAdd x y) (fun r F v => F.word v r = F.word v x + F.word v y) := by
   refine Logic.Spec.intro fun s wf _ => ?_
-  refine ChipSpec.step (addCommitted_spec _) wf fun sum s wf => ?_
+  refine ChipSpec.step (addCommitted_spec _ _) wf fun sum s wf => ?_
   refine ChipSpec.step (pushAdditionRows_spec x y sum hw) wf fun _ s wf => ?_
   exact ChipSpec.done wf fun _ _ _ hadd => toWord_of_bits hadd
 
@@ -662,7 +667,7 @@ theorem wrappingAddXor_spec {w : Nat} (x y mask : Vec w) (hw : 2 ≤ w) :
       (fun r F v => F.word v r.1 = F.word v x + F.word v y ∧
         F.word v r.2 = (F.word v x + F.word v y) ^^^ F.word v mask) := by
   refine Logic.Spec.intro fun s wf _ => ?_
-  refine ChipSpec.step (addCommitted_spec _) wf fun stored s wf => ?_
+  refine ChipSpec.step (addCommitted_spec _ _) wf fun stored s wf => ?_
   refine ChipSpec.step (xor_spec stored mask) wf fun sum s wf => ?_
   refine ChipSpec.step (pushAdditionRows_spec x y sum hw) wf fun _ s wf => ?_
   refine ChipSpec.done wf fun F v _ hsum hadd => ?_
