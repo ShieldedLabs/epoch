@@ -169,7 +169,7 @@ macro_rules
     let names := xs.filterMap fun x => match x with
       | `(Lean.binderIdent| $i:ident) => some i
       | _ => none
-    `(tactic| (intro $terms*; try dsimp only at $names* ⊢))
+    `(tactic| (intro $terms*; dsimp -failIfUnchanged only at $names* ⊢))
 
 end Logic
 

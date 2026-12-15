@@ -52,6 +52,25 @@ jobs:
             --allow propext,Classical.choice,Quot.sound \
             --root Epoch --modules-from Epoch
 
+      # Elaborates each module again, timed, and fails if one takes over a minute: no proof
+      # should grow with the size of a circuit, and a proof that evaluates one (an `rfl`,
+      # `decide` or `show` against a chip or a statement) shows up here. The kernel check of a
+      # chip is the one expected cost, and it grows faster than the chip.
+      - name: Check each module's time
+        run: |
+          over=0
+          for file in $(git ls-files -- 'Epoch/*.lean'); do
+            start=$(date +%s)
+            lake env lean "$file" > /dev/null
+            seconds=$(( $(date +%s) - start ))
+            echo "$seconds s $file"
+            if [ "$seconds" -gt 60 ]; then
+              echo "::error file=$file::took $seconds s, over the 60 s budget"
+              over=1
+            fi
+          done
+          exit $over
+
       # Re-checks every module's compiled output with a fresh kernel, catching
       # declarations that skipped kernel checking during the build. One module at a time:
       # replaying them in parallel crashes leanchecker v4.36.0 here, and uses about 4 GB.

@@ -1,3 +1,4 @@
+import Std.Data.HashMap
 import Epoch.Check.Statement
 import Epoch.Examples.MerklePath
 import Epoch.Tests.TreeVector
@@ -52,7 +53,8 @@ def merklePath (n : Nat) : Out Unit := do
       assigned := assigned.push (← privateId h.path[l].1[k], sibling[k].toNat.toUInt64)
     let bit := if position.testBit l.val then 1 else 0
     assigned := assigned.push (← privateId h.path[l].2, bit)
-  let privates := fun id => (assigned.find? (·.1 == id)).map (·.2)
+  let byId : Std.HashMap Nat UInt64 := .ofList assigned.toList
+  let privates := fun id => byId[id]?
   let (words, publics) ← match Witness.generate (MerklePath.built n) C privates with
     | .ok r => pure r
     | .error e => throw e
