@@ -111,11 +111,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
   and its specification. Its chips (value checks, and the control, lane and link chips of spend
   authority) need further chip operations, such as a slice of a vector and an equality that
   holds only where a mask is set.
-- **Hashes as BLAKE3.** `hash_spec` states a hash as the chaining value after its blocks; only
-  the 64-byte Merkle node is tied to `Blake3.hashWords` (`keyedNode_eq`). The transaction hashes
-  messages of 32, 43, 64 and 104 bytes, so it needs `hash_spec` as `hashWords` for any length up
-  to a chunk, and a keyed hash gadget that requires the unused bytes of a partial last word to
-  be zero.
+- **Hashes of bytes.** `hash_spec` says a hash of up to one chunk is BLAKE3's `hashWords` of the
+  message's words, for every length, and `keyedHash` of bytes is `hashWords` of their
+  little-endian words, zero-padded. So hashing bytes needs the message's words to be those
+  words: for a length that is not a multiple of 4, such as the transaction's 43-byte message,
+  the unused bytes of the last word must be constrained to zero, and no gadget does that yet.
 - **Extraction.** `Reduction.Sound.decode_extracted` and `badEvent_imp` are one-line
   logical steps: there is no model of an extractor, its probability of success, or its running
   time.

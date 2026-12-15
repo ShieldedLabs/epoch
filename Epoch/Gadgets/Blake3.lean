@@ -173,6 +173,11 @@ def swapWords (b : Bool) (pairs : List (Fin 16 × Fin 16)) (w : Vector (BitVec 3
 def swapBlock (narrow wide : Bool) (block : Vector (BitVec 32) 16) : Vector (BitVec 32) 16 :=
   swapWords wide widePairs (swapWords narrow narrowPairs block)
 
+/-- `words` with their first block swapped as `swapBlock narrow wide` says, and the rest as
+they are: the message a hash with that swap on its first block hashes. -/
+def swapFirst (narrow wide : Bool) (words : List (BitVec 32)) : List (BitVec 32) :=
+  (swapBlock narrow wide (_root_.Blake3.block words)).toList ++ words.drop 16
+
 /-! ## In a statement
 
 Every hash of a statement is calls to one compression region. -/
@@ -235,7 +240,10 @@ def hashBlock (region : Nat) (message : List (Value 32)) (length blocks : Nat) (
 
 /-- The keyed hash of a message of `length` bytes, at most one chunk, held as little-endian
 words, with `swap` applied to the first block: one call per block, each from the chaining value
-the one before outputs. -/
+the one before outputs. Its words are BLAKE3's `hashWords` of `message`'s words (`hash_spec`),
+which, like the specification, reads each block's 16 words whatever `length` says: a message of
+bytes is hashed as BLAKE3 hashes it when its words are the bytes' little-endian words, zero-padded
+(`Blake3.wordsOfBytes`). -/
 def hash (region : Nat) (key : Vector (Value 32) 8) (message : List (Value 32)) (length : Nat)
     (swap : Swap) : StatementM (Vector (Value 32) 8) :=
   let blocks := (length + 63) / 64

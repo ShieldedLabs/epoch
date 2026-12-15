@@ -3,6 +3,7 @@ import Epoch.Proofs.Arithmetization.Builder
 import Epoch.Arithmetization.Layout
 import Epoch.Proofs.Arithmetization.Statement
 import Epoch.Spec.Transaction.Tree
+import Epoch.Proofs.Spec.Blake3
 
 /-!
 # Soundness of the BLAKE3 compression chip
@@ -403,15 +404,6 @@ theorem swapBlock_halves (b : Bool) (x y : Vector (BitVec 32) 8) :
 def keyedNode (key left right : Vector (BitVec 32) 8) : Vector (BitVec 32) 8 :=
   _root_.Blake3.hashWords key _root_.Blake3.KEYED_HASH (left.toList ++ right.toList) 64
 
-/-- A node is one compression of its two children. -/
-theorem keyedNode_eq (key left right : Vector (BitVec 32) 8) :
-    keyedNode key left right =
-      _root_.Blake3.chainingValue key (_root_.Blake3.block (left.toList ++ right.toList))
-        0 64#32 0x1B#32 := by
-  rw [keyedNode, _root_.Blake3.hashWords, _root_.Blake3.subtree, dite_eq_left (by decide)]
-  simp only [_root_.Blake3.chunkBlocks]
-  rfl
-
 /-! ## In a statement -/
 
 /-- The compression chip's interface is its chip's. -/
@@ -444,72 +436,112 @@ theorem compress_spec {regions : List (Nat × Chip)} (region : Nat)
 
 /-! ## Hashing, in a statement -/
 
-/-- **One block of a hash.** Compressing block `index` outputs the chaining value of the words
-of the chaining value and the block. -/
+/-- A block of the message's values holds the specification's block of its words. -/
+theorem wordsOf_blockValues (F : StatementBuilder) (e : Assignment) (message : List (Value 32))
+    (index : Nat) :
+    wordsOf F e (blockValues message index) =
+      _root_.Blake3.block ((message.map (wordOf F e)).drop (16 * index)) := by
+  apply Vector.ext; intro j hj
+  have hl : (blockValues message index)[j] =
+      (message[index * 16 + j]?).getD (Value.constant 32 0) := by
+    simp only [blockValues, Vector.getElem_ofFn, List.getD_eq_getElem?_getD, List.getElem?_take,
+      hj, ↓reduceIte, List.getElem?_drop]
+  have hr : (_root_.Blake3.block ((message.map (wordOf F e)).drop (16 * index)))[j] =
+      ((message[index * 16 + j]?).map (wordOf F e)).getD 0 := by
+    simp only [_root_.Blake3.block, Vector.getElem_ofFn, List.getD_eq_getElem?_getD,
+      List.getElem?_drop, List.getElem?_map, Nat.mul_comm 16 index]
+  simp only [wordsOf, Vector.getElem_ofFn, Fin.getElem_fin, hl, hr]
+  cases message[index * 16 + j]? <;> simp [wordOf_constant]
+
+theorem block_swapFirst (narrow wide : Bool) (words : List (BitVec 32)) :
+    _root_.Blake3.block (swapFirst narrow wide words) =
+      swapBlock narrow wide (_root_.Blake3.block words) := by
+  apply Vector.ext; intro j hj
+  simp [swapFirst, _root_.Blake3.block, List.getD_eq_getElem?_getD,
+    List.getElem?_append_left (show j < (swapBlock narrow wide _).toList.length by simpa using hj),
+    hj]
+
+theorem drop_swapFirst (narrow wide : Bool) (words : List (BitVec 32)) (i : Nat) :
+    (swapFirst narrow wide words).drop (16 * (i + 1)) = words.drop (16 * (i + 1)) := by
+  rw [swapFirst, List.drop_append, List.drop_eq_nil_of_le (by simp; omega),
+    List.nil_append, List.drop_drop]
+  simp only [Vector.length_toList]
+  congr 1
+  omega
+
+/-- **One block of a hash.** Compressing block `index` of a message of `length` bytes, at most
+one chunk, is the specification's compression of that block: of the message's words with the
+first block swapped as `swap` says. -/
 theorem hashBlock_spec {regions : List (Nat × Chip)} (region : Nat)
     (hreg : (region, compressionChip) ∈ regions) (P : Array Nat) (message : List (Value 32))
-    (length blocks : Nat) (swap : Swap) (cv : Vector (Value 32) 8) (index : Nat) :
-    StatementSpec (Frame regions P) (hashBlock region message length blocks swap cv index)
+    (length : Nat) (swap : Swap) (cv : Vector (Value 32) 8) (index : Nat) :
+    StatementSpec (Frame regions P)
+      (hashBlock region message length ((length + 63) / 64) swap cv index)
       (fun _ _ t => Frame regions P t)
       (fun r F e => wordsOf F e r =
-        _root_.Blake3.chainingValue (wordsOf F e cv)
-          (swapBlock (F.eval e (if index = 0 then swap else .none).values.2.expr 0)
-            (F.eval e (if index = 0 then swap else .none).values.1.expr 0)
-            (wordsOf F e (blockValues message index)))
-          0 (BitVec.ofNat 32 (blockLength length blocks index))
-          (BitVec.ofNat 32 (blockFlags index blocks))) := by
+        _root_.Blake3.chunkStep _root_.Blake3.KEYED_HASH _root_.Blake3.ROOT 0
+          (swapFirst (F.eval e swap.values.2.expr 0) (F.eval e swap.values.1.expr 0)
+            (message.map (wordOf F e))) length true (wordsOf F e cv) index) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold hashBlock
   refine Logic.last (compress_spec region hreg P _ _ _ _ _) wf hF
     fun _ t wf _ hF => ⟨hF, ?_⟩
   intro_facts F e _ _ h
-  rw [h, wordOf_constant, wordOf_constant]
+  have hlen : blockLength length ((length + 63) / 64) index =
+      if index + 1 = _root_.Blake3.blockCount length then length - 64 * index else 64 := by
+    simp only [blockLength, _root_.Blake3.blockCount, Nat.mul_comm index 64]
+  have hflags : BitVec.ofNat 32 (blockFlags index ((length + 63) / 64)) =
+      (_root_.Blake3.KEYED_HASH ||| (if (true && index == 0) then _root_.Blake3.CHUNK_START
+        else 0) ||| (if index + 1 = _root_.Blake3.blockCount length then
+          _root_.Blake3.CHUNK_END ||| _root_.Blake3.ROOT else 0)) := by
+    simp [blockFlags, _root_.Blake3.blockCount]
+  rw [h, wordOf_constant, wordOf_constant, _root_.Blake3.chunkStep, hlen, hflags,
+    wordsOf_blockValues]
+  cases index with
+  | zero => simp [block_swapFirst]
+  | succ i =>
+    simp only [Nat.add_one_ne_zero, ↓reduceIte, Swap.values, eval_constant, Nat.zero_testBit,
+      Bool.and_false, drop_swapFirst, swapBlock, swapWords_false]
 
-/-- **A hash.** Hashing a message of at most one chunk outputs the chaining value after its
-blocks, each compressed from the one before. -/
+/-- **A hash.** Hashing a message of at most one chunk outputs BLAKE3's keyed hash of its words,
+with the first block swapped as `swap` says. -/
 theorem hash_spec {regions : List (Nat × Chip)} (region : Nat)
     (hreg : (region, compressionChip) ∈ regions) (P : Array Nat) (key : Vector (Value 32) 8)
-    (message : List (Value 32)) (length : Nat) (swap : Swap) :
+    (message : List (Value 32)) (length : Nat) (swap : Swap) (h₀ : 0 < length)
+    (h₁ : length ≤ 1024) :
     StatementSpec (Frame regions P) (hash region key message length swap)
       (fun _ _ t => Frame regions P t)
-      (fun r F e => wordsOf F e r = (List.range ((length + 63) / 64)).foldl
-        (fun cv index => _root_.Blake3.chainingValue cv
-          (swapBlock (F.eval e (if index = 0 then swap else .none).values.2.expr 0)
-            (F.eval e (if index = 0 then swap else .none).values.1.expr 0)
-            (wordsOf F e (blockValues message index)))
-          0 (BitVec.ofNat 32 (blockLength length ((length + 63) / 64) index))
-          (BitVec.ofNat 32 (blockFlags index ((length + 63) / 64))))
-        (wordsOf F e key)) := by
+      (fun r F e => wordsOf F e r =
+        _root_.Blake3.hashWords (wordsOf F e key) _root_.Blake3.KEYED_HASH
+          (swapFirst (F.eval e swap.values.2.expr 0) (F.eval e swap.values.1.expr 0)
+            (message.map (wordOf F e))) length) := by
   unfold hash
-  exact Logic.foldlM (fun _ => Frame regions P) _
-    (fun r F (e : Assignment) => wordsOf F e r) _
-    (fun cv _ _ => hashBlock_spec region hreg P message length _ swap cv _) key
+  refine Logic.mono (Logic.foldlM (fun _ => Frame regions P) _
+    (fun r F (e : Assignment) => wordsOf F e r)
+    (fun F e cv index => _root_.Blake3.chunkStep _root_.Blake3.KEYED_HASH _root_.Blake3.ROOT 0
+      (swapFirst (F.eval e swap.values.2.expr 0) (F.eval e swap.values.1.expr 0)
+        (message.map (wordOf F e))) length true cv index)
+    (fun cv i _ => hashBlock_spec region hreg P message length swap cv _) key)
+    (fun _ h => h) (fun _ _ _ _ _ h => h) fun _ _ F e _ _ _ h => ?_
+  rw [h, _root_.Blake3.hashWords_eq_foldl _ _ _ _ h₀ h₁]
 
-/-- The block of two 8-word halves. -/
-theorem blockValues_halves (x y : Vector (Value 32) 8) (j : Nat) (hj : j < 16) :
-    (blockValues (x.toList ++ y.toList) 0)[j] =
-      if h : j < 8 then x[j] else y[j - 8]'(by omega) := by
-  unfold blockValues
-  rw [Vector.getElem_ofFn, Nat.zero_mul, List.drop_zero,
-    List.take_of_length_le (by simp), List.getD_eq_getElem?_getD]
-  by_cases h : j < 8
-  · rw [List.getElem?_append_left (by simpa using h), dite_eq_left h]
-    simp [h]
-  · rw [List.getElem?_append_right (by simp; omega), dite_eq_right h]
-    simp [show j - 8 < 8 from by omega]
+theorem toList_block {words : List (BitVec 32)} (h : words.length = 16) :
+    (_root_.Blake3.block words).toList = words := by
+  apply List.ext_getElem (by simp [h]); intro j h₁ h₂
+  simp [_root_.Blake3.block, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h₂]
 
-/-- The words of the block of two 8-word halves. -/
-theorem wordsOf_blockValues_halves (F : StatementBuilder) (e : Assignment)
-    (x y : Vector (Value 32) 8) :
-    wordsOf F e (blockValues (x.toList ++ y.toList) 0) =
-      Vector.ofFn fun j : Fin 16 => if h : j.val < 8 then (wordsOf F e x)[j.val]
-        else (wordsOf F e y)[j.val - 8] := by
+theorem block_halves (x y : Vector (BitVec 32) 8) :
+    _root_.Blake3.block (x.toList ++ y.toList) =
+      Vector.ofFn fun j : Fin 16 => if h : j.val < 8 then x[j.val] else y[j.val - 8] := by
   apply Vector.ext; intro j hj
-  simp only [wordsOf, Vector.getElem_ofFn, Fin.getElem_fin]
-  rw [blockValues_halves x y j hj]
-  by_cases h : j < 8
-  · rw [dite_eq_left h, dite_eq_left h]
-  · rw [dite_eq_right h, dite_eq_right h]
+  simp only [_root_.Blake3.block, Vector.getElem_ofFn, getD_halves x y hj]
+
+/-- The two children of a node, first block swapped by the wide bit `b`: in the order `b` says. -/
+theorem swapFirst_halves (b : Bool) (x y : Vector (BitVec 32) 8) :
+    swapFirst false b (x.toList ++ y.toList) =
+      (if b then y else x).toList ++ (if b then x else y).toList := by
+  rw [swapFirst, block_halves, swapBlock_halves, toList_block (by cases b <;> simp),
+    List.drop_eq_nil_of_le (by simp), List.append_nil]
 
 /-- **A Merkle node.** Its words are the node above the child's and the sibling's, in the order
 the bit says. -/
@@ -527,16 +559,16 @@ theorem merkleNode_spec {regions : List (Nat × Chip)} (region : Nat)
             (wordsOf F e sibling)) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold merkleNode
-  refine Logic.last (hash_spec region hreg P key _ 64 (.wide bit)) wf hF
+  refine Logic.last (hash_spec region hreg P key _ 64 (.wide bit) (by decide) (by decide)) wf hF
     fun _ t wf _ hF => ⟨hF, ?_⟩
   intro_facts F e _ _ h
-  rw [h]
-  have hflags : blockFlags 0 1 = 27 := by decide
-  simp only [show (64 + 63) / 64 = 1 from rfl, List.range_one, List.foldl_cons, List.foldl_nil,
-    ↓reduceIte, Swap.values, eval_constant, Nat.zero_testBit, Bool.and_false, blockLength,
-    Nat.zero_add, Nat.zero_mul, Nat.sub_zero, hflags, wordsOf_blockValues_halves,
-    swapBlock_halves]
-  cases F.eval e bit.expr 0 <;> simp [keyedNode_eq]
+  have hchildren : (child.toList ++ sibling.toList).map (wordOf F e) =
+      (wordsOf F e child).toList ++ (wordsOf F e sibling).toList := by
+    rw [List.map_append]
+    congr 1 <;> apply List.ext_getElem (by simp) <;> intro j h₁ h₂ <;> simp [wordsOf]
+  rw [h, hchildren]
+  simp only [Swap.values, eval_constant, Nat.zero_testBit, Bool.and_false, swapFirst_halves]
+  cases F.eval e bit.expr 0 <;> rfl
 
 /-- One layer of a Merkle root over words: the node above `node` and the sibling, in the order
 the bit says. -/
