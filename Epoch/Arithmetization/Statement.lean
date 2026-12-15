@@ -278,15 +278,20 @@ def callTyped (region : Nat) (I : Interface) (inputs : Values I.inputs) :
   let _ ← call region inputs.exprs
   return Values.of I.outputs region invocation
 
-/-- Makes one value public. Returns its position among the public values. -/
-def publishOne (value : LinearExpression) : StatementM Nat := modifyGet fun s =>
-  (s.publicWidths.size,
-   { s with publicWidths := s.publicWidths.push value.width
-            publicOutputs := s.publicOutputs.push (s.publicWidths.size, value) })
+/-- A public value of `w` bits: its position among the statement's public values. -/
+structure PublicValue (w : Nat) where
+  id : Nat
 
-/-- Makes each value public. Returns their positions among the public values. -/
-def publicOutput {w : Nat} (values : List (Value w)) : StatementM (List Nat) :=
-  values.mapM fun value => publishOne value.expr
+/-- Makes one value public. Returns its public value, the next. -/
+def publishOne {w : Nat} (value : Value w) : StatementM (PublicValue w) := modifyGet fun s =>
+  (⟨s.publicWidths.size⟩,
+   { s with publicWidths := s.publicWidths.push w
+            publicOutputs := s.publicOutputs.push (s.publicWidths.size, value.expr) })
+
+/-- Makes each value public, in order. Returns their public values. -/
+def publicOutput {w n : Nat} (values : Vector (Value w) n) :
+    StatementM (Vector (PublicValue w) n) :=
+  Vector.ofFnM fun k => publishOne values[k]
 
 /-! ## Finishing -/
 
@@ -389,11 +394,11 @@ def StatementBuilder.callConstraints (s : StatementBuilder) (region invocation :
     List CopyConstraint :=
   let r := s.regions[region]!
   r.chip.inputs.zipIdx.filterMap fun (named, i) =>
-    match r.inputSources[invocation * r.chip.inputs.length + i]! with
-    | .privateInput _ => none
-    | .expression e =>
+    match r.inputSources[invocation * r.chip.inputs.length + i]? with
+    | some (.expression e) =>
       some (s.equate e (.invocation ⟨region, invocation, named.id⟩)
         (r.chip.committedWidth named.id))
+    | _ => none
 
 /-- The statement: each call's copy constraints in call order, then each public output's. -/
 def StatementBuilder.finish (s : StatementBuilder) : Statement where

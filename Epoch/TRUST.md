@@ -139,9 +139,14 @@ Lean, which are checked by compiled code, and which do not exist yet.
   `wordOf_of_input` or `bit_of_input`, and its outputs with `wordsOf_outputs`, and applies the
   chip's theorem.
 - **Gadgets share one frame.** A gadget's specification asks of the statement a `Frame`: the
-  regions it calls exist with their chips, and the public values are unchanged. Each gadget
+  regions it calls exist with their chips, and the public values have widths `P`. Each gadget
   asks only that its own region is listed, so gadgets of different chips compose with no
-  conversion.
+  conversion. The statement builder's operations are stated the same way: `privateInputs_spec`
+  keeps the frame, and `publicOutput_spec` extends `P` by its values' widths, so a statement's
+  proof chains them like gadgets.
+- **Public values are typed.** `publicOutput` returns a `PublicValue w` per value, and its
+  specification says their words are the values' (`publicWordsOf`), so a statement states its
+  public values as words, not as bits at positions.
 - **A chip's theorem comes from its program's.** `ChipSpec.holds` gives a well-formed chip's
   program specification whenever its constraints hold, and `Input.word`, `Input.bit`,
   `words_of_inputs` and `Output.word` read its named inputs and outputs as the chip's vectors.

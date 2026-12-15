@@ -45,16 +45,16 @@ values the root is. -/
 structure Handles (n : Nat) where
   leaf : Vector (Value 32) 8
   path : Vector (Vector (Value 32) 8 × Value 1) n
-  root : List Nat
+  root : Vector (PublicValue 32) 8
 
 /-- The statement program at depth `n`, after the compression region `blake3`. -/
 def body (n blake3 : Nat) : StatementM (Handles n) := do
   let keys := Vector.ofFn fun l : Fin n => nodeKey l
   let leaf ← privateInputs 8 32
   let path ← Vector.ofFnM fun _ : Fin n => layerInputs
-  let root ← merkleRoot blake3 keys leaf path
-  let rootIds ← publicOutput root.toList
-  return ⟨leaf, path, rootIds⟩
+  let rootValues ← merkleRoot blake3 keys leaf path
+  let root ← publicOutput rootValues
+  return ⟨leaf, path, root⟩
 
 /-- The statement program at depth `n`. -/
 def program (n : Nat) : StatementM (Handles n) := do

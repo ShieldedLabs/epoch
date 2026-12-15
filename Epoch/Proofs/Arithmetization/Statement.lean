@@ -317,7 +317,7 @@ theorem finish_call (s : StatementBuilder) (e : Assignment)
     {named : NamedVector} {i : Nat} (hni : (named, i) ∈ (s.regions[region]!).chip.inputs.zipIdx)
     {x : LinearExpression}
     (hsrc : (s.regions[region]!).inputSources[invocation * (s.regions[region]!).chip.inputs.length
-      + i]! = .expression x)
+      + i]? = some (.expression x))
     {row : Nat} (h64 : row < 64) (hw : row < (s.regions[region]!).chip.committedWidth named.id) :
     e.vec ⟨region, invocation, named.id⟩ row = x.eval (s.val e) row := by
   refine equate_holds s e x (.invocation ⟨region, invocation, named.id⟩) _ (h _ ?_) h64 hw
@@ -466,41 +466,42 @@ theorem run_privateInput (w : Nat) (s : StatementBuilder) :
       (Value.whole w (.privateInput s.privateInputs.size),
        { s with privateInputs := s.privateInputs.push (w, none) }) := rfl
 
-/-- A private input is the whole of the next private input. -/
-theorem privateInput_spec (pre : StatementBuilder → Prop) (w : Nat) :
-    StatementSpec pre (privateInput w)
-      (fun s v t => v = .whole w (.privateInput s.privateInputs.size) ∧
-        t.privateInputs.size = s.privateInputs.size + 1 ∧ t.publicWidths = s.publicWidths)
+/-- A private input is the whole of the next private input, and keeps the frame. -/
+theorem privateInput_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : Nat) :
+    StatementSpec (Frame regions P) (privateInput w)
+      (fun s v t => Frame regions P t ∧ v = .whole w (.privateInput s.privateInputs.size) ∧
+        t.privateInputs.size = s.privateInputs.size + 1)
       (fun _ _ _ => True) := by
-  intro s hs _
+  intro s hs hF
   rw [run_privateInput]
-  exact ⟨hs, ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩,
-    List.prefix_refl _, fun _ _ h => home?_push s _ h, List.prefix_refl _⟩,
-    ⟨rfl, by simp, rfl⟩, fun _ _ _ _ => trivial⟩
+  have g : s.Grows { s with privateInputs := s.privateInputs.push (w, none) } :=
+    ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩,
+      List.prefix_refl _, fun _ _ h => home?_push s _ h, List.prefix_refl _⟩
+  exact ⟨hs, g, ⟨hF.grow g rfl, rfl, by simp⟩, fun _ _ _ _ => trivial⟩
 
-/-- `n` private inputs are the wholes of the next `n`. -/
-theorem privateInputs_spec (pre : StatementBuilder → Prop) (w : Nat) :
-    ∀ n, StatementSpec pre (privateInputs n w)
-      (fun s v t => (∀ i : Fin n, v[i] = .whole w (.privateInput (s.privateInputs.size + i))) ∧
-        t.privateInputs.size = s.privateInputs.size + n ∧ t.publicWidths = s.publicWidths)
+/-- `n` private inputs are the wholes of the next `n`, and keep the frame. -/
+theorem privateInputs_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : Nat) :
+    ∀ n, StatementSpec (Frame regions P) (privateInputs n w)
+      (fun s v t => Frame regions P t ∧
+        (∀ i : Fin n, v[i] = .whole w (.privateInput (s.privateInputs.size + i))) ∧
+        t.privateInputs.size = s.privateInputs.size + n)
       (fun _ _ _ => True)
   | 0 => by
-    intro s hs _
+    intro s hs hF
     simp only [privateInputs, Vector.ofFnM_zero]
-    exact ⟨hs, StatementBuilder.Grows.refl s, ⟨fun i => i.elim0, rfl, rfl⟩, fun _ _ _ _ => trivial⟩
+    exact ⟨hs, StatementBuilder.Grows.refl s, ⟨hF, fun i => i.elim0, rfl⟩,
+      fun _ _ _ _ => trivial⟩
   | n + 1 => by
     have hsplit : privateInputs (n + 1) w = (do
         let as ← privateInputs n w
         let a ← privateInput w
         Pure.pure (as.push a)) := by
       simp only [privateInputs]; rw [Vector.ofFnM_succ]
-    refine Logic.Spec.intro fun s wf hp => ?_
+    refine Logic.Spec.intro fun s wf hF => ?_
     rw [hsplit]
-    refine Logic.step (privateInputs_spec pre w n) wf hp fun as t wf _ ⟨has, ht, htp⟩ => ?_
-    refine Logic.step (privateInput_spec (fun _ => True) w) wf trivial
-      fun a u wf _ ⟨ha, hu, hup⟩ => ?_
-    refine Logic.done wf ⟨fun i => ?_, by rw [hu, ht]; omega, by rw [hup, htp]⟩
-      fun _ _ _ _ _ _ => trivial
+    refine Logic.step (privateInputs_spec regions P w n) wf hF fun as t wf _ ⟨hF, has, ht⟩ => ?_
+    refine Logic.step (privateInput_spec regions P w) wf hF fun a u wf _ ⟨hF, ha, hu⟩ => ?_
+    refine Logic.done wf ⟨hF, fun i => ?_, by rw [hu, ht]; omega⟩ fun _ _ _ _ _ _ => trivial
     refine Fin.lastCases ?_ (fun j => ?_) i
     · simp [ha, ht]
     · have := has j
@@ -533,63 +534,85 @@ theorem addRegion_spec (pre : StatementBuilder → Prop) (name : String) (chip :
     exact ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩
   · rw [getElem!_pos _ _ (by simp)]; simp
 
-theorem publicOutput_eq {w : Nat} (values : List (Value w)) :
-    publicOutput values = values.mapM fun value => publishOne value.expr := rfl
+/-- The `w`-bit word public value `p` holds, under assignment `e`. -/
+abbrev publicWordOf {w : Nat} (e : Assignment) (p : PublicValue w) : BitVec w :=
+  toWord w (e.pubBits p.id)
 
-theorem run_publishOne (value : LinearExpression) (s : StatementBuilder) :
+/-- The words of a vector of public values. -/
+abbrev publicWordsOf {w n : Nat} (e : Assignment) (ps : Vector (PublicValue w) n) :
+    Vector (BitVec w) n :=
+  Vector.ofFn fun k => publicWordOf e ps[k]
+
+theorem run_publishOne {w : Nat} (value : Value w) (s : StatementBuilder) :
     (publishOne value).run s =
-      (s.publicWidths.size,
-       { s with publicWidths := s.publicWidths.push value.width
-                publicOutputs := s.publicOutputs.push (s.publicWidths.size, value) }) := rfl
+      (⟨s.publicWidths.size⟩,
+       { s with publicWidths := s.publicWidths.push w
+                publicOutputs := s.publicOutputs.push (s.publicWidths.size, value.expr) }) := rfl
 
-/-- One public output is the next public value, and equals its value. -/
-theorem publishOne_spec (pre : StatementBuilder → Prop) (value : LinearExpression) :
-    StatementSpec pre (publishOne value)
-      (fun s id t => id = s.publicWidths.size ∧
-        t.publicWidths = s.publicWidths.push value.width ∧ t.privateInputs = s.privateInputs ∧
-        t.regions = s.regions)
-      (fun id F e => ∀ row < 64, row < value.width →
-        e.pubBits id row = F.eval e value row) := by
-  intro s hs _
+/-- One public output is the next public value, after `P`, and its word is its value's. -/
+theorem publishOne_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Nat} (hw : w ≤ 64)
+    (value : Value w) :
+    StatementSpec (Frame regions P) (publishOne value)
+      (fun _ p t => Frame regions (P.push w) t ∧ p.id = P.size)
+      (fun p F e => publicWordOf e p = wordOf F e value) := by
+  intro s hs hF
   rw [run_publishOne]
-  refine ⟨hs, ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩,
-    by simp, fun _ _ h => h, List.prefix_refl _⟩, ⟨rfl, rfl, rfl, rfl⟩,
-    fun F e hG hH row h64 hw => ?_⟩
-  refine finish_publicOutput F e hH.2 ?_ h64 hw
+  have g : s.Grows { s with publicWidths := s.publicWidths.push w
+                            publicOutputs := s.publicOutputs.push
+                              (s.publicWidths.size, value.expr) } :=
+    ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩, by simp,
+      fun _ _ h => h, List.prefix_refl _⟩
+  refine ⟨hs, g, ⟨⟨fun rc hrc => (hF.1 rc hrc).grow g, by simp [hF.2]⟩, by simp [hF.2]⟩,
+    fun F e hG hH => toWord_congr fun row hrow => ?_⟩
+  refine finish_publicOutput F e hH.2 ?_ (by omega) (by rw [value.width_eq]; exact hrow)
   obtain ⟨t, ht⟩ := hG.publicOutputs
   rw [← ht]
   simp
 
-/-- Making `w`-bit values public: they are the next public values, and each equals its value. -/
-theorem publicOutput_spec (pre : StatementBuilder → Prop) {w : Nat} :
-    ∀ values : List (Value w), StatementSpec pre (publicOutput values)
-      (fun s ids t => ids = (List.range values.length).map (s.publicWidths.size + ·) ∧
-        t.publicWidths.toList = s.publicWidths.toList ++ List.replicate values.length w ∧
-        t.privateInputs = s.privateInputs ∧ t.regions = s.regions)
-      (fun ids F e => ∀ k (hi : k < ids.length) (hv : k < values.length), ∀ row < 64,
-        row < w → e.pubBits ids[k] row = F.eval e values[k].expr row)
-  | [] => by
-    intro s hs _
-    have : (publicOutput ([] : List (Value w))).run s = ([], s) := rfl
-    rw [this]
-    exact ⟨hs, StatementBuilder.Grows.refl s, ⟨rfl, by simp, rfl, rfl⟩,
-      fun _ _ _ _ k hk => absurd hk (by simp)⟩
-  | v :: vs => by
-    refine Logic.Spec.intro fun s wf hp => ?_
-    rw [publicOutput_eq, List.mapM_cons, ← publicOutput_eq]
-    refine Logic.step (publishOne_spec pre v.expr) wf hp fun id t wf _ ⟨hid, ht, htp, htr⟩ => ?_
-    refine Logic.step (publicOutput_spec (fun _ => True) vs) wf trivial
-      fun ids u wf _ ⟨hids, hu, hup, hur⟩ => ?_
-    refine Logic.done wf ⟨?_, by rw [hu, ht]; simp [v.width_eq, List.replicate_succ],
-      hup.trans htp, hur.trans htr⟩ fun F e _ _ hid hids k hk hv row h64 hw => ?_
-    · rw [hids, hid, ht, Array.size_push]
-      simp only [List.length_cons, List.range_succ_eq_map, List.map_cons, Nat.add_zero,
-        List.map_map]
-      congr 1
-      apply List.map_congr_left; intro k _; simp; omega
-    · cases k with
-      | zero => exact hid row h64 (by rw [v.width_eq]; exact hw)
-      | succ k => exact hids k (by simpa using hk) (by simpa using hv) row h64 hw
+theorem push_append_replicate (P : Array Nat) (n w : Nat) :
+    (P ++ Array.replicate n w).push w = P ++ Array.replicate (n + 1) w := by
+  apply Array.toList_inj.mp
+  simp [List.replicate_succ']
+
+/-- **Public outputs.** Making `n` values of `w` bits public: they are the next `n` public
+values, after `P`, and each one's word is its value's. -/
+theorem publicOutput_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Nat} (hw : w ≤ 64) :
+    ∀ {n} (values : Vector (Value w) n), StatementSpec (Frame regions P) (publicOutput values)
+      (fun _ ps t => Frame regions (P ++ Array.replicate n w) t ∧
+        ∀ k : Fin n, ps[k].id = P.size + k)
+      (fun ps F e => publicWordsOf e ps = wordsOf F e values)
+  | 0, values => by
+    refine Logic.Spec.intro fun s wf hF => ?_
+    simp only [publicOutput, Vector.ofFnM_zero]
+    exact Logic.done wf ⟨by simpa using hF, fun k => k.elim0⟩
+      fun _ _ _ _ => Vector.ext fun k hk => absurd hk (Nat.not_lt_zero _)
+  | n + 1, values => by
+    have hsplit : publicOutput values = (do
+        let ps ← publicOutput values.pop
+        let p ← publishOne values[n]
+        Pure.pure (ps.push p)) := by
+      simp only [publicOutput]; rw [Vector.ofFnM_succ]; simp
+    refine Logic.Spec.intro fun s wf hF => ?_
+    rw [hsplit]
+    refine Logic.step (publicOutput_spec regions P hw values.pop) wf hF
+      fun ps t wf _ ⟨hF, hps⟩ => ?_
+    refine Logic.step (publishOne_spec regions _ hw values[n]) wf hF fun p u wf _ ⟨hF, hp⟩ => ?_
+    refine Logic.done wf ⟨push_append_replicate P n w ▸ hF, fun k => ?_⟩
+      fun _ _ _ _ hfirst hlast => ?_
+    · refine Fin.lastCases ?_ (fun j => ?_) k
+      · simp [hp]
+      · have := hps j
+        simp only [Fin.getElem_fin, Fin.val_castSucc] at this ⊢
+        rw [Vector.getElem_push_lt j.isLt]; exact this
+    · apply Vector.ext; intro k hk
+      have hfirst := congrArg (·[k]?) hfirst
+      by_cases hkn : k < n
+      · simp only [Vector.getElem?_ofFn] at hfirst
+        simp [hkn, Vector.getElem_push_lt hkn] at hfirst ⊢
+        exact hfirst
+      · have : k = n := by omega
+        subst this
+        simp [hlast]
 
 /-! ## Calls -/
 
@@ -815,10 +838,7 @@ theorem call_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
         refine finish_call F e hH.2 hmem (named := R0.chip.inputs[k]) (i := k)
           ?_ ?_ h64 (by rw [hc]; exact hrow)
         · rw [hc, List.mem_zipIdx_iff_getElem?]; simp [h₁]
-        · rw [hc]
-          obtain ⟨hlt, heq⟩ := Array.getElem?_eq_some_iff.mp hidx
-          rw [getElem!_pos (F.regions[region]!).inputSources _ hlt]
-          exact heq
+        · rw [hc]; exact hidx
       · -- A private input living here: its value is this input's.
         rw [hwhole]
         simp only [StatementBuilder.eval, LinearExpression.eval, LinearExpression.whole,

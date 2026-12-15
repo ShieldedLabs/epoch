@@ -48,43 +48,35 @@ theorem layerInputs_spec (regions : List (Nat × Chip)) (P : Array Nat) :
       (fun _ _ _ => True) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold layerInputs
-  refine Logic.step (privateInputs_spec _ 32 8) wf hF fun _ t wf g ⟨_, _, hp⟩ => ?_
-  have hF := hF.grow g hp
-  refine Logic.step (privateInputs_spec (fun _ => True) 1 1) wf trivial
-    fun _ t wf g ⟨_, _, hp⟩ => ?_
-  exact Logic.done wf (hF.grow g hp) fun _ _ _ _ _ _ => trivial
+  refine Logic.step (privateInputs_spec regions P 32 8) wf hF fun _ t wf _ ⟨hF, _⟩ => ?_
+  refine Logic.step (privateInputs_spec regions P 1 1) wf hF fun _ t wf _ ⟨hF, _⟩ => ?_
+  exact Logic.done wf hF fun _ _ _ _ _ _ => trivial
 
 /-- **What the program builds.** From a statement whose compression region is `blake3` and whose
 public values have widths `P`, the program adds the root's 8 public values, of 32 bits, and in
-every statement it grows into, each holds its word of the Merkle root of the leaf's words with
-the path's, at any position whose bits are the path's. -/
+every statement it grows into, their words are the Merkle root of the leaf's words with the
+path's, at any position whose bits are the path's. -/
 theorem body_spec (n blake3 : Nat) (P : Array Nat) :
     StatementSpec (Frame [(blake3, compressionChip)] P) (body n blake3)
-      (fun _ h t => h.root = (List.range 8).map (P.size + ·) ∧
-        t.publicWidths.toList = P.toList ++ List.replicate 8 32)
+      (fun _ h t => Frame [(blake3, compressionChip)] (P ++ Array.replicate 8 32) t ∧
+        ∀ k : Fin 8, h.root[k].id = P.size + k)
       (fun h F e => ∀ pos : Nat,
         (∀ l (hl : l < n), pos.testBit l = F.eval e h.path[l].2.expr 0) →
-        ∀ k : Fin 8, ∀ row < 32, e.pubBits (h.root.getD k 0) row =
-          (merkleRoot (wordsOf F e h.leaf) pos
-            (h.path.toList.map fun layer => wordsOf F e layer.1))[k].getLsbD row) := by
+        publicWordsOf e h.root = merkleRoot (wordsOf F e h.leaf) pos
+          (h.path.toList.map fun layer => wordsOf F e layer.1)) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold body
-  refine Logic.step (privateInputs_spec _ 32 8) wf hF fun leaf t wf g ⟨_, _, hp⟩ => ?_
-  have hF := hF.grow g hp
+  refine Logic.step (privateInputs_spec _ P 32 8) wf hF fun leaf t wf _ ⟨hF, _⟩ => ?_
   refine Logic.step (Logic.ofFnM (fun _ => Frame [(blake3, compressionChip)] P)
     fun _ => layerInputs_spec [(blake3, compressionChip)] P) wf hF
     fun path t wf _ hF => ?_
   refine Logic.step (merkleRoot_spec blake3 (List.mem_singleton_self _) P _ leaf path) wf hF
     fun root t wf _ hF => ?_
-  refine Logic.step (publicOutput_spec (fun _ => True) root.toList) wf trivial
-    fun ids t wf _ ⟨hids, hp, _, _⟩ => ?_
-  refine Logic.done wf ⟨by rw [hids, hF.2]; simp, by rw [hp, hF.2]; simp⟩ ?_
-  intro_facts F e _ _ _ _ hroot hpub pos hpos k row hrow
-  have hk : k.val < ids.length := by rw [hids]; simp
-  have hr := hroot pos fun l hl => ⟨by simp [wordsOf_nodeKey], hpos l hl⟩
-  have hp := hpub k hk (by simp) row (by omega) hrow
-  rw [← hr, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hk, Option.getD_some, hp]
-  simp [wordsOf, wordOf, hrow]
+  refine Logic.step (publicOutput_spec _ P (by decide) root) wf hF
+    fun ids t wf _ hR => ?_
+  refine Logic.done wf hR ?_
+  intro_facts F e _ _ _ _ hroot hpub pos hpos
+  rw [hpub, hroot pos fun l hl => ⟨by simp [wordsOf_nodeKey], hpos l hl⟩]
 
 /-- The statement after the compression region. -/
 def afterNew : StatementBuilder := (Gadgets.Blake3.new.run {}).2
@@ -102,28 +94,26 @@ theorem run_program (n : Nat) : (body n 0).run afterNew = (program n).run {} := 
 
 /-- The program's facts, in the statement it builds. -/
 theorem program_spec (n : Nat) :
-    (handles n).root = List.range 8 ∧ (built n).publicWidths.toList = List.replicate 8 32 ∧
+    (∀ k : Fin 8, (handles n).root[k].id = k) ∧
+      (built n).publicWidths = Array.replicate 8 32 ∧
       ∀ e, (built n).Holds e → ∀ pos : Nat,
         (∀ l (hl : l < n),
           pos.testBit l = (built n).eval e (handles n).path[l].2.expr 0) →
-        ∀ k : Fin 8, ∀ row < 32, e.pubBits k row =
-          (merkleRoot (wordsOf (built n) e (handles n).leaf) pos
-            ((handles n).path.toList.map fun layer =>
-              wordsOf (built n) e layer.1))[k].getLsbD row := by
-  obtain ⟨-, -, ⟨hroot, hwidths⟩, sem⟩ := body_spec n 0 #[] afterNew afterNew_wf afterNew_frame
-  rw [run_program] at hroot hwidths sem
+        publicWordsOf e (handles n).root =
+          merkleRoot (wordsOf (built n) e (handles n).leaf) pos
+            ((handles n).path.toList.map fun layer => wordsOf (built n) e layer.1) := by
+  obtain ⟨-, -, ⟨hF, hroot⟩, sem⟩ := body_spec n 0 #[] afterNew afterNew_wf afterNew_frame
+  rw [run_program] at hF hroot sem
   rw [← handles_eq] at hroot sem
-  rw [← built_eq] at hwidths sem
-  have hroot' : (handles n).root = List.range 8 := by rw [hroot]; simp
-  refine ⟨hroot', by simpa using hwidths, fun e hH pos hpos k row hrow => ?_⟩
-  have := sem (built n) e (StatementBuilder.Grows.refl _) hH pos hpos k row hrow
-  rwa [hroot', List.getD_eq_getElem?_getD, List.getElem?_range k.isLt, Option.getD_some] at this
+  rw [← built_eq] at hF sem
+  refine ⟨fun k => by simpa using hroot k, by simpa using hF.2,
+    fun e hH pos hpos => sem (built n) e (StatementBuilder.Grows.refl _) hH pos hpos⟩
 
 theorem publicWords_eq (n : Nat) {C : ChipSystem} (hC : (statement n).lower = some C) :
     C.publicWords = 8 :=
   (Statement.lower_publicWords _ hC).trans (by
     show (built n).publicWidths.size = 8
-    simpa using congrArg List.length (program_spec n).2.1)
+    simp [(program_spec n).2.1])
 
 /-- **Soundness of the Merkle path, at every depth.** For every chip system `C` the statement
 lowers to, every witness that satisfies `C` on the public input of `root` decodes to a leaf,
@@ -145,21 +135,21 @@ theorem sound (n : Nat) (C : ChipSystem) (hC : (statement n).lower = some C) :
       (handles n).path.toList.map fun layer => wordsOf (built n) e layer.1 :=
     List.ext_getElem (by simp) fun l _ _ => by simp [extract, wordsOf, e]
   show Transaction.merkleRoot (extract n C (encodePublic C root) W).leaf _ _ = root
-  rw [hsib]
+  rw [hsib, show (extract n C (encodePublic C root) W).leaf = wordsOf (built n) e (handles n).leaf
+    from rfl, ← hfold]
+  -- The root's public words are the root's words.
   apply Vector.ext; intro k hk
+  have hid : (handles n).root[k].id = k := by simpa using (program_spec n).1 ⟨k, hk⟩
   apply BitVec.eq_of_getLsbD_eq; intro row hrow
-  have hk' := hfold ⟨k, hk⟩ row hrow
-  simp only [Fin.getElem_fin] at hk'
-  rw [show (extract n C (encodePublic C root) W).leaf = wordsOf (built n) e (handles n).leaf
-    from rfl, ← hk']
-  simp [e, publicBits, hpw, hk, encodePublic, encodeWords, hrow, show row < 64 by omega]
+  simp [e, hid, publicBits, hpw, hk, encodePublic, encodeWords, hrow, show row < 64 by omega]
 
 /-- **A root has one public input.** Every public input on which a chip system the statement
 lowers to is satisfiable is the encoding of the root it states. -/
 theorem encodePublic_rootOf (n : Nat) (C : ChipSystem) (hC : (statement n).lower = some C)
     (pub : PublicInput C.publicWords) (W : R1CS.Witness C.wordLog) (hsat : C.Satisfies pub W) :
     encodePublic C (rootOf C pub) = pub :=
-  Statement.encodeWords_decodeWords _ hC (program_spec n).2.1 pub W hsat
+  Statement.encodeWords_decodeWords _ hC
+    (by show (built n).publicWidths.toList = _; simp [(program_spec n).2.1]) pub W hsat
 
 /-- The statement's note commitment tree has depth 32. -/
 theorem sound_depth32 (C : ChipSystem) (hC : (statement 32).lower = some C) :
