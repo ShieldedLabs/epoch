@@ -15,7 +15,7 @@ and checks, exiting non-zero on any failure:
 
 The second shows `C` is satisfiable, so the soundness theorem is not vacuous, and that the
 circuit computes the specification's root on one input. At depth 32 the specification's root is
-also checked against the test vector's, which the native Rust implementation computed.
+also checked against the test vector's, which an independent implementation computed.
 
 This program and Lean's compiler are trusted: they run outside the kernel. Witness generation is
 not part of soundness, which holds for every witness.

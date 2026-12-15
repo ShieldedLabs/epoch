@@ -239,17 +239,8 @@ theorem done {t : BuildState} {b : β} {Γ : List (BuildState → (Nat → Bits)
 /-- A vector of programs, run in order. -/
 theorem ofFnM {n : Nat} {f : Fin n → BuilderM α} {φ : Fin n → α → BuildState → (Nat → Bits) → Prop}
     (h : ∀ i, ChipSpec (f i) (φ i)) :
-    ChipSpec (Builder.ofFnM n f) (fun r F v => ∀ i, φ i r[i] F v) := by
-  induction n with
-  | zero => exact Logic.Spec.intro fun s wf _ => done wf fun _ _ i => i.elim0
-  | succ n ih =>
-    refine Logic.Spec.intro fun s wf _ => ?_
-    refine step (ih fun i => h i.castSucc) wf fun first s wf => ?_
-    refine step (h (Fin.last n)) wf fun last s wf => ?_
-    refine done wf fun _ _ hfirst hlast i => ?_
-    refine Fin.lastCases ?_ (fun j => ?_) i
-    · simpa using hlast
-    · simpa using hfirst j
+    ChipSpec (Vector.ofFnM f) (fun r F v => ∀ i, φ i r[i] F v) :=
+  Logic.ofFnM (fun _ => True) h
 
 /-- A program run over a list, from an initial result: if each step moves the meaning `μ` of its
 result by `step`, the whole run moves it by `step` over the list. -/

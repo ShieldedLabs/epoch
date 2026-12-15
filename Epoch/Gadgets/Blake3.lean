@@ -90,7 +90,7 @@ def outputName (k : Fin 8) : String := "output_" ++ toString k.val
 
 /-- The output words of the chaining value, `state[k] ⊕ state[k + 8]`. -/
 def outputWords (state : Vector (Vec 32) 16) : BuilderM Unit := do
-  let _ ← ofFnM 8 fun k => do
+  let _ ← Vector.ofFnM fun k : Fin 8 => do
     let word ← xor state[k] state[k.val + 8]
     output (outputName k) word
   return ()
@@ -116,7 +116,7 @@ def readInputs : BuilderM Inputs := do
 
 /-- The initialization vector as constants. -/
 def ivConstants : BuilderM (Vector (Vec 32) 8) :=
-  ofFnM 8 fun i => constant 32 _root_.Blake3.IV[i].toNat
+  Vector.ofFnM fun i : Fin 8 => constant 32 _root_.Blake3.IV[i].toNat
 
 /-- The state after the rounds. -/
 def compressionState : BuilderM (Vector (Vec 32) 16) := do

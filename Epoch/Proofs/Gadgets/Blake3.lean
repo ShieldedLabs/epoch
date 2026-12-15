@@ -9,7 +9,7 @@ import Epoch.Spec.Transaction.Tree
 
 If every constraint of `compressionChip` holds, its outputs are the BLAKE3 chaining value of its
 inputs, with the block swapped as the swap bits say (`compression_sound`). Each part of the
-builder program has a `Spec`, proved by walking the part step by step.
+builder program has a `ChipSpec`, proved by walking the part step by step.
 -/
 
 namespace Gadgets.Blake3
@@ -293,8 +293,13 @@ theorem compressionProgram_spec :
   exact ChipSpec.last (outputWords_spec st) wf
     fun _ _ _ ⟨inp, hnamed, hrounds⟩ houts => ⟨st, inp, hnamed, hrounds, houts⟩
 
-/-- The chip is well formed: one linear pass over its expressions, and its names are distinct. -/
-theorem compressionChip_wellFormed : compressionChip.WellFormed = true := by decide +kernel
+/-- The chip is well formed (one linear pass over its expressions, and its names are distinct),
+and its interface is `compressionInterface`: one kernel check, which builds the chip once. -/
+theorem compressionChip_checks :
+    compressionChip.WellFormed = true ∧ compressionInterface.Of compressionChip := by
+  decide +kernel
+
+theorem compressionChip_wellFormed : compressionChip.WellFormed = true := compressionChip_checks.1
 
 /-- **Soundness of the compression chip.** If its constraints hold, its outputs are the BLAKE3
 chaining value of its inputs: the chaining value, the block swapped as the narrow and wide swap
@@ -409,8 +414,8 @@ theorem keyedNode_eq (key left right : Vector (BitVec 32) 8) :
 
 /-! ## In a statement -/
 
-/-- The compression chip's interface is its chip's: one kernel pass over the chip. -/
-theorem compression_interface : compressionInterface.Of compressionChip := by decide +kernel
+/-- The compression chip's interface is its chip's. -/
+theorem compression_interface : compressionInterface.Of compressionChip := compressionChip_checks.2
 
 /-- **One compression, in a statement.** It outputs the chaining value of the words passed: the
 chaining value, the block swapped by the swap bits, the block length and the flags. -/

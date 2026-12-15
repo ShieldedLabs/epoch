@@ -6,7 +6,10 @@ import Epoch.Proofs.Arithmetization.Statement
 # Soundness of lowering
 
 If the gates of `chip.lower` hold on an invocation's words, the AND constraints of `chip` hold on
-the committed vectors those words hold (`Chip.decode`).
+the committed vectors those words hold (`Chip.decode`). For a statement: if the system it lowers
+to is satisfied, every invocation's chip constraints and every copy constraint hold on the
+vectors the witness holds (`Statement.lower_sound`), and each public word is its value,
+zero-extended (`Statement.publicInput_canonical`, `Statement.encodeWords_decodeWords`).
 -/
 
 namespace Arithmetization

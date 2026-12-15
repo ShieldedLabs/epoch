@@ -14,9 +14,9 @@ output equals its value, with every private input read where it lives.
 
 It then gives statement programs specifications in the program logic of
 `Epoch/Proofs/Arithmetization/Program.lean`, which chip programs share (`StatementSpec` is its
-instance), and each operation its specification. `callChip_spec` is a call through its chip's
-interface table: a chip's proof checks the table once, in the kernel, and every call to it then
-gets each input's equality with the value passed and its typed outputs.
+instance), and each operation its specification. `callTyped_spec` is a call through its chip's
+interface: a chip's proof checks the interface once, in the kernel, and every call to it then
+gets, segment by segment, that its input vectors are the values passed, and its outputs.
 -/
 
 namespace Arithmetization

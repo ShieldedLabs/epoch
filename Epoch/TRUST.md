@@ -9,15 +9,15 @@ Lean, which are checked by compiled code, and which do not exist yet.
 1. **Specification.** The statement is written in Lean, independently of any circuit, in
    `Epoch/Spec`: for example, `Spec/Transaction/Tree.lean` defines `merkleRoot`, and
    `Spec/Blake3.lean` defines BLAKE3. The BLAKE3 definition is tested against the published test
-   vectors in `Epoch/Tests/Blake3Vectors.lean`, and the tree's `merkleRoot` against a native
-   implementation in `Epoch/Tests/TreeVector.lean`.
+   vectors in `Epoch/Tests/Blake3Vectors.lean`, and the tree's `merkleRoot` against an
+   independent implementation in `Epoch/Tests/TreeVector.lean`.
 2. **Circuit to specification (proved).** The circuit is a statement program in Lean, and the
    `ChipSystem` `C` it lowers to, as defined in `Epoch/R1CS.lean`. The proof has three layers,
    each proved once and reused:
    - **Lowering** (`Epoch/Proofs/Arithmetization`). Chip and statement programs share one
      program logic (`Program.lean`: `Logic.Spec`, proved by walking a program one step per
-     line). Chip vectors and statement values carry their width in their type, so neither
-     programs nor proofs carry width facts. `Statement.lower_sound`
+     line). Chip vectors and statement values carry their width in their type, so programs
+     and proofs never state the widths of vectors or values. `Statement.lower_sound`
      holds for every statement: if `C` is satisfied, every invocation's chip constraints hold on
      its vectors, every copy constraint holds, and each public word's bits above its value's
      width are zero (`Statement.publicInput_canonical`). `lower_sound` does the same for every
@@ -34,7 +34,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
      specification from the gadgets', and reads it as the statement's specification.
 
    For the Merkle path, `Examples.MerklePath.sound` is `Reduction.Sound` (`Epoch/R1CS.lean`), for
-   every depth and every `C` the statement lowers to (it lowers at every depth from 1), and
+   every depth and every `C` the statement lowers to (CI checks that it lowers at depths 32, 5 and
+   1; at depth 0 it does not), and
    `encodePublic_rootOf` says each public input `C` accepts is the encoding of the root it
    states, by the round trip proved once for every statement whose public values are words of
    one width (`Statement.encodeWords_decodeWords`). No proof evaluates a statement, so their
@@ -46,10 +47,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
    lowers the statement and checks that `C` exists and that its chips' rows fit them. For the
    tree test vector's leaf and path, it generates a witness in Lean
    (`Arithmetization.Witness.generate`) and checks that it satisfies `C`, as `System.check`
-   (`Epoch/R1CS.lean`) decides, on the public input of the specification's root. This shows `C`
-   is satisfiable, so step 2 is not vacuous, and that the circuit computes the specification's
-   root on that input. CI runs this check at depths 32, 5 and 1. Witness generation is not part
-   of soundness: step 2 holds for every witness.
+   (`Epoch/R1CS.lean`) decides, on the public input of the specification's root. CI runs this
+   check at depths 32, 5 and 1. At those depths it shows `C` is satisfiable, so step 2 is not
+   vacuous there, and that the circuit computes the specification's root on that input. Witness
+   generation is not part of soundness: step 2 holds for every witness.
 4. **Circuit to verifier (not built yet).** Nothing yet says that the verifier checks
    exactly `C`, because there is no prover or verifier yet. This link plays the role that
    comparing verifying keys plays for Plonk. It needs three things:
@@ -82,7 +83,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - Lean's compiler and runtime, and the check program, for step 3 and for the specification's
   test vectors, which are `#guard`s run by compiled evaluation.
 - The references the test vectors come from: BLAKE3's published inputs with the `blake3` crate's
-  outputs, and the native Rust tree implementation the tree vector's root was computed with.
+  outputs, and the independent implementation of the tree the tree vector's root was computed
+  with.
 - The CI workflow and the actions it pins: `lean-action` and the `axiom-audit` tool, which
   checks that every theorem uses only the standard axioms.
 
@@ -124,8 +126,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
   adding a line to a program adds one step and one name to its proof. Loops use `Logic.foldlM`
   and `Logic.ofFnM`. A program ending `let x ← m; pure x` is elaborated as `m`, so its proof ends
   with `Logic.last` on `m`.
-- **Widths are types.** Chip vectors are `Vec w` and statement values are `Value w`; neither
-  programs nor proofs state widths.
+- **Widths are types.** Chip vectors are `Vec w` and statement values are `Value w`; programs
+  and proofs never state their widths.
 - **A chip is called through its interface.** Each chip states its `Interface` in segments of
   one width, and checks it once with `decide +kernel`. A gadget calls it with `callTyped`,
   passing values typed by the segments and getting typed outputs back, so widths hold by
@@ -139,6 +141,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **A chip's theorem comes from its program's.** `ChipSpec.holds` gives a well-formed chip's
   program specification whenever its constraints hold, and `Input.word`, `Input.bit`,
   `words_of_inputs` and `Output.word` read its named inputs and outputs as the chip's vectors.
+- **One kernel check per chip.** A chip's well-formedness and its interface are checked together,
+  in one `decide +kernel`, so the kernel builds the chip once (`compressionChip_checks`).
 - **Nothing evaluates a program.** Chips, a statement's built state and its handles are
   `@[irreducible]`, each with an `_eq` lemma proved in its defining module. Proofs never use
   `rfl`, `show` or `decide` against them; the kernel evaluates each chip only for its

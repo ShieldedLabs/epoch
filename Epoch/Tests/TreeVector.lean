@@ -5,9 +5,8 @@ import Epoch.Spec.Transaction.Tree
 
 The specification's `merkleRoot` against an independent implementation, on one path of depth
 32. The leaf is `BLAKE3("leaf")`, sibling `l` is `BLAKE3("sibling l")`, each as 8 little-endian
-words, and the position is `0x0badcafe`. The root is what the native Rust
-`epoch_primitives::note::merkle_root` (ShieldedLabs/epoch PR #8) gives for them, and any
-implementation of the tree can recompute it from these inputs.
+words, and the position is `0x0badcafe`. The root was computed for these inputs by an independent
+implementation of the tree, in Rust, and any implementation can recompute it from them.
 
 The BLAKE3 vectors test the hash; this tests the tree around it: the domain keys, their names
 per height, the keys' layers, and which side the position's bits put each node on. It is a test

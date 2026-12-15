@@ -71,17 +71,9 @@ def input (name : String) (width : Nat) : BuilderM (Vec width) := do
   modify fun s => { s with inputs := ⟨name, (s.numCommitted - 1)⟩ :: s.inputs }
   return vector
 
-/-- The vector of `f 0`, …, `f (n - 1)`, run in that order. -/
-def ofFnM {α : Type} : (n : Nat) → (Fin n → BuilderM α) → BuilderM (Vector α n)
-  | 0, _ => pure #v[]
-  | n + 1, f => do
-    let first ← ofFnM n fun i => f i.castSucc
-    let last ← f (Fin.last n)
-    return first.push last
-
 /-- `n` inputs named `name_0` onward. -/
 def inputs (name : String) (n width : Nat) : BuilderM (Vector (Vec width) n) :=
-  ofFnM n fun i => input (name ++ "_" ++ toString i.val) width
+  Vector.ofFnM fun i : Fin n => input (name ++ "_" ++ toString i.val) width
 
 def constant (width value : Nat) : BuilderM (Vec width) := addExpression (.constant value) width
 
