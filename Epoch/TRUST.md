@@ -9,10 +9,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
 1. **Specification.** The statement is written in Lean, independently of any circuit, in
    `Epoch/Spec`: for example, `Spec/Transaction/Tree.lean` defines `merkleRoot`, and
    `Spec/Blake3.lean` defines BLAKE3. The BLAKE3 definition is tested against the published test
-   vectors in `Epoch/Tests/Blake3Vectors.lean`.
-2. **Circuit to specification (proved).** The circuit is a statement program in Lean, which
-   mirrors the Rust one operation for operation, and the `ChipSystem` `C` it lowers to, as
-   defined in `Epoch/R1CS.lean`. The proof has three layers, each proved once and reused:
+   vectors in `Epoch/Tests/Blake3Vectors.lean`, and the tree's `merkleRoot` against a native
+   implementation in `Epoch/Tests/TreeVector.lean`.
+2. **Circuit to specification (proved).** The circuit is a statement program in Lean, and the
+   `ChipSystem` `C` it lowers to, as defined in `Epoch/R1CS.lean`. The proof has three layers,
+   each proved once and reused:
    - **Lowering** (`Epoch/Proofs/Arithmetization`). Chip and statement programs share one
      program logic (`Program.lean`: `Logic.Spec`, proved by walking a program one step per
      line). Chip vectors and statement values carry their width in their type, so neither
@@ -24,8 +25,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
      constraints mean: through a chip's interface (`callTyped_spec`), each call's input
      vectors equal the values passed, one segment of the interface at a time, and its outputs
      are the invocation's; and each public output is its value.
-   - **Gadgets** (`Epoch/Proofs/Gadgets`). A Lean copy of the chip builder produces each chip's
-     IR, and the chip's proof is about that program; the kernel checks once per chip that it is
+   - **Gadgets** (`Epoch/Proofs/Gadgets`). The chip builder produces each chip's IR from its
+     program, and the chip's proof is about that program; the kernel checks once per chip that it is
      well formed, and that its interface is as calls bind it. The BLAKE3 gadgets' specifications
      (`compress_spec`, `hash_spec`, `merkleNode_spec`, and `merkleRoot_spec`, stated against
      the transaction statement's `merkleRoot`) build on the chip's.
@@ -41,17 +42,15 @@ Lean, which are checked by compiled code, and which do not exist yet.
    check it is well formed and its interface is as calls bind it, so that cost grows with the
    chip's size; chips are fixed size. All of this is kernel-checked and uses only the standard
    axioms.
-3. **Lean circuit to Rust circuit (checked by compiled code).** `lake exe check-merkle-path`
-   lowers the Lean statement and checks that `C` exists, that its chips' rows fit them, and that
-   it equals the `ChipSystem` the Rust builder exports, field by field, rejecting any JSON field
-   it does not expect. It also checks a test vector: the Lean specification against the `blake3`
-   crate, the Lean public-input encoding against the public words of Rust's witness, and that
-   Rust's witness satisfies `C` as `System.check` (`Epoch/R1CS.lean`) decides. The last shows `C` is
-   satisfiable, so step 2 is not vacuous. CI runs this check at depths 32 and 5. Rust's builder,
-   IR and lowering are therefore not trusted for the systems CI exports: the Merkle path at those
-   depths, built by the export example. The transaction's export must come from
-   `crates/transaction` itself.
-4. **Rust circuit to verifier (not built yet).** Nothing yet says that the verifier checks
+3. **The circuit is satisfiable (checked by compiled code).** `lake exe check-merkle-path`
+   lowers the statement and checks that `C` exists and that its chips' rows fit them. For the
+   tree test vector's leaf and path, it generates a witness in Lean
+   (`Arithmetization.Witness.generate`) and checks that it satisfies `C`, as `System.check`
+   (`Epoch/R1CS.lean`) decides, on the public input of the specification's root. This shows `C`
+   is satisfiable, so step 2 is not vacuous, and that the circuit computes the specification's
+   root on that input. CI runs this check at depths 32, 5 and 1. Witness generation is not part
+   of soundness: step 2 holds for every witness.
+4. **Circuit to verifier (not built yet).** Nothing yet says that the verifier checks
    exactly `C`, because there is no prover or verifier yet. This link plays the role that
    comparing verifying keys plays for Plonk. It needs three things:
    1. **The `ChipSystem` is the verifying key, and the verifier reads it directly.** A
@@ -66,10 +65,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
       system. Without it, a bug in the fast evaluation would make the verifier check a different
       circuit from `C`, and the proof system's soundness ("an accepted proof means some witness
       satisfies `toSystem C`") would not carry over to the real verifier.
-   3. **A canonical encoding and hash of `C`.** The JSON export is not canonical. The hash goes
-      into the Fiat–Shamir transcript to bind proofs to this circuit, and it is the short
-      identifier that Lean and Rust compare in CI. The hash names and binds the key; the verifier
-      computes from `C` itself.
+   3. **A canonical encoding and hash of `C`.** Nothing encodes `C` yet. Lean would emit the
+      encoding, the prover and verifier would read it, and its hash would go into the
+      Fiat–Shamir transcript to bind proofs to this circuit. The hash names and binds the key; the
+      verifier computes from `C` itself. A verifier that reads the encoding differently from Lean
+      would check a different circuit, so how it reads `C` needs a check of its own.
 
    With all three: a proof accepted under key `H` means some witness satisfies the `C` that
    hashes to `H`, and step 2 says that `C` implies the specification.
@@ -79,12 +79,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - Lean's kernel, for steps 1 and 2. leanchecker re-checks every module with a fresh kernel; CI
   runs it on one module at a time, because replaying all modules in parallel crashes
   leanchecker v4.36.0 here.
-- Lean's compiler and runtime, its JSON parser, and the check program, for step 3 and for the
-  BLAKE3 test vectors, which are `#guard`s run by compiled evaluation.
-- The `blake3` crate, as the reference the test vector compares against.
-- Rust's `ChipSystem::to_json`, which writes the system that step 3 compares. Step 3 shows that
-  Lean's `C` equals what Rust exports, not what Rust holds in memory; until the verifier reads a
-  canonical encoding of `C` and binds its hash (step 4), the export is trusted to be faithful.
+- Lean's compiler and runtime, and the check program, for step 3 and for the specification's
+  test vectors, which are `#guard`s run by compiled evaluation.
+- The references the test vectors come from: BLAKE3's published inputs with the `blake3` crate's
+  outputs, and the native Rust tree implementation the tree vector's root was computed with.
 - The CI workflow and the actions it pins: `lean-action` and the `axiom-audit` tool, which
   checks that every theorem uses only the standard axioms.
 
@@ -100,8 +98,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
   words, each holding one 32-bit word in its low half. This is the slice's own layout, not the
   specification's encoding of the statement's public input as bytes. The system pins the high
   halves to zero, so each root has one public input.
-- **Statement operations the transaction needs.** The Lean statement builder mirrors only what
-  the Merkle path uses: private inputs, calls and public outputs. The transaction also needs
+- **Statement operations the transaction needs.** The statement builder has only what the
+  Merkle path uses: private inputs, calls and public outputs. The transaction also needs
   public inputs, `xor`, `slice`, `concat`, `assert_zero` and `assert_equal`, and `finish`'s list
   of assertions; each needs its operation, its place in `finish` and the lowering, and its
   specification. Its chips (value checks, and the control, lane and link chips of spend
@@ -109,10 +107,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **Hashes as BLAKE3.** `hash_spec` states a hash as the chaining value after its blocks; only
   the 64-byte Merkle node is tied to `Blake3.hashWords` (`keyedNode_eq`). The transaction hashes
   messages of 32, 43, 64 and 104 bytes, so it needs `hash_spec` as `hashWords` for any length up
-  to a chunk, and Rust's `keyed_hash`, which asserts the unused bytes of a partial last word are
-  zero, mirrored with that assertion.
+  to a chunk, and a keyed hash gadget that requires the unused bytes of a partial last word to
+  be zero.
 - **Words, not bytes.** The tree's specification hashes 32-bit words. No lemma yet links it to
-  the specification's byte-level BLAKE3; the test vector checks the two agree on one input.
+  the specification's byte-level BLAKE3; the tree vector checks the two agree on one input.
 - **Extraction.** `Reduction.Sound.decode_extracted` and `badEvent_imp` are one-line
   logical steps: there is no model of an extractor, its probability of success, or its running
   time.
@@ -122,8 +120,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **A proof walks its program.** `Logic.Spec.intro`, then one `Logic.step` (`ChipSpec.step` for
   a chip) per part of the program that has a specification, then `Logic.done` or `Logic.last`. The
   end receives every step's fact in program order (`intro_facts` names them, beta-reduced), so
-  adding a line to a program adds one step and one name to its proof. Loops use `Logic.foldlM` and `Logic.ofFnM`. A program ending
-  `let x ← m; pure x` is elaborated as `m`, so its proof ends with `Logic.last` on `m`.
+  adding a line to a program adds one step and one name to its proof. Loops use `Logic.foldlM`
+  and `Logic.ofFnM`. A program ending `let x ← m; pure x` is elaborated as `m`, so its proof ends
+  with `Logic.last` on `m`.
 - **Widths are types.** Chip vectors are `Vec w` and statement values are `Value w`; neither
   programs nor proofs state widths.
 - **A chip is called through its interface.** Each chip states its `Interface` in segments of
@@ -151,12 +150,17 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## Known costs of extending it
 
-- **Lean-only instances.** Lowering fails, as Rust's `finish` panics, if a private input lives in
-  no call input; the other checks Rust's `finish` makes are not mirrored, so a statement CI never
-  exports could lower in Lean where Rust would reject it. The proofs hold for it all the same.
+- **Lowering checks only what soundness needs.** It fails if a private input lives in no call
+  input, and pins the bits of public words above their values. It does not check that every
+  region is called or every public bit is placed; a statement that gets these wrong is still
+  sound, but may not prove what was meant.
+- **Positional chip calls.** A call passes and reads its interface's segments by position; for a
+  chip of more than a handful of segments, naming them would read better.
 
 ## Outside the chain
 
-- **Witness generation** in Rust affects only completeness. Soundness holds for every witness.
+- **Witness generation** (`Arithmetization.Witness`) affects only completeness: it is not
+  proved, and soundness holds for every witness. Each chip's witness sources say how to compute
+  its committed vectors; they are not constraints.
 - **Completeness** is not proved yet: the Merkle path reduction's witness encoding is a
   placeholder. The test vector shows only that one witness satisfies the system.

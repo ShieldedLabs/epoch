@@ -971,7 +971,8 @@ theorem wordsOf_of_inputs {F : StatementBuilder} {e : Assignment} {region inv w 
 
 /-- An input vector `id` equal to `w`-bit value `x`: its word is the vector's. -/
 theorem wordOf_of_input {F : StatementBuilder} {e : Assignment} {region inv w id : Nat}
-    {x : Value w} (hw : w ≤ 64) (h : ∀ k : Fin 1, InputIs F e region inv w #v[id][k] #v[x][k].expr) :
+    {x : Value w} (hw : w ≤ 64)
+    (h : ∀ k : Fin 1, InputIs F e region inv w #v[id][k] #v[x][k].expr) :
     wordOf F e x = toWord w (e.vec ⟨region, inv, id⟩) :=
   toWord_congr fun i hi => (h 0 i hi (by omega)).symm
 

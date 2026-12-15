@@ -3,20 +3,14 @@ import Epoch.Arithmetization.IR
 /-!
 # Statement builder
 
-A Lean mirror of the Rust `StatementBuilder` (`crates/arithmetization/src/statement.rs`): a
-statement is calls to regions, each region one chip stamped into invocations, and values are
+A statement is calls to regions, each region one chip stamped into invocations, and values are
 GF(2)-linear expressions over the regions' committed vectors, the public values and the private
 inputs. Each call input becomes one copy constraint, the input vector XOR its expression, except
 the first input to take a private input whole: the private input lives there, with no
-constraint. `finish` turns the calls and public outputs into copy constraints, in Rust's order,
-with every private input read where it lives.
+constraint. `finish` turns the calls and public outputs into copy constraints, with every
+private input read where it lives.
 
-Each operation does what Rust's does, in the same order, so that a statement written here lowers
-to the same chip system; a compiled check compares the two. Rust's checks of misuse, which panic,
-are not mirrored: a statement that would panic in Rust is not one the check can pass.
-
-A call takes its inputs in the chip's declaration order and returns its outputs in that order;
-Rust's binding by name only reorders them.
+A call takes its inputs in the chip's declaration order and returns its outputs in that order.
 -/
 
 namespace Arithmetization
@@ -58,9 +52,8 @@ structure LinearExpression where
 def LinearExpression.whole (width : Nat) (origin : Origin) : LinearExpression :=
   ⟨width, [Placement.whole origin width], 0⟩
 
-/-- A value of the statement, of `w` bits. Rust's `Value` is a handle to a linear expression and
-carries its width at run time; here the width is the value's type, so programs and their
-proofs need no width facts. -/
+/-- A value of the statement, of `w` bits: a linear expression, with its width as the value's
+type, so programs and their proofs need no width facts. -/
 structure Value (w : Nat) where
   expr     : LinearExpression
   width_eq : expr.width = w
@@ -91,8 +84,8 @@ def LinearExpression.asWholePrivate (e : LinearExpression) : Option Nat :=
 
 /-! ## Normal form
 
-Rust sorts by the derived order: an invocation vector before a public value before a private
-input, and fields in declaration order. -/
+Terms sort by their origin, an invocation vector before a public value before a private input,
+then by their fields in declaration order. -/
 
 /-- The sort key of an origin. -/
 def Origin.key : Origin → List Int
@@ -145,7 +138,7 @@ def mergeStep (placements : List (Placement Origin)) (bit : PlacedBit) :
 def mergeRuns (bits : List PlacedBit) : List (Placement Origin) := bits.foldl mergeStep []
 
 /-- XORs away bits placed twice on one row, merges runs of the same source and offset, and
-sorts, as Rust's `normalize`. -/
+sorts. -/
 def normalize (terms : List (Placement Origin)) : List (Placement Origin) :=
   let bits := (terms.flatMap Placement.bits).mergeSort fun a b => keyLe a.key b.key
   let kept := (cancelPairs bits).reverse
@@ -194,7 +187,7 @@ def privateInput (width : Nat) : StatementM (Value width) :=
     (Value.whole width (.privateInput s.privateInputs.size),
      { s with privateInputs := s.privateInputs.push (width, none) })
 
-/-- `n` private inputs of `width` bits, as Rust's `private_input::<n>`. -/
+/-- `n` private inputs of `width` bits. -/
 def privateInputs (n width : Nat) : StatementM (Vector (Value width) n) :=
   Vector.ofFnM fun _ => privateInput width
 
@@ -300,8 +293,7 @@ structure Statement where
   regions         : Array Region
   publicWidths    : Array Nat
   copyConstraints : List CopyConstraint
-  /-- Whether every private input lives in a call input. Rust's `finish` panics if one does
-  not; lowering then fails. -/
+  /-- Whether every private input lives in a call input; lowering fails if one does not. -/
   privatesHomed   : Bool
 
 /-- The invocation vector private input `id` lives in, once a call has taken it whole. -/

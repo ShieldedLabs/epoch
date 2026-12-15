@@ -10,13 +10,13 @@ above a leaf, hashing up the path with `Blake3.merkleRoot`, one compression per 
 key of domain `node.l`. The leaf, the siblings and the position bits are private, and the root
 is public. The statement's tree has depth 32.
 
-The statement program is `crates/arithmetization-gadgets/examples/export_merkle_path.rs`, line
-for line. The chip system is whatever it lowers to: CI checks that this is the system Rust
-exports, at depths 32 and 5, and the proofs hold for every system it lowers to.
+The chip system is whatever the statement lowers to, and the proofs hold for every system it
+lowers to. CI checks, at depths 32, 5 and 1, that the system exists and that a generated witness
+satisfies it (`Epoch/Check/MerklePath.lean`).
 
 The public input is the root, one 32-bit word per 64-bit public word. Lowering pins each public
 word's high 32 bits to zero, so a root has one public input. The private witness is read from the
-values the program returns, as the Rust example keeps them, each private input where it lives.
+values the program returns, each private input where it lives.
 -/
 
 namespace Examples.MerklePath
@@ -26,9 +26,8 @@ open Arithmetization Gadgets.Blake3
 
 /-! ## The statement program
 
-The statement as `export_merkle_path.rs` builds it: the compression region, the layer keys as
-constants, the leaf, then each layer's sibling and position bit as private inputs, the root by
-`merkleRoot`, and the root public. -/
+The compression region, the layer keys as constants, the leaf, then each layer's sibling and
+position bit as private inputs, the root by `merkleRoot`, and the root public. -/
 
 open Transaction in
 /-- The key of layer `l`, as constants. -/
@@ -41,8 +40,8 @@ def layerInputs : StatementM (Vector (Value 32) 8 × Value 1) := do
   let bit ← privateInputs 1 1
   return (sibling, bit[0])
 
-/-- What the program returns, as the Rust example keeps them: the leaf, each layer's sibling and
-position bit, and the public values the root is. -/
+/-- What the program returns: the leaf, each layer's sibling and position bit, and the public
+values the root is. -/
 structure Handles (n : Nat) where
   leaf : Vector (Value 32) 8
   path : Vector (Vector (Value 32) 8 × Value 1) n

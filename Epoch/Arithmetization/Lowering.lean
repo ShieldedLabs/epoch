@@ -4,9 +4,8 @@ import Epoch.R1CS
 /-!
 # Lowering to the R1CS
 
-A statement as a `ChipSystem` of `Epoch/R1CS.lean`, as Rust's `lower_statement` builds it, and
-one invocation of a `Chip` as an `R1CS.Chip` of `Epoch/R1CS.lean`, as Rust's `lowering` module
-builds it, at the placement and size of `Epoch/Arithmetization/Layout.lean`:
+A statement as a `ChipSystem` of `Epoch/R1CS.lean`, and one invocation of a `Chip` as an
+`R1CS.Chip`, at the placement and size of `Epoch/Arithmetization/Layout.lean`:
 
 - Columns are packed 64 to a word: column `c` is bit `c % 64` of word `c / 64`.
 - Rows are packed 64 to a gate: row `r` is lane `r % 64` of gate `r / 64`. Bit `i` of an AND
@@ -134,7 +133,7 @@ def Chip.gateOperands (chip : Chip) (table : Array (Array Form)) (placed : List 
     operandOfForms numWords fun k => chip.rowForm table placed side (64 * g.val + k.val)
 
 /-- One invocation of `chip` as an R1CS chip named `name`, with ports `ports`, at the size its
-layout gives it, as Rust's `lower_chip` and `lower_statement` build it. -/
+layout gives it. -/
 def Chip.lower (chip : Chip) (name : String) (ports : List PortSpec) : R1CS.Chip :=
   let col := chip.column
   let table := chip.formTable
@@ -256,8 +255,7 @@ instance (reg : R1CS.Region) (wordLog : Nat) : Decidable (reg.FitsWitness wordLo
 instance (a b c d : Nat) : Decidable (DisjointIntervals a b c d) :=
   inferInstanceAs (Decidable (_ ∨ _))
 
-/-- `shape`, `regions` and `ioChecks` meet a chip system's conditions, as Rust's
-`ChipSystem::new` checks them. -/
+/-- `shape`, `regions` and `ioChecks` meet a chip system's conditions. -/
 def ChipSystem.Valid (shape : Shape) (regions : Array R1CS.Region)
     (ioChecks : Array (IOCheck shape.publicWords regions)) : Prop :=
   (∀ reg ∈ regions.toList, reg.Aligned) ∧

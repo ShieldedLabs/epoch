@@ -3,12 +3,10 @@ import Epoch.Arithmetization.IR
 /-!
 # Chip builder
 
-A Lean mirror of the Rust `ChipBuilder`: each operation appends the same expressions,
-committed vectors and AND constraints, in the same order, so that a circuit written here
-produces the same `Chip` as its Rust original. Proofs reason about the builder program, and a
-compiled check compares the lowered chip with the one Rust exports. Placement is not the
-builder's concern: `Epoch/Arithmetization/Layout.lean` computes it afterwards, as Rust's
-`ChipLayout` does.
+A chip is written as a program: each operation appends expressions, committed vectors and AND
+constraints, and `build` runs the program to give the `Chip`. Proofs reason about the program,
+not the chip it builds. Placement is not the builder's concern:
+`Epoch/Arithmetization/Layout.lean` computes it afterwards.
 
 The state holds its lists last element first, so that each operation is one cons.
 -/
@@ -16,8 +14,7 @@ The state holds its lists last element first, so that each operation is one cons
 namespace Arithmetization
 
 /-- A vector of the chip being built, `w` bits wide: an expression position. Its width is part
-of its type, so programs and their proofs never carry width facts; Rust checks the same widths
-when it builds. -/
+of its type, so programs and their proofs never carry width facts. -/
 structure Vec (w : Nat) where
   expr : Nat
   deriving DecidableEq, Repr, Inhabited

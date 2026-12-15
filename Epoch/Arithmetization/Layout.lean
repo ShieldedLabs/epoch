@@ -3,23 +3,22 @@ import Epoch.Arithmetization.Statement
 /-!
 # Layout
 
-Where everything goes, as `crates/arithmetization/src/layout.rs` computes it.
+Where everything goes.
 
-- One invocation of a chip (Rust's `ChipLayout`): each committed vector and AND constraint goes
-  at the next multiple of its width, in order; the invocation has the least power of two of
-  columns, and of rows, that holds them, and at least one 64-bit word of each.
-- A statement (Rust's `StatementLayout`): each region's invocations are one span of columns and
-  one of rows, aligned to an invocation. Spans go in order of alignment, largest first.
+- One invocation of a chip: each committed vector and AND constraint goes at the next multiple
+  of its width, in order; the invocation has the least power of two of columns, and of rows,
+  that holds them, and at least one 64-bit word of each.
+- A statement: each region's invocations are one span of columns and one of rows, aligned to
+  an invocation. Spans go in order of alignment, largest first.
 -/
 
 namespace Arithmetization
 
-/-- The least `k` with `n ≤ 2 ^ k`: the size Rust gives `n` items, as
-`n.next_power_of_two().trailing_zeros()`. -/
+/-- The least `k` with `n ≤ 2 ^ k`: log2 of the power of two that holds `n` items. -/
 def ceilLog2 (n : Nat) : Nat := if n ≤ 1 then 0 else Nat.log2 (n - 1) + 1
 
-/-- The first multiple of `w` at or after `cursor`: where a block of width `w` goes. Rust rejects
-width 0; such a block goes at the cursor. -/
+/-- The first multiple of `w` at or after `cursor`: where a block of width `w` goes. A block of
+width 0 goes at the cursor. -/
 def nextMultiple (cursor w : Nat) : Nat := if w = 0 then cursor else (cursor + w - 1) / w * w
 
 /-- The first column of each block of widths `widths`, placed in order from `cursor`, each at
@@ -61,7 +60,7 @@ def blocksEnd : Nat → List Nat → Nat
   | cursor, w :: ws => blocksEnd (nextMultiple cursor w + w) ws
 
 /-- log2 of the size of an invocation whose blocks end at `cursor`: the least power of two at
-or above it, and at least one word, as Rust's `place` returns. -/
+or above it, and at least one word. -/
 def layoutBits (cursor : Nat) : Nat := max 6 (ceilLog2 cursor)
 
 /-- log2 of the columns of one invocation of `chip`. -/

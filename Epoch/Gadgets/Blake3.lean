@@ -5,8 +5,7 @@ import Epoch.Arithmetization.Statement
 /-!
 # BLAKE3 in circuits
 
-A Lean mirror of `crates/arithmetization-gadgets/src/blake3.rs`: the compression chip, and the
-statement gadgets that hash with it.
+The compression chip, and the statement gadgets that hash with it.
 
 The compression chip is one compression of a block of the first chunk, with the next chaining
 value as its output.
@@ -176,8 +175,7 @@ def swapBlock (narrow wide : Bool) (block : Vector (BitVec 32) 16) : Vector (Bit
 
 /-! ## In a statement
 
-Every hash of a statement is calls to one compression region, as Rust's `Blake3` handle makes
-them. -/
+Every hash of a statement is calls to one compression region. -/
 
 /-- Adds the compression region. Returns its position, which the gadgets below take. -/
 def new : StatementM Nat := addRegion "blake3 compression" compressionChip

@@ -81,9 +81,11 @@ def generate (s : StatementBuilder) (C : R1CS.ChipSystem) (privates : Nat → UI
     let numInputs := region.chip.inputs.length
     let current := vectors
     let origin : Origin → Except String UInt64
-      | .invocation v => match (current[v.region]?.bind (·[v.invocation]?)).bind (·[v.committed]?) with
+      | .invocation v =>
+        match (current[v.region]?.bind (·[v.invocation]?)).bind (·[v.committed]?) with
         | some x => pure x
-        | none => throw s!"invocation vector {v.region}/{v.invocation}/{v.committed} is read before it is computed"
+        | none => throw s!"invocation vector {v.region}/{v.invocation}/{v.committed} is read \
+            before it is computed"
       | .privateInput id => pure (privates id)
       | .publicValue id => throw s!"public value {id} is read by a call"
     let mut inputs : Array (Nat × UInt64) := #[]
