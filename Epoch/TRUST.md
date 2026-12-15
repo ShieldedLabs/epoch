@@ -82,7 +82,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
   runs it on one module at a time, because replaying all modules in parallel crashes
   leanchecker v4.36.0 here.
 - Lean's compiler and runtime, and the check program, for step 3 and for the specification's
-  test vectors, which are `#guard`s run by compiled evaluation.
+  test vectors, which are `#guard`s run by compiled evaluation. Once the chip system is exported
+  (step 4), also for the exported system being the `C` of step 2: the theorems are about the
+  system Lean's definition of lowering gives, and the export would come from running that
+  definition compiled.
 - The references the test vectors come from: BLAKE3's published inputs with the `blake3` crate's
   outputs, and the independent implementation of the tree the tree vector's root was computed
   with.
