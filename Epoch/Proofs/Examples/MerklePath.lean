@@ -8,7 +8,9 @@ import Epoch.Proofs.Arithmetization.Lowering
 At every depth `n`, for every chip system `C` the statement lowers to, and on every root, every
 witness that satisfies `C` on the root's public input holds a leaf, position and path whose
 Merkle root, as the transaction statement defines it, is that root (`sound`). A public input `C`
-accepts is the encoding of the root it states (`encodePublic_rootOf`).
+accepts is the encoding of the root it states (`encodePublic_rootOf`). At depth 0 the statement
+does not lower, since the leaf's private inputs live in no call, so the theorems say nothing
+there.
 
 The proof composes the program's specification from those of its operations and of
 `merkleRoot`, then reads the program's handles as the statement's witness.

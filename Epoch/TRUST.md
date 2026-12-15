@@ -34,10 +34,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
      specification from the gadgets', and reads it as the statement's specification.
 
    For the Merkle path, `Examples.MerklePath.sound` is `Reduction.Sound` (`Epoch/R1CS.lean`), for
-   every depth and every `C` the statement lowers to, and `encodePublic_rootOf` says each public
-   input `C` accepts is the encoding of the root it states, by the round trip proved once for
-   every statement whose public values are words of one width
-   (`Statement.encodeWords_decodeWords`). No proof evaluates a statement, so their
+   every depth and every `C` the statement lowers to (it lowers at every depth from 1), and
+   `encodePublic_rootOf` says each public input `C` accepts is the encoding of the root it
+   states, by the round trip proved once for every statement whose public values are words of
+   one width (`Statement.encodeWords_decodeWords`). No proof evaluates a statement, so their
    cost does not grow with the number of invocations. The kernel does evaluate each chip once, to
    check it is well formed and its interface is as calls bind it, so that cost grows with the
    chip's size; chips are fixed size. All of this is kernel-checked and uses only the standard
@@ -99,11 +99,12 @@ Lean, which are checked by compiled code, and which do not exist yet.
   specification's encoding of the statement's public input as bytes. The system pins the high
   halves to zero, so each root has one public input.
 - **Statement operations the transaction needs.** The statement builder has only what the
-  Merkle path uses: private inputs, calls and public outputs. The transaction also needs
-  public inputs, `xor`, `slice`, `concat`, `assert_zero` and `assert_equal`, and `finish`'s list
-  of assertions; each needs its operation, its place in `finish` and the lowering, and its
-  specification. Its chips (value checks, and the control, lane and link chips of spend
-  authority) need the chip builder's remaining operations, such as `assert_equal_where`.
+  Merkle path uses: private inputs, calls and public outputs. The transaction also needs public
+  inputs, the XOR of values, slices and concatenations of values, and assertions that a value is
+  zero or that two are equal; each needs its operation, its place in `finish` and the lowering,
+  and its specification. Its chips (value checks, and the control, lane and link chips of spend
+  authority) need further chip operations, such as a slice of a vector and an equality that
+  holds only where a mask is set.
 - **Hashes as BLAKE3.** `hash_spec` states a hash as the chaining value after its blocks; only
   the 64-byte Merkle node is tied to `Blake3.hashWords` (`keyedNode_eq`). The transaction hashes
   messages of 32, 43, 64 and 104 bytes, so it needs `hash_spec` as `hashWords` for any length up
@@ -151,9 +152,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
 ## Known costs of extending it
 
 - **Lowering checks only what soundness needs.** It fails if a private input lives in no call
-  input, and pins the bits of public words above their values. It does not check that every
-  region is called or every public bit is placed; a statement that gets these wrong is still
-  sound, but may not prove what was meant.
+  input, and pins the bits of public words above their values. It does not check, for example,
+  that every region is called, that every public bit is placed, or that every public output
+  reads a committed vector; a statement that gets these wrong is still sound, but may not prove
+  what was meant.
 - **Positional chip calls.** A call passes and reads its interface's segments by position; for a
   chip of more than a handful of segments, naming them would read better.
 

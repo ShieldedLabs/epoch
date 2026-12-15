@@ -4,9 +4,10 @@ import Epoch.Spec.Transaction.Tree
 # A note commitment tree test vector
 
 The specification's `merkleRoot` against an independent implementation, on one path of depth
-32: the root here was computed by the native Rust `epoch_primitives::note::merkle_root`
-(`crates/primitives` of ShieldedLabs/epoch PR #8, at commit a7dc536). The leaf is
-`BLAKE3("leaf")` and sibling `l` is `BLAKE3("sibling l")`, each as 8 little-endian words.
+32. The leaf is `BLAKE3("leaf")`, sibling `l` is `BLAKE3("sibling l")`, each as 8 little-endian
+words, and the position is `0x0badcafe`. The root is what the native Rust
+`epoch_primitives::note::merkle_root` (ShieldedLabs/epoch PR #8) gives for them, and any
+implementation of the tree can recompute it from these inputs.
 
 The BLAKE3 vectors test the hash; this tests the tree around it: the domain keys, their names
 per height, the keys' layers, and which side the position's bits put each node on. It is a test

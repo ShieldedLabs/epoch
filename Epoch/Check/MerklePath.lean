@@ -14,8 +14,8 @@ and checks, exiting non-zero on any failure:
   `System.check` decides, on the public input `encodePublic` gives for the specification's root.
 
 The second shows `C` is satisfiable, so the soundness theorem is not vacuous, and that the
-circuit computes the specification's root on one input. At depth 32 the test vector's root is
-the native Rust implementation's, so that root is checked against the specification too.
+circuit computes the specification's root on one input. At depth 32 the specification's root is
+also checked against the test vector's, which the native Rust implementation computed.
 
 This program and Lean's compiler are trusted: they run outside the kernel. Witness generation is
 not part of soundness, which holds for every witness.
@@ -39,6 +39,8 @@ def merklePath (n : Nat) : Out Unit := do
   let siblings := TreeVector.siblings.toList.take n
   let position := TreeVector.position % 2 ^ n
   let root := merkleRoot leaf position siblings
+  if n = 32 && root != TreeVector.root then
+    fail "the specification's root is not the test vector's"
   -- The private inputs: the leaf, and each layer's sibling and position bit.
   let h := MerklePath.handles n
   let mut assigned : Array (Nat × UInt64) := #[]
@@ -50,7 +52,7 @@ def merklePath (n : Nat) : Out Unit := do
       assigned := assigned.push (← privateId h.path[l].1[k], sibling[k].toNat.toUInt64)
     let bit := if position.testBit l.val then 1 else 0
     assigned := assigned.push (← privateId h.path[l].2, bit)
-  let privates := fun id => ((assigned.find? (·.1 == id)).map (·.2)).getD 0
+  let privates := fun id => (assigned.find? (·.1 == id)).map (·.2)
   let (words, publics) ← match Witness.generate (MerklePath.built n) C privates with
     | .ok r => pure r
     | .error e => throw e
