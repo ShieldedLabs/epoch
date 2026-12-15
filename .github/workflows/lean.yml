@@ -62,20 +62,12 @@ jobs:
             lake env leanchecker "$module"
           done
 
-      # The proofs are about the Lean system; this ties it to the Rust one. Rust exports the
-      # Merkle path system, and the Lean system must equal it field by field. Depth 32 is the
-      # statement's tree; depth 5 checks the sizes Rust rounds up to a power of two.
-      - name: Export the Rust Merkle path systems at depths 32 and 5
+      # The soundness theorem is about every chip system the Merkle path statement lowers to.
+      # This lowers it, and checks that a witness Lean generates satisfies the system on the
+      # specification's root, so the theorem is not vacuous. Depth 32 is the statement's tree;
+      # depths 5 and 1 check the sizes lowering pads to a power of two, and the smallest tree.
+      - name: Check the Merkle path systems are satisfiable
         run: |
-          rustup show active-toolchain || rustup toolchain install
-          for depth in 32 5; do
-            cargo run --release --locked -p epoch-arithmetization-gadgets --example export_merkle_path -- \
-              "$depth" "$RUNNER_TEMP/merkle_system_$depth.json" "$RUNNER_TEMP/merkle_vector_$depth.json"
-          done
-
-      - name: Check the Lean Merkle path systems against Rust
-        run: |
-          for depth in 32 5; do
-            lake exe check-merkle-path "$depth" \
-              "$RUNNER_TEMP/merkle_system_$depth.json" "$RUNNER_TEMP/merkle_vector_$depth.json"
+          for depth in 32 5 1; do
+            lake exe check-merkle-path "$depth"
           done
