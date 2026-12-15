@@ -1,0 +1,7 @@
+name = "epoch"
+version = "0.1.0"
+defaultTargets = ["Epoch"]
+
+[[lean_lib]]
+name = "Epoch"
+globs = ["Epoch.+"]
