@@ -10,7 +10,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
    `Epoch/Spec`: for example, `Spec/Transaction/Tree.lean` defines `merkleRoot`, and
    `Spec/Blake3.lean` defines BLAKE3. The BLAKE3 definition is tested against the published test
    vectors in `Epoch/Tests/Blake3Vectors.lean`, and the tree's `merkleRoot` against an
-   independent implementation in `Epoch/Tests/TreeVector.lean`.
+   independent implementation in `Epoch/Tests/TreeVector.lean`. The tree hashes words; each of
+   its nodes is BLAKE3 `keyed_hash` of the children's bytes (`Transaction.digestBytes_nodeHash`).
 2. **Circuit to specification (proved).** The circuit is a statement program in Lean, and the
    `ChipSystem` `C` it lowers to, as defined in `Epoch/R1CS.lean`. The proof has three layers,
    each proved once and reused:
@@ -112,8 +113,6 @@ Lean, which are checked by compiled code, and which do not exist yet.
   messages of 32, 43, 64 and 104 bytes, so it needs `hash_spec` as `hashWords` for any length up
   to a chunk, and a keyed hash gadget that requires the unused bytes of a partial last word to
   be zero.
-- **Words, not bytes.** The tree's specification hashes 32-bit words. No lemma yet links it to
-  the specification's byte-level BLAKE3; the tree vector checks the two agree on one input.
 - **Extraction.** `Reduction.Sound.decode_extracted` and `badEvent_imp` are one-line
   logical steps: there is no model of an extractor, its probability of success, or its running
   time.
