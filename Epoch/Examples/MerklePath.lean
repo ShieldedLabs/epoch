@@ -97,7 +97,7 @@ open Transaction in
 /-- The relation the statement proves: the root above the leaf, at the position its bits give,
 with its path, is `root`. -/
 def Relation (n : Nat) (root : Digest) (w : PathWitness n) : Prop :=
-  merkleRoot w.leaf.toList (posOf w.bits.toList) (w.sib.toList.map (·.toList)) = root.toList
+  merkleRoot w.leaf (posOf w.bits.toList) w.sib.toList = root
 
 /-! ## The reduction
 
@@ -105,30 +105,25 @@ Its public input is the root's words, word `j` in public word `j`, as the statem
 input encoding lays it out. Its private witness is what the program's handles hold. -/
 
 open Transaction in
-/-- The 32 bytes of 8 words, little-endian. -/
-def bytesOfWords (ws : Vector Blake3.Word 8) : Digest :=
-  Vector.ofFn fun i => (Blake3.digestBytes ws).getD i 0
-
-open Transaction in
 /-- The public input of root `root` to system `C`: its little-endian word `j` in public word
 `j`. -/
 def encodePublic (C : ChipSystem) (root : Digest) : PublicInput C.publicWords :=
-  encodeWords C (Blake3.keyWords root.toList)
+  encodeWords C (Blake3.keyWords root)
 
 open Transaction in
 /-- The root public input `pub` states: the bytes of the low 32 bits of the first 8 public
 words. -/
 def rootOf (C : ChipSystem) (pub : PublicInput C.publicWords) : Digest :=
-  bytesOfWords (decodeWords 32 8 C pub)
+  Blake3.digest (decodeWords 32 8 C pub)
 
 /-- The private witness that witness `W` of `C`, on public input `pub`, holds: the values of the
 program's handles. -/
 def extract (n : Nat) (C : ChipSystem) (pub : PublicInput C.publicWords)
     (W : R1CS.Witness C.wordLog) : PathWitness n :=
   let value := (built n).eval ⟨vectorBits (circuit n) C W, publicBits C pub⟩
-  { leaf := bytesOfWords (Vector.ofFn fun k => toWord 32 (value (handles n).leaf[k].expr))
+  { leaf := Blake3.digest (Vector.ofFn fun k => toWord 32 (value (handles n).leaf[k].expr))
     bits := Vector.ofFn fun l => value (handles n).path[l].2.expr 0
-    sib  := Vector.ofFn fun l => bytesOfWords (Vector.ofFn fun k =>
+    sib  := Vector.ofFn fun l => Blake3.digest (Vector.ofFn fun k =>
       toWord 32 (value (handles n).path[l].1[k].expr)) }
 
 open Transaction in

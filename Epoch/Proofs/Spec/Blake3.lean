@@ -8,7 +8,7 @@ and a chunk as a fold over the block indices, each block one compression from th
 before it. This file proves the two agree: a message of at most one chunk is that fold
 (`hashWords_eq_foldl`), and the keyed hash of bytes that are whole words is `hashWords` of the
 words (`keyedHash_flatMap`). Bytes and words convert both ways (`wordsOfBytes_flatMap`,
-`flatMap_wordsOfBytes`).
+`flatMap_wordsOfBytes`, and for 32 bytes `digest_keyWords` and `keyWords_digest`).
 -/
 
 namespace Blake3
@@ -124,29 +124,70 @@ theorem length_flatMap_bytesOfWord (ws : List Word) :
   | nil => rfl
   | cons w ws ih => simp [bytesOfWord, ih]; omega
 
-theorem length_digestBytes (d : Vector Word 8) : (digestBytes d).length = 32 := by
-  rw [digestBytes, length_flatMap_bytesOfWord]; simp
+/-- Byte `j` of the bytes of words is byte `j mod 4` of word `j / 4`. -/
+theorem getElem_flatMap_bytesOfWord : ∀ (ws : List Word) (j : Nat)
+    (h : j < (ws.flatMap bytesOfWord).length),
+    (ws.flatMap bytesOfWord)[j] =
+      (ws[j / 4]'(by rw [length_flatMap_bytesOfWord] at h; omega)).extractLsb' (8 * (j % 4)) 8
+  | [], j, h => by simp at h
+  | w :: ws, j, h => by
+    by_cases hj : j < 4
+    · simp only [List.flatMap_cons]
+      rw [List.getElem_append_left (by simp [bytesOfWord]; omega)]
+      have : j / 4 = 0 := by omega
+      simp only [this, List.getElem_cons_zero, Nat.mod_eq_of_lt hj]
+      have : j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 := by omega
+      rcases this with rfl | rfl | rfl | rfl <;> rfl
+    · simp only [List.flatMap_cons]
+      rw [List.getElem_append_right (by simp [bytesOfWord]; omega)]
+      have hl : (bytesOfWord w).length = 4 := rfl
+      simp only [hl]
+      rw [getElem_flatMap_bytesOfWord ws (j - 4)]
+      obtain ⟨m, hm⟩ : ∃ m, j / 4 = m + 1 := ⟨j / 4 - 1, by omega⟩
+      have e1 : (j - 4) / 4 = m := by omega
+      have e2 : (j - 4) % 4 = j % 4 := by omega
+      simp only [e1, e2, hm, List.getElem_cons_succ]
 
-theorem keyWords_digestBytes (d : Vector Word 8) : keyWords (digestBytes d) = d := by
+/-- An output's bytes are its words' little-endian bytes, in order. -/
+theorem toList_digest (d : Vector Word 8) : (digest d).toList = d.toList.flatMap bytesOfWord := by
+  apply List.ext_getElem (by simp only [Vector.length_toList, length_flatMap_bytesOfWord])
+  intro j h₁ h₂
+  rw [getElem_flatMap_bytesOfWord]
+  simp [digest]
+
+/-- The words of an output's bytes are the output. -/
+theorem keyWords_digest (d : Vector Word 8) : keyWords (digest d) = d := by
   apply Vector.ext; intro i hi
-  simp [keyWords, digestBytes, wordsOfBytes_flatMap]
+  simp only [keyWords, digest, Vector.getElem_ofFn]
+  have e0 : (4 * i) / 4 = i := by omega
+  have e1 : (4 * i + 1) / 4 = i := by omega
+  have e2 : (4 * i + 2) / 4 = i := by omega
+  have e3 : (4 * i + 3) / 4 = i := by omega
+  simp only [e0, e1, e2, e3, show (4 * i) % 4 = 0 by omega, show (4 * i + 1) % 4 = 1 by omega,
+    show (4 * i + 2) % 4 = 2 by omega, show (4 * i + 3) % 4 = 3 by omega]
+  exact wordOfBytes_bytesOfWord _
 
 /-- 32 bytes are the bytes of their words. -/
-theorem digestBytes_keyWords {bs : List Byte} (h : bs.length = 32) :
-    digestBytes (keyWords bs) = bs := by
-  have hw : (wordsOfBytes bs).length = 8 := by
-    have := congrArg List.length (flatMap_wordsOfBytes bs (by omega))
-    rw [length_flatMap_bytesOfWord, h] at this; omega
-  have hk : (keyWords bs).toList = wordsOfBytes bs := by
-    apply List.ext_getElem (by simp [hw]); intro i h₁ h₂
-    simp [keyWords, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h₂]
-  rw [digestBytes, hk, flatMap_wordsOfBytes bs (by omega)]
+theorem digest_keyWords (k : Vector Byte 32) : digest (keyWords k) = k := by
+  apply Vector.ext; intro j hj
+  simp only [keyWords, digest, Vector.getElem_ofFn]
+  have hb := bytesOfWord_wordOfBytes (k[4 * (j / 4)]'(by omega)) (k[4 * (j / 4) + 1]'(by omega))
+    (k[4 * (j / 4) + 2]'(by omega)) (k[4 * (j / 4) + 3]'(by omega))
+  simp only [bytesOfWord, List.cons.injEq, and_true] at hb
+  obtain ⟨h0, h1, h2, h3⟩ := hb
+  have : j % 4 = 0 ∨ j % 4 = 1 ∨ j % 4 = 2 ∨ j % 4 = 3 := by omega
+  rcases this with h | h | h | h <;> simp only [h] <;>
+    first
+    | (rw [h0]; congr 1; omega)
+    | (rw [h1]; congr 1; omega)
+    | (rw [h2]; congr 1; omega)
+    | (rw [h3]; congr 1; omega)
 
 /-- **The keyed hash of whole words.** The keyed hash of bytes that are words' bytes is
 `hashWords` of the words. -/
-theorem keyedHash_flatMap (key : List Byte) (ws : List Word) :
+theorem keyedHash_flatMap (key : Vector Byte 32) (ws : List Word) :
     keyedHash key (ws.flatMap bytesOfWord) =
-      digestBytes (hashWords (keyWords key) KEYED_HASH ws (4 * ws.length)) := by
+      digest (hashWords (keyWords key) KEYED_HASH ws (4 * ws.length)) := by
   rw [keyedHash, wordsOfBytes_flatMap, length_flatMap_bytesOfWord]
 
 end Blake3

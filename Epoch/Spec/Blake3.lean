@@ -160,20 +160,21 @@ key `key` with `mode` flags. -/
 def hashWords (key : Vector Word 8) (mode : Word) (words : List Word) (len : Nat) : Vector Word 8 :=
   subtree key mode ROOT words 0 len
 
-/-- The bytes of an 8-word output. -/
-def digestBytes (d : Vector Word 8) : List Byte :=
-  d.toList.flatMap bytesOfWord
+/-- The 32 little-endian bytes of an 8-word output. -/
+def digest (d : Vector Word 8) : Vector Byte 32 :=
+  Vector.ofFn fun i => (d[i.val / 4]'(by omega)).extractLsb' (8 * (i.val % 4)) 8
 
-/-- BLAKE3 `hash`. -/
-def hash (msg : List Byte) : List Byte :=
-  digestBytes (hashWords IV 0 (wordsOfBytes msg) msg.length)
+/-- BLAKE3 `hash`, with its default 32-byte output. -/
+def hash (msg : List Byte) : Vector Byte 32 :=
+  digest (hashWords IV 0 (wordsOfBytes msg) msg.length)
 
 /-- The 8 little-endian words of a 32-byte key. -/
-def keyWords (key : List Byte) : Vector Word 8 :=
-  Vector.ofFn fun i => (wordsOfBytes key).getD i.val 0
+def keyWords (key : Vector Byte 32) : Vector Word 8 :=
+  Vector.ofFn fun i => wordOfBytes (key[4 * i.val]'(by omega)) (key[4 * i.val + 1]'(by omega))
+    (key[4 * i.val + 2]'(by omega)) (key[4 * i.val + 3]'(by omega))
 
-/-- BLAKE3 `keyed_hash` under a 32-byte key. -/
-def keyedHash (key : List Byte) (msg : List Byte) : List Byte :=
-  digestBytes (hashWords (keyWords key) KEYED_HASH (wordsOfBytes msg) msg.length)
+/-- BLAKE3 `keyed_hash` under a 32-byte key, with its default 32-byte output. -/
+def keyedHash (key : Vector Byte 32) (msg : List Byte) : Vector Byte 32 :=
+  digest (hashWords (keyWords key) KEYED_HASH (wordsOfBytes msg) msg.length)
 
 end Blake3

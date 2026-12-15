@@ -114,11 +114,13 @@ Lean, which are checked by compiled code, and which do not exist yet.
   and its specification. Its chips (value checks, and the control, lane and link chips of spend
   authority) need further chip operations, such as a slice of a vector and an equality that
   holds only where a mask is set.
-- **Hashes of bytes.** `hash_spec` says a hash of up to one chunk is BLAKE3's `hashWords` of the
-  message's words, for every length, and `keyedHash` of bytes is `hashWords` of their
-  little-endian words, zero-padded. So hashing bytes needs the message's words to be those
-  words: for a length that is not a multiple of 4, such as the transaction's 43-byte message,
-  the unused bytes of the last word must be constrained to zero, and no gadget does that yet.
+- **Hashes of bytes.** `hash_spec` says a hash of up to one chunk, the empty message included,
+  is BLAKE3's `hashWords` of the message's words, and `keyedHash` of bytes is `hashWords` of
+  their little-endian words, the last zero-padded. `hashWords`, like the circuit, reads each
+  block's 16 words whatever the length says, so hashing bytes needs exactly those words: one per
+  4 bytes, no more, and for a length that is not a multiple of 4, such as the transaction's
+  43-byte message, the unused bytes of the last word constrained to zero. No gadget constrains
+  them yet.
 - **Extraction.** `Reduction.Sound.decode_extracted` and `badEvent_imp` are one-line
   logical steps: there is no model of an extractor, its probability of success, or its running
   time.
@@ -161,24 +163,39 @@ Lean, which are checked by compiled code, and which do not exist yet.
   well-formedness and interface checks. The kernel ignores `@[irreducible]`, so a proof must
   not leave it to decide that two forms of a chip's vector name are equal: the interface readers
   give each name exactly as the chip's theorem states it (`ids k`, not `(Vector.ofFn ids)[k]`).
+- **A circuit lowers only if it means what its program wrote.** Proved programs keep these
+  rules, since their specifications require them; lowering holds every program to them, so that
+  a circuit not yet proved cannot lower into something else. Each is an error the builder
+  records or `finish` finds (`Circuit.errors`), with a test in `Epoch/Tests/LoweringChecks.lean`:
+  - a call's region exists, and its inputs are its chip's in number and width;
+  - a typed call's interface is its chip's (`Interface.Of`);
+  - every chip vector and expression, and every public value, is at most 64 bits, which a copy
+    constraint and a public word hold;
+  - every value in a copy constraint fits: its constant below `2 ^ width`, and each placement
+    inside its width and inside its source, which exists;
+  - a hash is at most one chunk.
+  A new operation adds its rule here, with its test, when its specification assumes something
+  lowering could check. And a specification's hypotheses should exclude only what no caller
+  needs: `hash_spec` once assumed a non-empty message, which hid that the gadget hashed the empty
+  one wrongly.
 - **Public inputs are decoded generically.** A circuit whose public values are words of one
   width uses `encodeWords` and `decodeWords`, and `Circuit.encodeWords_decodeWords` proves its
   round trip.
 - **Specifications are in bytes.** A specification states its hashes and values on bytes, as the
   protocol does, and its relation's public and private values are bytes. A circuit's
   specifications are stated on words, and lemmas in `Epoch/Proofs/Spec` carry them to bytes,
-  once: `Blake3.keyedHash_flatMap` for a keyed hash of whole words, and `digestBytes_keyWords`
-  and `keyWords_digestBytes` for a 32-byte value and its words.
+  once: `Blake3.keyedHash_flatMap` for a keyed hash of whole words, and `digest_keyWords` and
+  `keyWords_digest` for a 32-byte value and its words. A 32-byte value, BLAKE3's keys and
+  outputs among them, is a `Vector Byte 32`, so no specification can pass a key of another
+  length.
 
 ## Known costs of extending it
 
-- **Lowering checks little.** It fails if a private input lives in no call input, and pins the
-  bits of public words above their values, which soundness needs. It also fails if a call's
-  inputs are not its chip's in number and width, which proved circuits never do (`call_spec`
-  requires it) but a circuit not yet proved might, leaving a chip input unconstrained. It does
-  not check, for example, that every region is called, that every public bit is placed, or that
-  every public output reads a committed vector; a circuit that gets these wrong is still sound,
-  but may not prove what was meant.
+- **What lowering does not check.** Lowering rejects a circuit that does not mean what its
+  program wrote (see the convention below), but not one that means less than was intended: it
+  does not check, for example, that every region is called, that every public bit is placed, or
+  that every public output reads a committed vector. Such a circuit is still sound, but may not
+  prove what was meant.
 - **Positional chip calls.** A call passes and reads its interface's segments by position; for a
   chip of more than a handful of segments, naming them would read better.
 

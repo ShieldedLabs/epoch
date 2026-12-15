@@ -61,9 +61,9 @@ def siblingWords : Vector (Vector Word 8) 32 := #v[
 def rootWords : Vector Word 8 :=
   #v[0xc3103699, 0xba57456b, 0x3b896403, 0x37809048, 0x7cb5b301, 0xebdbcef0, 0xeb6fc8cf, 0xdda56bf6]
 
-def leaf : List Byte := digestBytes leafWords
-def siblings : List (List Byte) := siblingWords.toList.map digestBytes
-def root : List Byte := digestBytes rootWords
+def leaf : Digest := digest leafWords
+def siblings : List Digest := siblingWords.toList.map digest
+def root : Digest := digest rootWords
 
 #guard merkleRoot leaf position siblings == root
 

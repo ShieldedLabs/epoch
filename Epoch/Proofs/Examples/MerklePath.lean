@@ -41,11 +41,6 @@ theorem wordsOf_nodeKey (F : CircuitBuilder) (e : Assignment) (l : Nat) :
   apply Vector.ext; intro k hk
   simp [wordsOf, nodeKey, wordOf_constant]
 
-theorem toList_bytesOfWords (ws : Vector Blake3.Word 8) :
-    (bytesOfWords ws).toList = Blake3.digestBytes ws := by
-  apply List.ext_getElem (by simp [Blake3.length_digestBytes]); intro i h₁ h₂
-  simp [bytesOfWords, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h₂]
-
 /-! ## The program -/
 
 /-- One layer's private inputs keep the frame. -/
@@ -68,9 +63,9 @@ theorem body_spec (n blake3 : Nat) (P : Array Nat) :
         ∀ k : Fin 8, h.root[k].id = P.size + k)
       (fun h F e => ∀ pos : Nat,
         (∀ l (hl : l < n), pos.testBit l = F.eval e h.path[l].2.expr 0) →
-        Blake3.digestBytes (publicWordsOf e h.root) =
-          merkleRoot (Blake3.digestBytes (wordsOf F e h.leaf)) pos
-            (h.path.toList.map fun layer => Blake3.digestBytes (wordsOf F e layer.1))) := by
+        Blake3.digest (publicWordsOf e h.root) =
+          merkleRoot (Blake3.digest (wordsOf F e h.leaf)) pos
+            (h.path.toList.map fun layer => Blake3.digest (wordsOf F e layer.1))) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold body
   refine Logic.step (privateInputs_spec _ P 32 8) wf hF fun leaf t wf _ ⟨hF, _⟩ => ?_
@@ -106,10 +101,10 @@ theorem program_spec (n : Nat) :
       ∀ e, (built n).Holds e → ∀ pos : Nat,
         (∀ l (hl : l < n),
           pos.testBit l = (built n).eval e (handles n).path[l].2.expr 0) →
-        Blake3.digestBytes (publicWordsOf e (handles n).root) =
-          merkleRoot (Blake3.digestBytes (wordsOf (built n) e (handles n).leaf)) pos
+        Blake3.digest (publicWordsOf e (handles n).root) =
+          merkleRoot (Blake3.digest (wordsOf (built n) e (handles n).leaf)) pos
             ((handles n).path.toList.map fun layer =>
-              Blake3.digestBytes (wordsOf (built n) e layer.1)) := by
+              Blake3.digest (wordsOf (built n) e layer.1)) := by
   obtain ⟨-, -, ⟨hF, hroot⟩, sem⟩ := body_spec n 0 #[] afterNew afterNew_wf afterNew_frame
   rw [run_program] at hF hroot sem
   rw [← handles_eq] at hroot sem
@@ -139,27 +134,26 @@ theorem sound (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C) :
       rw [testBit_posOf _ _ (by simpa using hl)]
       simp [extract, e]
   -- The extracted leaf and siblings are the bytes of the handles' words.
-  have hleaf : (extract n C (encodePublic C root) W).leaf.toList =
-      Blake3.digestBytes (wordsOf (built n) e (handles n).leaf) :=
-    toList_bytesOfWords _
-  have hsib : (extract n C (encodePublic C root) W).sib.toList.map (·.toList) =
-      (handles n).path.toList.map fun layer => Blake3.digestBytes (wordsOf (built n) e layer.1) :=
-    List.ext_getElem (by simp) fun l _ _ => by simp [extract, toList_bytesOfWords, wordsOf, e]
+  have hsib : (extract n C (encodePublic C root) W).sib.toList =
+      (handles n).path.toList.map fun layer => Blake3.digest (wordsOf (built n) e layer.1) :=
+    List.ext_getElem (by simp) fun l _ _ => by simp [extract, wordsOf, e]
   -- The root's public words are the root's words.
-  have hpub : publicWordsOf e (handles n).root = Blake3.keyWords root.toList := by
+  have hpub : publicWordsOf e (handles n).root = Blake3.keyWords root := by
     apply Vector.ext; intro k hk
     have hid : (handles n).root[k].id = k := by simpa using (program_spec n).1 ⟨k, hk⟩
     apply BitVec.eq_of_getLsbD_eq; intro row hrow
     simp [e, hid, publicBits, hpw, hk, encodePublic, encodeWords, hrow, show row < 64 by omega]
-  show merkleRoot (extract n C (encodePublic C root) W).leaf.toList _ _ = root.toList
-  rw [hleaf, hsib, ← hfold, hpub, Blake3.digestBytes_keyWords (by simp)]
+  show merkleRoot (extract n C (encodePublic C root) W).leaf _ _ = root
+  rw [hsib, show (extract n C (encodePublic C root) W).leaf =
+      Blake3.digest (wordsOf (built n) e (handles n).leaf) from rfl, ← hfold, hpub,
+    Blake3.digest_keyWords]
 
 /-- **A root has one public input.** Every public input on which a chip system the circuit
 lowers to is satisfiable is the encoding of the root it states. -/
 theorem encodePublic_rootOf (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C)
     (pub : PublicInput C.publicWords) (W : R1CS.Witness C.wordLog) (hsat : C.Satisfies pub W) :
     encodePublic C (rootOf C pub) = pub := by
-  rw [encodePublic, rootOf, toList_bytesOfWords, Blake3.keyWords_digestBytes]
+  rw [encodePublic, rootOf, Blake3.keyWords_digest]
   exact Circuit.encodeWords_decodeWords _ hC
     (by show (built n).publicWidths.toList = _; simp [(program_spec n).2.1]) pub W hsat
 

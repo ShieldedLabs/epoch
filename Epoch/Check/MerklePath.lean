@@ -42,7 +42,6 @@ def merklePath (n : Nat) : Out Unit := do
   let root := merkleRoot leaf position siblings
   if n = 32 && root != TreeVector.root then
     fail "the specification's root is not the test vector's"
-  let rootDigest : Digest := Vector.ofFn fun i => root.getD i 0
   -- The private inputs: the leaf's words, and each layer's sibling's words and position bit.
   let h := MerklePath.handles n
   let mut assigned : Array (Nat × UInt64) := #[]
@@ -61,9 +60,9 @@ def merklePath (n : Nat) : Out Unit := do
     | .ok r => pure r
     | .error e => throw e
   let pub := publicInput C publics
-  if (List.finRange C.publicWords).any fun j => pub j != MerklePath.encodePublic C rootDigest j then
+  if (List.finRange C.publicWords).any fun j => pub j != MerklePath.encodePublic C root j then
     fail "the generated public values are not the specification's root"
-  checkWitness C (MerklePath.encodePublic C rootDigest) words
+  checkWitness C (MerklePath.encodePublic C root) words
 
 end Check
 
