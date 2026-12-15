@@ -58,8 +58,8 @@ structure Value (w : Nat) where
   expr     : LinearExpression
   width_eq : expr.width = w
 
-/-- The constant `value`, of `w` bits. -/
-def Value.constant (w value : Nat) : Value w := ⟨⟨w, [], value⟩, rfl⟩
+/-- The constant `value`, reduced to `w` bits. -/
+def Value.constant (w value : Nat) : Value w := ⟨⟨w, [], value % 2 ^ w⟩, rfl⟩
 
 /-- All `w` bits of `origin`. -/
 def Value.whole (w : Nat) (origin : Origin) : Value w := ⟨.whole w origin, rfl⟩
@@ -68,7 +68,8 @@ instance (w : Nat) : Inhabited (Value w) := ⟨Value.constant w 0⟩
 
 -- The equations of `Value.constant` and `Value.whole`, generated here so that every module that
 -- unfolds them shares one copy.
-theorem Value.constant_expr (w value : Nat) : (Value.constant w value).expr = ⟨w, [], value⟩ := by
+theorem Value.constant_expr (w value : Nat) :
+    (Value.constant w value).expr = ⟨w, [], value % 2 ^ w⟩ := by
   simp only [Value.constant]
 
 theorem Value.whole_expr (w : Nat) (origin : Origin) :
@@ -391,9 +392,5 @@ def StatementBuilder.finish (s : StatementBuilder) : Statement where
     s.invocationOrder.toList.flatMap (fun (region, invocation) =>
       s.callConstraints region invocation) ++
     s.publicOutputs.toList.map fun (id, e) => s.equate e (.publicValue id) e.width
-
-/-- Run a statement program from the empty builder and finish it. -/
-def buildStatement {α : Type} (program : StatementM α) : Statement :=
-  (program.run {}).2.finish
 
 end Arithmetization

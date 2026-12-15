@@ -29,8 +29,6 @@ inductive Op where
   | shiftLeft (input amount : Nat)
   /-- Every bit is bit 0 of the input, which has width 1. -/
   | broadcast (input : Nat)
-  /-- Bit `i` is bit `low + i` of the input. -/
-  | slice (input low : Nat)
   deriving DecidableEq, Repr
 
 /-- An expression with its width. -/
@@ -58,7 +56,7 @@ structure NamedVector where
 vector's own. This is not a constraint: a committed vector is only as constrained as the AND
 constraints make it. -/
 inductive WitnessSource where
-  /-- Supplied from outside the chip, by a copy constraint. -/
+  /-- Supplied from outside the chip: the value the call passes. -/
   | input
   /-- The bitwise AND of two expressions. -/
   | and (x y : Nat)
@@ -98,7 +96,6 @@ def Op.readsBelow (j : Nat) : Op → Bool
   | .rotateRight x _   => x < j
   | .shiftLeft x _     => x < j
   | .broadcast x       => x < j
-  | .slice x _         => x < j
 
 /-- Every expression from position `j` on reads only earlier positions. -/
 def readsEarlierFrom : Nat → List Expression → Bool
@@ -125,7 +122,7 @@ def Op.eval (v : Nat → Bits) (prior : Nat → Bits) (width : Nat) : Op → Bit
   | .rotateRight x n   => fun i => prior x ((i + n) % width)
   | .shiftLeft x n     => fun i => if n ≤ i then prior x (i - n) else false
   | .broadcast x       => fun _ => prior x 0
-  | .slice x low       => fun i => prior x (low + i)
+
 
 /-- The bits of the expression at each position of a list given in reverse, last expression
 first, with committed vectors `v`. Positions past the end read as zero. -/

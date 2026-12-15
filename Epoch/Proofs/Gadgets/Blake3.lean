@@ -528,8 +528,9 @@ theorem merkleNode_spec {regions : List (Nat × Chip)} (region : Nat)
   rw [h]
   have hflags : blockFlags 0 1 = 27 := by decide
   simp only [show (64 + 63) / 64 = 1 from rfl, List.range_one, List.foldl_cons, List.foldl_nil,
-    ↓reduceIte, Swap.values, eval_constant, Nat.zero_testBit, blockLength, Nat.zero_add,
-    Nat.zero_mul, Nat.sub_zero, hflags, wordsOf_blockValues_halves, swapBlock_halves]
+    ↓reduceIte, Swap.values, eval_constant, Nat.zero_testBit, Bool.and_false, blockLength,
+    Nat.zero_add, Nat.zero_mul, Nat.sub_zero, hflags, wordsOf_blockValues_halves,
+    swapBlock_halves]
   cases F.eval e bit.expr 0 <;> simp [keyedNode_eq]
 
 /-- One layer of a Merkle root over words: the node above `node` and the sibling, in the order

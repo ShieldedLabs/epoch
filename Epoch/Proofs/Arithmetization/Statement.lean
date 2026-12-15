@@ -413,8 +413,8 @@ theorem eval_whole (F : StatementBuilder) (e : Assignment) (w : Nat) (o : Origin
   simp [LinearExpression.eval, LinearExpression.whole, bitAt_whole, h]
 
 theorem eval_constant (F : StatementBuilder) (e : Assignment) (w n row : Nat) :
-    F.eval e (Value.constant w n).expr row = n.testBit row := by
-  simp [LinearExpression.eval, Value.constant]
+    F.eval e (Value.constant w n).expr row = (decide (row < w) && n.testBit row) := by
+  simp [LinearExpression.eval, Value.constant, Nat.testBit_mod_two_pow]
 
 theorem wordOf_constant (F : StatementBuilder) (e : Assignment) (w n : Nat) :
     wordOf F e (Value.constant w n) = BitVec.ofNat w n := by

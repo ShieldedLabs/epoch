@@ -21,10 +21,6 @@ abbrev xorColumns (bit : Nat → Bool) (cols : List Nat) : Bool := xorList (cols
 /-- A form's value: the XOR of its columns' bits and its constant. -/
 def Form.eval (bit : Nat → Bool) (f : Form) : Bool := xorColumns bit f.cols ^^ f.const
 
-theorem foldl_xor (bit : Nat → Bool) (cols : List Nat) (a : Bool) :
-    cols.foldl (fun acc c => acc ^^ bit c) a = (a ^^ xorColumns bit cols) :=
-  foldl_xor_eq_xorList bit cols a
-
 @[simp] theorem xorColumns_nil (bit : Nat → Bool) : xorColumns bit [] = false := rfl
 
 @[simp] theorem xorColumns_cons (bit : Nat → Bool) (c : Nat) (cs : List Nat) :
@@ -71,7 +67,6 @@ theorem eval_formRev (col : Nat → Nat) (bit : Nat → Bool) (es : List Express
         · exact ih _ _
         · rfl
       | broadcast x => simp only [Op.form, Op.eval, ih]
-      | slice x low => simp only [Op.form, Op.eval, ih]
     · exact ih _ _
 
 /-! ## The form table -/

@@ -159,7 +159,7 @@ theorem Op.eval_congr {op : Op} {j : Nat} (h : op.readsBelow j = true) (v : Nat 
   | xor a b =>
     simp only [Op.readsBelow, Bool.and_eq_true, decide_eq_true_eq] at h
     simp only [Op.eval, hpq a h.1, hpq b h.2]
-  | rotateRight x _ | shiftLeft x _ | broadcast x | slice x _ =>
+  | rotateRight x _ | shiftLeft x _ | broadcast x =>
     simp only [Op.readsBelow, decide_eq_true_eq] at h
     simp only [Op.eval, hpq x h]
 
@@ -376,25 +376,6 @@ theorem run_assertZero (d : Vec w) (s : BuildState) :
         numExpressions := s.numExpressions + 2
         constraints := ⟨d.expr, s.numExpressions, s.numExpressions + 1, w⟩ ::
           s.constraints }) := rfl
-
-/-- `assertZero d` makes every bit of `d` below its width zero. -/
-theorem assertZero_spec (d : Vec w) :
-    ChipSpec (assertZero d) (fun _ F v => ∀ i < w, F.val v d.expr i = false) := by
-  refine ChipSpec.ofRun fun s hs => ?_
-  rw [run_assertZero]
-  refine ⟨⟨⟨[_, _], rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩,
-    fun h => ⟨by simp [h.1], h.2⟩⟩, fun F v hG hR hS i hi => ?_⟩
-  have hat := fun k (hk : k < 2) =>
-    at_block (ys := [⟨w, .constant 0⟩, ⟨w, .constant (2 ^ w - 1)⟩]) hs rfl hG
-      (k := k) (by simpa using hk)
-  have v₀ := val_at (v := v) hR (hat 0 (by omega))
-  have v₁ := val_at (v := v) hR (hat 1 (by omega))
-  obtain ⟨-, ⟨ys, hy⟩, -, -, -⟩ := hG
-  have row := hS ⟨d.expr, s.numExpressions, s.numExpressions + 1, w⟩ (by rw [hy]; simp) i hi
-  simp only [List.reverse_cons, List.reverse_nil, List.nil_append, List.cons_append,
-    List.getElem_cons_zero, List.getElem_cons_succ, Nat.add_zero, Op.eval] at v₀ v₁ row
-  rw [v₀, v₁] at row
-  simpa [Nat.testBit_two_pow_sub_one, hi] using row
 
 theorem run_output_committed (name : String) (value : Vec w) (s : BuildState) {id : Nat}
     (h : committedId? s value = some id) :
