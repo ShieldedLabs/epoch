@@ -698,8 +698,7 @@ theorem run_bindInputs (target : Nat → InvocationVector) :
 theorem run_call (region : Nat) (inputs : List LinearExpression) (s : StatementBuilder) :
     (call region inputs).run s =
       let r := s.regions[region]!
-      let q := ((r.chip.inputs.zip inputs).mapM fun p =>
-        bindInput ⟨region, r.invocations, p.1.id⟩ p.2).run s
+      let q := (bindInputs region r.invocations r.chip inputs).run s
       (r.chip.outputs.map fun named =>
           LinearExpression.whole (r.chip.committedWidth named.id)
             (.invocation ⟨region, r.invocations, named.id⟩),
@@ -743,6 +742,7 @@ theorem call_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
   dsimp only
   generalize hR0 : s.regions[region]! = R0 at hchip ⊢
   subst hchip
+  rw [bindInputs, ite_eq_left_of_eq_true _ _ (eq_true hlen)]
   obtain ⟨qr, qp, qo, qi, qs, qh, qlen, qsrc⟩ :=
     run_bindInputs (fun c => ⟨region, R0.invocations, c⟩) (R0.chip.inputs.zip inputs) s
   generalize hq : ((R0.chip.inputs.zip inputs).mapM fun p =>

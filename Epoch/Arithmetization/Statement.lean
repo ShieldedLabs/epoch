@@ -211,13 +211,23 @@ def StatementBuilder.bindInput (s : StatementBuilder) (target : InvocationVector
 def bindInput (target : InvocationVector) (value : LinearExpression) : StatementM InputSource :=
   modifyGet fun s => s.bindInput target value
 
+/-- Binds the inputs of invocation `invocation` of region `region`, of chip `chip`, to
+`inputs`, in the chip's declaration order: none of them if their number is not the chip's. -/
+def bindInputs (region invocation : Nat) (chip : Chip) (inputs : List LinearExpression) :
+    StatementM (List InputSource) :=
+  if inputs.length = chip.inputs.length then
+    (chip.inputs.zip inputs).mapM fun p => bindInput ⟨region, invocation, p.1.id⟩ p.2
+  else pure []
+
 /-- The next invocation of region `region`, with `inputs` in its chip's declaration order.
-Returns its outputs, in declaration order. A gadget wraps it with its chip's typed interface. -/
+Returns its outputs, in declaration order. A gadget wraps it with its chip's typed interface,
+`callTyped`. A call with another number of inputs than the chip's binds none of them, so the
+statement does not lower. -/
 def call (region : Nat) (inputs : List LinearExpression) : StatementM (List LinearExpression) := do
   let r := (← get).regions[region]!
   let invocation := r.invocations
   let target := fun committed => InvocationVector.mk region invocation committed
-  let sources ← (r.chip.inputs.zip inputs).mapM fun p => bindInput (target p.1.id) p.2
+  let sources ← bindInputs region invocation r.chip inputs
   modify fun s => { s with
     regions := s.regions.modify region fun r =>
       { r with inputSources := r.inputSources ++ sources.toArray, invocations := invocation + 1 }
@@ -296,6 +306,8 @@ structure Statement where
   copyConstraints : List CopyConstraint
   /-- Whether every private input lives in a call input; lowering fails if one does not. -/
   privatesHomed   : Bool
+  /-- Whether every input of every invocation has a source; lowering fails if one does not. -/
+  inputsBound     : Bool
 
 /-- The invocation vector private input `id` lives in, once a call has taken it whole. -/
 def StatementBuilder.home? (s : StatementBuilder) (id : Nat) : Option InvocationVector :=
@@ -388,6 +400,7 @@ def StatementBuilder.finish (s : StatementBuilder) : Statement where
   regions := s.regions
   publicWidths := s.publicWidths
   privatesHomed := s.privateInputs.all (·.2.isSome)
+  inputsBound := s.regions.all fun r => r.inputSources.size == r.invocations * r.chip.inputs.length
   copyConstraints :=
     s.invocationOrder.toList.flatMap (fun (region, invocation) =>
       s.callConstraints region invocation) ++

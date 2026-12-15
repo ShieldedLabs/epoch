@@ -540,7 +540,8 @@ theorem Statement.lower_cases (S : Statement) {C : ChipSystem} (hC : S.lower = s
       motive (ChipSystem.ofValid S.shape S.chipRegions l.toArray hv)) :
     motive C := by
   unfold Statement.lower at hC
-  by_cases hfit : S.privatesHomed = true ∧ S.regions.all (·.chip.RowsFit) = true
+  by_cases hfit : S.privatesHomed = true ∧ S.inputsBound = true ∧
+      S.regions.all (·.chip.RowsFit) = true
   case neg => simp only [hfit, ↓reduceIte, reduceCtorEq] at hC
   simp only [hfit, and_self, ↓reduceIte] at hC
   cases hl : S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) with
@@ -552,7 +553,7 @@ theorem Statement.lower_cases (S : Statement) {C : ChipSystem} (hC : S.lower = s
   case isFalse => contradiction
   rename_i hv
   cases hC
-  exact h l hv hfit.2 hl
+  exact h l hv hfit.2.2 hl
 
 /-- **Lowering a statement is sound.** If the chip system a statement lowers to is satisfied,
 every invocation's chip constraints hold on its vectors, every copy constraint holds, and each
