@@ -10,6 +10,12 @@ the first input to take a private input whole: the private input lives there, wi
 constraint. `finish` turns the calls and public outputs into copy constraints, with every
 private input read where it lives.
 
+A program can ask for what no circuit means: a call to a region that does not exist, inputs that
+are not its chip's, a value placed outside its source or its width. The builder records each as
+an error, and `finish` adds what it finds wrong with the whole circuit; a circuit with an error
+does not lower (`Circuit.lower`). Proved programs never make one, since their specifications
+require what the checks check, but a program not yet proved is held to the same.
+
 A call takes its inputs in the chip's declaration order and returns its outputs in that order.
 -/
 
@@ -175,6 +181,8 @@ structure CircuitBuilder where
   /-- Each private input's width, and the call input it lives in once a call takes it whole. -/
   privateInputs   : Array (Nat × Option InvocationVector) := #[]
   invocationOrder : Array (Nat × Nat) := #[]
+  /-- What the program asked that the circuit cannot mean. -/
+  errors          : Array String := #[]
 
 abbrev CircuitM := StateM CircuitBuilder
 
@@ -207,24 +215,29 @@ def CircuitBuilder.bindInput (s : CircuitBuilder) (target : InvocationVector)
     | _ => (.expression value, s)
   | none => (.expression value, s)
 
+/-- Records `message` as an error: the circuit will not lower. -/
+def reject (message : String) : CircuitM Unit :=
+  modify fun s => { s with errors := s.errors.push message }
+
 /-- Binds one input of a call: see `CircuitBuilder.bindInput`. -/
 def bindInput (target : InvocationVector) (value : LinearExpression) : CircuitM InputSource :=
   modifyGet fun s => s.bindInput target value
 
 /-- Binds the inputs of invocation `invocation` of region `region`, of chip `chip`, to
-`inputs`, in the chip's declaration order: none of them unless their widths are the chip's
-inputs' widths, one for one. -/
+`inputs`, in the chip's declaration order; an error, binding none, unless their widths are the
+chip's inputs' widths, one for one. -/
 def bindInputs (region invocation : Nat) (chip : Chip) (inputs : List LinearExpression) :
     CircuitM (List InputSource) :=
   if inputs.map (·.width) = chip.inputs.map (chip.committedWidth ·.id) then
     (chip.inputs.zip inputs).mapM fun p => bindInput ⟨region, invocation, p.1.id⟩ p.2
-  else pure []
+  else do
+    reject s!"a call to region {region} passes inputs of widths {inputs.map (·.width)}, not its \
+      chip's {chip.inputs.map (chip.committedWidth ·.id)}"
+    pure []
 
-/-- The next invocation of region `region`, with `inputs` in its chip's declaration order.
-Returns its outputs, in declaration order. A gadget wraps it with its chip's typed interface,
-`callTyped`. A call whose inputs' number or widths are not the chip's binds none of them, so
-the circuit does not lower. -/
-def call (region : Nat) (inputs : List LinearExpression) : CircuitM (List LinearExpression) := do
+/-- `call`, of a region that exists. -/
+def callRegion (region : Nat) (inputs : List LinearExpression) :
+    CircuitM (List LinearExpression) := do
   let r := (← get).regions[region]!
   let invocation := r.invocations
   let target := fun committed => InvocationVector.mk region invocation committed
@@ -235,6 +248,17 @@ def call (region : Nat) (inputs : List LinearExpression) : CircuitM (List Linear
     invocationOrder := s.invocationOrder.push (region, invocation) }
   return r.chip.outputs.map fun named =>
     LinearExpression.whole (r.chip.committedWidth named.id) (.invocation (target named.id))
+
+/-- The next invocation of region `region`, with `inputs` in its chip's declaration order.
+Returns its outputs, in declaration order. A gadget wraps it with its chip's typed interface,
+`callTyped`. A call of a region that does not exist, or whose inputs' number or widths are not
+the chip's, is an error. -/
+def call (region : Nat) (inputs : List LinearExpression) : CircuitM (List LinearExpression) :=
+  get >>= fun s =>
+    if region < s.regions.size then callRegion region inputs
+    else do
+      reject s!"a call to region {region}, which does not exist"
+      pure []
 
 /-! ## Typed calls
 
@@ -271,13 +295,32 @@ def Values.of : (segments : List Segment) → (region inv : Nat) → Values segm
     (Vector.ofFn fun k => Value.whole g.width (.invocation ⟨region, inv, g.ids[k]⟩),
       Values.of gs region inv)
 
+/-- The pairs of committed vector and width that segments list, in order. -/
+def Segment.flatten (segments : List Segment) : List (Nat × Nat) :=
+  segments.flatMap fun g => g.ids.toList.map (·, g.width)
+
+/-- `I` is `chip`'s interface: its inputs and outputs, with their widths, in order. A chip's
+proof checks this once, in the kernel; `callTyped` checks it at every call. -/
+def Interface.Of (I : Interface) (chip : Chip) : Prop :=
+  chip.inputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.inputs ∧
+  chip.outputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.outputs
+
+instance (I : Interface) (chip : Chip) : Decidable (I.Of chip) := by
+  unfold Interface.Of; infer_instance
+
+/-- An error unless `I` is `chip`'s interface. -/
+def checkInterface (region : Nat) (I : Interface) (chip : Chip) : CircuitM Unit :=
+  if I.Of chip then pure ()
+  else reject s!"a call to region {region} through an interface that is not its chip's"
+
 /-- A call of region `region` through its chip's interface `I`: the outputs are the new
-invocation's output vectors. -/
+invocation's output vectors. An interface that is not the chip's is an error. -/
 def callTyped (region : Nat) (I : Interface) (inputs : Values I.inputs) :
     CircuitM (Values I.outputs) := do
-  let invocation := ((← get).regions[region]!).invocations
+  let r := (← get).regions[region]!
+  checkInterface region I r.chip
   let _ ← call region inputs.exprs
-  return Values.of I.outputs region invocation
+  return Values.of I.outputs region r.invocations
 
 /-- A public value of `w` bits: its position among the circuit's public values. -/
 structure PublicValue (w : Nat) where
@@ -312,8 +355,9 @@ structure Circuit where
   copyConstraints : List CopyConstraint
   /-- Whether every private input lives in a call input; lowering fails if one does not. -/
   privatesHomed   : Bool
-  /-- Whether every input of every invocation has a source; lowering fails if one does not. -/
-  inputsBound     : Bool
+  /-- What is wrong with the circuit: what its program asked that it cannot mean, and what
+  `finish` finds does not fit. Lowering fails unless there is nothing. -/
+  errors          : List String
 
 /-- The invocation vector private input `id` lives in, once a call has taken it whole. -/
 def CircuitBuilder.home? (s : CircuitBuilder) (id : Nat) : Option InvocationVector :=
@@ -401,12 +445,47 @@ def CircuitBuilder.callConstraints (s : CircuitBuilder) (region invocation : Nat
         (r.chip.committedWidth named.id))
     | _ => none
 
+/-! ## What must fit -/
+
+/-- The width of `origin` in `s`, if it exists: an invocation vector of an invocation made, a
+public value or a private input. -/
+def CircuitBuilder.originWidth? (s : CircuitBuilder) : Origin → Option Nat
+  | .invocation v => s.regions[v.region]?.bind fun r =>
+    if v.invocation < r.invocations then r.chip.committedWidths[v.committed]? else none
+  | .publicValue id => s.publicWidths[id]?
+  | .privateInput id => (s.privateInputs[id]?).map (·.1)
+
+/-- `e` fits: at most 64 bits, its constant below `2 ^ width`, and each placement inside its
+source, which exists, and inside `e`'s width. -/
+def CircuitBuilder.Fits (s : CircuitBuilder) (e : LinearExpression) : Bool :=
+  e.width ≤ 64 && e.constant < 2 ^ e.width && e.terms.all fun p =>
+    p.destinationLow + p.length ≤ e.width &&
+      match s.originWidth? p.source with
+      | some w => p.sourceLow + p.length ≤ w
+      | none => false
+
+/-- What does not fit in the circuit `s` builds: a chip vector or expression, or a public value,
+wider than 64 bits, which a copy constraint or a public word cannot hold; an invocation without
+a source for each input; and an input or public output expression that does not fit. -/
+def CircuitBuilder.misfits (s : CircuitBuilder) : List String :=
+  (s.regions.toList.zipIdx.flatMap fun (r, i) =>
+    (if r.chip.committedWidths.all (· ≤ 64) && r.chip.expressions.all (·.width ≤ 64) then []
+      else [s!"region {i}'s chip has a vector wider than 64 bits"]) ++
+    (if r.inputSources.size = r.invocations * r.chip.inputs.length then []
+      else [s!"region {i} has invocations without a source for each input"]) ++
+    (r.inputSources.toList.zipIdx.filterMap fun (source, k) => match source with
+      | .expression e => if s.Fits e then none else some s!"input {k} of region {i} does not fit"
+      | .privateInput _ => none)) ++
+  (if s.publicWidths.all (· ≤ 64) then [] else ["a public value is wider than 64 bits"]) ++
+  s.publicOutputs.toList.filterMap fun (id, e) =>
+    if s.Fits e then none else some s!"public output {id} does not fit"
+
 /-- The circuit: each call's copy constraints in call order, then each public output's. -/
 def CircuitBuilder.finish (s : CircuitBuilder) : Circuit where
   regions := s.regions
   publicWidths := s.publicWidths
   privatesHomed := s.privateInputs.all (·.2.isSome)
-  inputsBound := s.regions.all fun r => r.inputSources.size == r.invocations * r.chip.inputs.length
+  errors := s.errors.toList ++ s.misfits
   copyConstraints :=
     s.invocationOrder.toList.flatMap (fun (region, invocation) =>
       s.callConstraints region invocation) ++

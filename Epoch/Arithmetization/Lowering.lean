@@ -309,10 +309,10 @@ abbrev Circuit.shape (S : Circuit) : Shape :=
   ⟨S.publicWidths.size, S.layout.columnBits - 6, S.layout.rowBits - 6, ceilLog2 S.rawChecks.length⟩
 
 /-- The chip system of circuit `S`, or `none` if it does not meet a chip system's conditions,
-a chip's rows do not fit it, a private input lives in no call input, or an input of a call has
-no source. -/
+a chip's rows do not fit it, a private input lives in no call input, or it has an error
+(`Circuit.errors`). -/
 def Circuit.lower (S : Circuit) : Option ChipSystem :=
-  if S.privatesHomed ∧ S.inputsBound ∧ S.regions.all (·.chip.RowsFit) then
+  if S.privatesHomed ∧ S.errors.isEmpty ∧ S.regions.all (·.chip.RowsFit) then
     let regions := S.chipRegions
     match S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size regions) with
     | some ioChecks => checkedSystem S.shape regions ioChecks.toArray

@@ -13,8 +13,8 @@ words (`keyedHash_flatMap`). Bytes and words convert both ways (`wordsOfBytes_fl
 
 namespace Blake3
 
-/-- The number of blocks of a message of `len` bytes, at least one. -/
-abbrev blockCount (len : Nat) : Nat := (len + 63) / 64
+/-- The number of blocks of a chunk of `len` bytes: one for the empty message. -/
+abbrev blockCount (len : Nat) : Nat := max 1 ((len + 63) / 64)
 
 /-- Compressing block `i` of a chunk of `len` bytes, from chaining value `cv`: its 16 words from
 `words`, its length, and its flags, the chunk's first block's with `CHUNK_START` if `first`, and
@@ -28,11 +28,11 @@ def chunkStep (mode root : Word) (counter : BitVec 64) (words : List Word) (len 
 
 theorem chunkBlocks_eq_foldl (mode root : Word) (counter : BitVec 64) :
     ∀ (fuel : Nat) (cv : Vector Word 8) (words : List Word) (len : Nat) (first : Bool),
-      0 < len → blockCount len ≤ fuel →
+      blockCount len ≤ fuel →
       chunkBlocks mode root counter fuel cv words len first =
         (List.range (blockCount len)).foldl (chunkStep mode root counter words len first) cv
-  | 0, _, _, len, _, hlen, hfuel => by simp only [blockCount] at hfuel; omega
-  | fuel + 1, cv, words, len, first, hlen, hfuel => by
+  | 0, _, _, len, _, hfuel => by simp only [blockCount] at hfuel; omega
+  | fuel + 1, cv, words, len, first, hfuel => by
     by_cases h64 : len ≤ 64
     · have hB : blockCount len = 1 := by simp only [blockCount]; omega
       rw [chunkBlocks, ite_eq_left h64, hB]
@@ -59,7 +59,7 @@ theorem chunkBlocks_eq_foldl (mode root : Word) (counter : BitVec 64) :
         rw [ite_eq_right hlast, ite_eq_right hlast, Nat.mul_zero, List.drop_zero, hz]
         simp only [beq_self_eq_true, Bool.and_true]
       rw [chunkBlocks, ite_eq_right h64, chunkBlocks_eq_foldl mode root counter fuel _ _ _ _
-        (by omega) (by simp only [blockCount] at hfuel ⊢; omega), hB, List.range_succ_eq_map,
+        (by simp only [blockCount] at hfuel ⊢; omega), hB, List.range_succ_eq_map,
         List.foldl_cons, List.foldl_map, h0]
       have hfun : (fun x y => chunkStep mode root counter words len first x y.succ) =
           chunkStep mode root counter (words.drop 16) (len - 64) false :=
@@ -68,11 +68,11 @@ theorem chunkBlocks_eq_foldl (mode root : Word) (counter : BitVec 64) :
 
 /-- **A message of at most one chunk is a fold of compressions**, one per block. -/
 theorem hashWords_eq_foldl (key : Vector Word 8) (mode : Word) (words : List Word) (len : Nat)
-    (h₀ : 0 < len) (h₁ : len ≤ 1024) :
+    (h₁ : len ≤ 1024) :
     hashWords key mode words len =
       (List.range (blockCount len)).foldl (chunkStep mode ROOT 0 words len true) key := by
   rw [hashWords, subtree, dite_eq_left h₁]
-  exact chunkBlocks_eq_foldl mode ROOT _ 16 key words len true h₀
+  exact chunkBlocks_eq_foldl mode ROOT _ 16 key words len true
     (by simp only [blockCount]; omega)
 
 /-! ## Bytes and words -/

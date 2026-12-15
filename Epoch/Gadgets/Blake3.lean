@@ -240,13 +240,17 @@ def hashBlock (region : Nat) (message : List (Value 32)) (length blocks : Nat) (
 
 /-- The keyed hash of a message of `length` bytes, at most one chunk, held as little-endian
 words, with `swap` applied to the first block: one call per block, each from the chaining value
-the one before outputs. Its words are BLAKE3's `hashWords` of `message`'s words (`hash_spec`),
-which, like the specification, reads each block's 16 words whatever `length` says: a message of
-bytes is hashed as BLAKE3 hashes it when its words are the bytes' little-endian words, zero-padded
-(`Blake3.wordsOfBytes`). -/
+the one before outputs, and one block for the empty message; more than a chunk is an error. Its
+words are BLAKE3's `hashWords` of `message`'s words (`hash_spec`), which, like the
+specification, reads each block's 16 words whatever `length` says: a message of bytes is hashed
+as BLAKE3 hashes it when it has exactly the bytes' little-endian words, the last zero-padded
+(`Blake3.wordsOfBytes`). It is irreducible, so that matching a gadget that calls it never
+unfolds it; `hash_spec` does. -/
+@[irreducible]
 def hash (region : Nat) (key : Vector (Value 32) 8) (message : List (Value 32)) (length : Nat)
-    (swap : Swap) : CircuitM (Vector (Value 32) 8) :=
-  let blocks := (length + 63) / 64
+    (swap : Swap) : CircuitM (Vector (Value 32) 8) := do
+  if 1024 < length then reject s!"a hash of {length} bytes, more than one chunk"
+  let blocks := max 1 ((length + 63) / 64)
   (List.range blocks).foldlM (hashBlock region message length blocks swap) key
 
 /-- A 32-byte Merkle node: the keyed hash of `child` and `sibling`, with `child` first if `bit`
@@ -261,6 +265,6 @@ def merkleRoot {n : Nat} (region : Nat) (keys : Vector (Vector (Value 32) 8) n)
     (leaf : Vector (Value 32) 8) (path : Vector (Vector (Value 32) 8 × Value 1) n) :
     CircuitM (Vector (Value 32) 8) :=
   (keys.toList.zip path.toList).foldlM
-    (fun node (key, sibling, bit) => merkleNode region key node sibling bit) leaf
+    (fun node layer => merkleNode region layer.1 node layer.2.1 layer.2.2) leaf
 
 end Gadgets.Blake3

@@ -476,7 +476,7 @@ theorem hashBlock_spec {regions : List (Nat × Chip)} (region : Nat)
     (hreg : (region, compressionChip) ∈ regions) (P : Array Nat) (message : List (Value 32))
     (length : Nat) (swap : Swap) (cv : Vector (Value 32) 8) (index : Nat) :
     CircuitSpec (Frame regions P)
-      (hashBlock region message length ((length + 63) / 64) swap cv index)
+      (hashBlock region message length (max 1 ((length + 63) / 64)) swap cv index)
       (fun _ _ t => Frame regions P t)
       (fun r F e => wordsOf F e r =
         _root_.Blake3.chunkStep _root_.Blake3.KEYED_HASH _root_.Blake3.ROOT 0
@@ -487,10 +487,10 @@ theorem hashBlock_spec {regions : List (Nat × Chip)} (region : Nat)
   refine Logic.last (compress_spec region hreg P _ _ _ _ _) wf hF
     fun _ t wf _ hF => ⟨hF, ?_⟩
   intro_facts F e _ _ h
-  have hlen : blockLength length ((length + 63) / 64) index =
+  have hlen : blockLength length (max 1 ((length + 63) / 64)) index =
       if index + 1 = _root_.Blake3.blockCount length then length - 64 * index else 64 := by
     simp only [blockLength, _root_.Blake3.blockCount, Nat.mul_comm index 64]
-  have hflags : BitVec.ofNat 32 (blockFlags index ((length + 63) / 64)) =
+  have hflags : BitVec.ofNat 32 (blockFlags index (max 1 ((length + 63) / 64))) =
       (_root_.Blake3.KEYED_HASH ||| (if (true && index == 0) then _root_.Blake3.CHUNK_START
         else 0) ||| (if index + 1 = _root_.Blake3.blockCount length then
           _root_.Blake3.CHUNK_END ||| _root_.Blake3.ROOT else 0)) := by
@@ -507,8 +507,7 @@ theorem hashBlock_spec {regions : List (Nat × Chip)} (region : Nat)
 with the first block swapped as `swap` says. -/
 theorem hash_spec {regions : List (Nat × Chip)} (region : Nat)
     (hreg : (region, compressionChip) ∈ regions) (P : Array Nat) (key : Vector (Value 32) 8)
-    (message : List (Value 32)) (length : Nat) (swap : Swap) (h₀ : 0 < length)
-    (h₁ : length ≤ 1024) :
+    (message : List (Value 32)) (length : Nat) (swap : Swap) (h₁ : length ≤ 1024) :
     CircuitSpec (Frame regions P) (hash region key message length swap)
       (fun _ _ t => Frame regions P t)
       (fun r F e => wordsOf F e r =
@@ -516,6 +515,8 @@ theorem hash_spec {regions : List (Nat × Chip)} (region : Nat)
           (swapFirst (F.eval e swap.values.2.expr 0) (F.eval e swap.values.1.expr 0)
             (message.map (wordOf F e))) length) := by
   unfold hash
+  rw [ite_eq_right (show ¬ 1024 < length by omega)]
+  dsimp only
   refine Logic.mono (Logic.foldlM (fun _ => Frame regions P) _
     (fun r F (e : Assignment) => wordsOf F e r)
     (fun F e cv index => _root_.Blake3.chunkStep _root_.Blake3.KEYED_HASH _root_.Blake3.ROOT 0
@@ -523,7 +524,7 @@ theorem hash_spec {regions : List (Nat × Chip)} (region : Nat)
         (message.map (wordOf F e))) length true cv index)
     (fun cv i _ => hashBlock_spec region hreg P message length swap cv _) key)
     (fun _ h => h) (fun _ _ _ _ _ h => h) fun _ _ F e _ _ _ h => ?_
-  rw [h, _root_.Blake3.hashWords_eq_foldl _ _ _ _ h₀ h₁]
+  rw [h, _root_.Blake3.hashWords_eq_foldl _ _ _ _ h₁]
 
 theorem toList_block {words : List (BitVec 32)} (h : words.length = 16) :
     (_root_.Blake3.block words).toList = words := by
@@ -559,7 +560,7 @@ theorem merkleNode_spec {regions : List (Nat × Chip)} (region : Nat)
             (wordsOf F e sibling)) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold merkleNode
-  refine Logic.last (hash_spec region hreg P key _ 64 (.wide bit) (by decide) (by decide)) wf hF
+  refine Logic.last (hash_spec region hreg P key _ 64 (.wide bit) (by decide)) wf hF
     fun _ t wf _ hF => ⟨hF, ?_⟩
   intro_facts F e _ _ h
   have hchildren : (child.toList ++ sibling.toList).map (wordOf F e) =

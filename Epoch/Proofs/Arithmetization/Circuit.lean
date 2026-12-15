@@ -720,8 +720,15 @@ theorem run_bindInputs (target : Nat → InvocationVector) :
       simp only [List.getElem_cons_succ]
       exact srcs k (by simpa using hk₁) (by simpa using hk₂)
 
-theorem run_call (region : Nat) (inputs : List LinearExpression) (s : CircuitBuilder) :
-    (call region inputs).run s =
+theorem run_call (region : Nat) (inputs : List LinearExpression) (s : CircuitBuilder)
+    (h : region < s.regions.size) :
+    (call region inputs).run s = (callRegion region inputs).run s := by
+  unfold call
+  show (if region < s.regions.size then callRegion region inputs else _).run s = _
+  rw [ite_eq_left h]
+
+theorem run_callRegion (region : Nat) (inputs : List LinearExpression) (s : CircuitBuilder) :
+    (callRegion region inputs).run s =
       let r := s.regions[region]!
       let q := (bindInputs region r.invocations r.chip inputs).run s
       (r.chip.outputs.map fun named =>
@@ -763,7 +770,7 @@ theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
           e.vec ⟨region, inv, chip.inputs[k].id⟩ row = F.eval e inputs[k] row) := by
   intro s hs hp
   obtain ⟨hr, hchip⟩ := hpre s hp
-  rw [run_call]
+  rw [run_call region inputs s hr, run_callRegion]
   dsimp only
   generalize hR0 : s.regions[region]! = R0 at hchip ⊢
   subst hchip
@@ -852,18 +859,6 @@ theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
         simp only [hrw, decide_true, Bool.true_and, CircuitBuilder.val, hhome]
 
 /-! ## Calls through a chip's interface -/
-
-/-- Each committed vector of `segments`, with its width, in order. -/
-def Segment.flatten (segments : List Segment) : List (Nat × Nat) :=
-  segments.flatMap fun g => g.ids.toList.map (·, g.width)
-
-/-- `I` is `chip`'s interface. A chip's proof checks this once, in the kernel. -/
-def Interface.Of (I : Interface) (chip : Chip) : Prop :=
-  chip.inputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.inputs ∧
-  chip.outputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.outputs
-
-instance (I : Interface) (chip : Chip) : Decidable (I.Of chip) := by
-  unfold Interface.Of; infer_instance
 
 /-- Vector `id` of invocation `inv` of region `region` equals `x` below width `w`, in `F`. -/
 def InputIs (F : CircuitBuilder) (e : Assignment) (region inv w id : Nat)
@@ -967,8 +962,12 @@ theorem callTyped_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Ch
       Option.map_some, Option.some.injEq] at this
     exact this
   refine Logic.Spec.intro fun s wf hp => ?_
-  unfold callTyped
-  rw [StateT.run_bind, run_get]
+  have hcheck : (checkInterface region I (s.regions[region]!).chip).run s = ((), s) := by
+    rw [(hpre s hp).2]; simp only [checkInterface, hI, ↓reduceIte]; rfl
+  show circuitLogic.Post s _ [] _ ((checkInterface region I (s.regions[region]!).chip >>= fun _ =>
+    call region inputs.exprs >>= fun _ =>
+      pure (Values.of I.outputs region (s.regions[region]!).invocations)).run s)
+  rw [StateT.run_bind, hcheck]
   refine Logic.step hcall wf hp fun outs t wf _ ⟨hP, hS, hR, houts⟩ => ?_
   refine Logic.done wf ⟨hP, hS, hR⟩ fun F e _ _ ⟨inv, houts', hholds, hinputs⟩ => ?_
   refine ⟨inv, values_of_eq ?_, hholds, inputsAre_of_flatten F e region inv inputs

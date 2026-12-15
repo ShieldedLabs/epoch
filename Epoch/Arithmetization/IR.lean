@@ -7,7 +7,8 @@ The IR that circuits are written in before they are lowered to the chip R1CS of
 A chip has committed vectors, which the witness stores, and a list of expressions, each a
 vector whose bits are GF(2)-affine in the committed bits. Its constraints are AND constraints:
 for every bit position `i` of the three sides, `a[i] ∧ b[i] = c[i]`. Expressions refer to
-earlier expressions by their position in the list. Vector widths are powers of two up to 64.
+earlier expressions by their position in the list. Vectors are at most 64 bits wide;
+lowering rejects a wider one.
 Bit 0 is the least significant bit when a vector is read as an integer.
 
 Placement is a separate pass, in `Epoch/Arithmetization/Layout.lean`.

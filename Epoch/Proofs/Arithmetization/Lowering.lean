@@ -540,7 +540,7 @@ theorem Circuit.lower_cases (S : Circuit) {C : ChipSystem} (hC : S.lower = some 
       motive (ChipSystem.ofValid S.shape S.chipRegions l.toArray hv)) :
     motive C := by
   unfold Circuit.lower at hC
-  by_cases hfit : S.privatesHomed = true ∧ S.inputsBound = true ∧
+  by_cases hfit : S.privatesHomed = true ∧ S.errors.isEmpty = true ∧
       S.regions.all (·.chip.RowsFit) = true
   case neg => simp only [hfit, ↓reduceIte, reduceCtorEq] at hC
   simp only [hfit, and_self, ↓reduceIte] at hC
