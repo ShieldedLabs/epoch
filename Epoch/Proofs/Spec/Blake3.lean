@@ -1,11 +1,14 @@
 import Epoch.Spec.Blake3
 
 /-!
-# A chunk is a fold of compressions
+# BLAKE3 as circuits compute it
 
-The specification hashes a chunk by recursion on its blocks (`chunkBlocks`). A circuit hashes it
-as a fold over the block indices, each block one compression from the chaining value before it.
-This file proves the two agree, for every message of at most one chunk: `hashWords_eq_foldl`.
+The specification hashes bytes, and a chunk by recursion on its blocks. A circuit hashes words,
+and a chunk as a fold over the block indices, each block one compression from the chaining value
+before it. This file proves the two agree: a message of at most one chunk is that fold
+(`hashWords_eq_foldl`), and the keyed hash of bytes that are whole words is `hashWords` of the
+words (`keyedHash_flatMap`). Bytes and words convert both ways (`wordsOfBytes_flatMap`,
+`flatMap_wordsOfBytes`).
 -/
 
 namespace Blake3
@@ -71,5 +74,79 @@ theorem hashWords_eq_foldl (key : Vector Word 8) (mode : Word) (words : List Wor
   rw [hashWords, subtree, dite_eq_left h₁]
   exact chunkBlocks_eq_foldl mode ROOT _ 16 key words len true h₀
     (by simp only [blockCount]; omega)
+
+/-! ## Bytes and words -/
+
+theorem wordOfBytes_bytesOfWord (w : Word) :
+    wordOfBytes (w.extractLsb' 0 8) (w.extractLsb' 8 8) (w.extractLsb' 16 8) (w.extractLsb' 24 8)
+      = w := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [wordOfBytes, BitVec.getLsbD_append, BitVec.getLsbD_extractLsb']
+  by_cases h₁ : i < 8
+  · simp [h₁]
+  by_cases h₂ : i - 8 < 8
+  · simp [h₁, h₂, show 8 + (i - 8) = i by omega]
+  by_cases h₃ : i - 8 - 8 < 8
+  · simp [h₁, h₂, h₃, show 16 + (i - 8 - 8) = i by omega]
+  simp [h₁, h₂, h₃, show i - 8 - 8 - 8 < 8 by omega, show 24 + (i - 8 - 8 - 8) = i by omega]
+
+theorem bytesOfWord_wordOfBytes (b₀ b₁ b₂ b₃ : Byte) :
+    bytesOfWord (wordOfBytes b₀ b₁ b₂ b₃) = [b₀, b₁, b₂, b₃] := by
+  simp only [bytesOfWord, wordOfBytes, List.cons.injEq, and_true]
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> apply BitVec.eq_of_getLsbD_eq <;> intro i hi <;>
+    simp only [BitVec.getLsbD_extractLsb', BitVec.getLsbD_append, hi, decide_true,
+      Bool.true_and] <;>
+    repeat' split
+  all_goals first | (exfalso; omega) | (congr 1; omega)
+
+/-- The words of the bytes of words are the words. -/
+theorem wordsOfBytes_flatMap (ws : List Word) :
+    wordsOfBytes (ws.flatMap bytesOfWord) = ws := by
+  induction ws with
+  | nil => rfl
+  | cons w ws ih =>
+    simp only [List.flatMap_cons, bytesOfWord, List.cons_append, List.nil_append]
+    rw [wordsOfBytes, ih, wordOfBytes_bytesOfWord]
+
+/-- The bytes of the words of bytes that are whole words are the bytes. -/
+theorem flatMap_wordsOfBytes : ∀ (bs : List Byte), bs.length % 4 = 0 →
+    (wordsOfBytes bs).flatMap bytesOfWord = bs
+  | [], _ => rfl
+  | [_], h | [_, _], h | [_, _, _], h => by simp at h
+  | b₀ :: b₁ :: b₂ :: b₃ :: rest, h => by
+    rw [wordsOfBytes, List.flatMap_cons, bytesOfWord_wordOfBytes,
+      flatMap_wordsOfBytes rest (by simp at h; omega)]
+    rfl
+
+theorem length_flatMap_bytesOfWord (ws : List Word) :
+    (ws.flatMap bytesOfWord).length = 4 * ws.length := by
+  induction ws with
+  | nil => rfl
+  | cons w ws ih => simp [bytesOfWord, ih]; omega
+
+theorem length_digestBytes (d : Vector Word 8) : (digestBytes d).length = 32 := by
+  rw [digestBytes, length_flatMap_bytesOfWord]; simp
+
+theorem keyWords_digestBytes (d : Vector Word 8) : keyWords (digestBytes d) = d := by
+  apply Vector.ext; intro i hi
+  simp [keyWords, digestBytes, wordsOfBytes_flatMap]
+
+/-- 32 bytes are the bytes of their words. -/
+theorem digestBytes_keyWords {bs : List Byte} (h : bs.length = 32) :
+    digestBytes (keyWords bs) = bs := by
+  have hw : (wordsOfBytes bs).length = 8 := by
+    have := congrArg List.length (flatMap_wordsOfBytes bs (by omega))
+    rw [length_flatMap_bytesOfWord, h] at this; omega
+  have hk : (keyWords bs).toList = wordsOfBytes bs := by
+    apply List.ext_getElem (by simp [hw]); intro i h₁ h₂
+    simp [keyWords, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h₂]
+  rw [digestBytes, hk, flatMap_wordsOfBytes bs (by omega)]
+
+/-- **The keyed hash of whole words.** The keyed hash of bytes that are words' bytes is
+`hashWords` of the words. -/
+theorem keyedHash_flatMap (key : List Byte) (ws : List Word) :
+    keyedHash key (ws.flatMap bytesOfWord) =
+      digestBytes (hashWords (keyWords key) KEYED_HASH ws (4 * ws.length)) := by
+  rw [keyedHash, wordsOfBytes_flatMap, length_flatMap_bytesOfWord]
 
 end Blake3

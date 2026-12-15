@@ -37,18 +37,20 @@ def merklePath (n : Nat) : Out Unit := do
   let some C := (MerklePath.statement n).lower
     | throw "the statement does not lower to a chip system"
   let leaf := TreeVector.leaf
-  let siblings := TreeVector.siblings.toList.take n
+  let siblings := TreeVector.siblings.take n
   let position := TreeVector.position % 2 ^ n
   let root := merkleRoot leaf position siblings
   if n = 32 && root != TreeVector.root then
     fail "the specification's root is not the test vector's"
-  -- The private inputs: the leaf, and each layer's sibling and position bit.
+  let rootDigest : Digest := Vector.ofFn fun i => root.getD i 0
+  -- The private inputs: the leaf's words, and each layer's sibling's words and position bit.
   let h := MerklePath.handles n
   let mut assigned : Array (Nat × UInt64) := #[]
+  let leafWords := Blake3.keyWords leaf
   for k in List.finRange 8 do
-    assigned := assigned.push (← privateId h.leaf[k], leaf[k].toNat.toUInt64)
+    assigned := assigned.push (← privateId h.leaf[k], leafWords[k].toNat.toUInt64)
   for l in List.finRange n do
-    let sibling := siblings[l.val]!
+    let sibling := Blake3.keyWords siblings[l.val]!
     for k in List.finRange 8 do
       assigned := assigned.push (← privateId h.path[l].1[k], sibling[k].toNat.toUInt64)
     let bit := if position.testBit l.val then 1 else 0
@@ -59,9 +61,9 @@ def merklePath (n : Nat) : Out Unit := do
     | .ok r => pure r
     | .error e => throw e
   let pub := publicInput C publics
-  if (List.finRange C.publicWords).any fun j => pub j != MerklePath.encodePublic C root j then
+  if (List.finRange C.publicWords).any fun j => pub j != MerklePath.encodePublic C rootDigest j then
     fail "the generated public values are not the specification's root"
-  checkWitness C (MerklePath.encodePublic C root) words
+  checkWitness C (MerklePath.encodePublic C rootDigest) words
 
 end Check
 

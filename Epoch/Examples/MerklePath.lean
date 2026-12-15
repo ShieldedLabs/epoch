@@ -14,9 +14,11 @@ The chip system is whatever the statement lowers to, and the proofs hold for eve
 lowers to. CI checks, at depths 32, 5 and 1, that the system exists and that a generated witness
 satisfies it (`Epoch/Check/MerklePath.lean`).
 
-The public input is the root, one 32-bit word per 64-bit public word. Lowering pins each public
-word's high 32 bits to zero, so a root has one public input. The private witness is read from the
-values the program returns, each private input where it lives.
+The statement is stated on bytes, as the tree's specification is: the relation is about a 32-byte
+leaf, siblings and root. The circuit holds each 32-byte value as its 8 little-endian 32-bit words.
+The public input is the root's words, one per 64-bit public word; lowering pins each public word's
+high 32 bits to zero, so a root has one public input. The private witness is read from the values
+the program returns, each private input where it lives.
 -/
 
 namespace Examples.MerklePath
@@ -30,9 +32,9 @@ The compression region, the layer keys as constants, the leaf, then each layer's
 position bit as private inputs, the root by `merkleRoot`, and the root public. -/
 
 open Transaction in
-/-- The key of layer `l`, as constants. -/
+/-- The key of layer `l`, as constants: the words of the domain key of `node.l`. -/
 def nodeKey (l : Nat) : Vector (Value 32) 8 :=
-  (domainKey (nodeDomain l)).map fun word => Value.constant 32 word.toNat
+  (Blake3.keyWords (domainKey (nodeDomain l))).map fun word => Value.constant 32 word.toNat
 
 /-- The private inputs of one layer: its sibling, then its position bit. -/
 def layerInputs : StatementM (Vector (Value 32) 8 × Value 1) := do
@@ -95,32 +97,39 @@ open Transaction in
 /-- The relation the statement proves: the root above the leaf, at the position its bits give,
 with its path, is `root`. -/
 def Relation (n : Nat) (root : Digest) (w : PathWitness n) : Prop :=
-  merkleRoot w.leaf (posOf w.bits.toList) w.sib.toList = root
+  merkleRoot w.leaf.toList (posOf w.bits.toList) (w.sib.toList.map (·.toList)) = root.toList
 
 /-! ## The reduction
 
-Its public input is the root, word `j` in public word `j`, as the statement's public input
-encoding lays it out. Its private witness is what the program's handles hold. -/
+Its public input is the root's words, word `j` in public word `j`, as the statement's public
+input encoding lays it out. Its private witness is what the program's handles hold. -/
 
 open Transaction in
-/-- The public input of root `root` to system `C`: word `j` in public word `j`. -/
+/-- The 32 bytes of 8 words, little-endian. -/
+def bytesOfWords (ws : Vector Blake3.Word 8) : Digest :=
+  Vector.ofFn fun i => (Blake3.digestBytes ws).getD i 0
+
+open Transaction in
+/-- The public input of root `root` to system `C`: its little-endian word `j` in public word
+`j`. -/
 def encodePublic (C : ChipSystem) (root : Digest) : PublicInput C.publicWords :=
-  encodeWords C root
+  encodeWords C (Blake3.keyWords root.toList)
 
 open Transaction in
-/-- The root public input `pub` states: the low 32 bits of each of the first 8 public words. -/
+/-- The root public input `pub` states: the bytes of the low 32 bits of the first 8 public
+words. -/
 def rootOf (C : ChipSystem) (pub : PublicInput C.publicWords) : Digest :=
-  decodeWords 32 8 C pub
+  bytesOfWords (decodeWords 32 8 C pub)
 
 /-- The private witness that witness `W` of `C`, on public input `pub`, holds: the values of the
 program's handles. -/
 def extract (n : Nat) (C : ChipSystem) (pub : PublicInput C.publicWords)
     (W : R1CS.Witness C.wordLog) : PathWitness n :=
   let value := (built n).eval ⟨vectorBits (statement n) C W, publicBits C pub⟩
-  { leaf := Vector.ofFn fun k => toWord 32 (value (handles n).leaf[k].expr)
+  { leaf := bytesOfWords (Vector.ofFn fun k => toWord 32 (value (handles n).leaf[k].expr))
     bits := Vector.ofFn fun l => value (handles n).path[l].2.expr 0
-    sib  := Vector.ofFn fun l => Vector.ofFn fun k =>
-      toWord 32 (value (handles n).path[l].1[k].expr) }
+    sib  := Vector.ofFn fun l => bytesOfWords (Vector.ofFn fun k =>
+      toWord 32 (value (handles n).path[l].1[k].expr)) }
 
 open Transaction in
 /-- The reduction from the statement to the chip system `C`. Completeness is not covered here,

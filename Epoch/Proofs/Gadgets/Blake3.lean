@@ -576,29 +576,43 @@ def layerStep (node : Vector (BitVec 32) 8)
     (layer : Vector (BitVec 32) 8 × Vector (BitVec 32) 8 × Bool) : Vector (BitVec 32) 8 :=
   if layer.2.2 then keyedNode layer.1 layer.2.1 node else keyedNode layer.1 node layer.2.1
 
+/-- A node's bytes are BLAKE3 `keyed_hash` of its children's bytes, under the key's. -/
+theorem digestBytes_keyedNode (key : List _root_.Blake3.Byte) (left right : Vector (BitVec 32) 8) :
+    _root_.Blake3.digestBytes (keyedNode (_root_.Blake3.keyWords key) left right) =
+      _root_.Blake3.keyedHash key
+        (_root_.Blake3.digestBytes left ++ _root_.Blake3.digestBytes right) := by
+  have hbytes : _root_.Blake3.digestBytes left ++ _root_.Blake3.digestBytes right =
+      (left.toList ++ right.toList).flatMap _root_.Blake3.bytesOfWord := by
+    simp [_root_.Blake3.digestBytes, List.flatMap_append]
+  rw [hbytes, _root_.Blake3.keyedHash_flatMap]
+  simp [keyedNode]
+
 /-- The tree's layers from height `l`, each a key, sibling and bit, hash `x` to the Merkle root
-from there, if each key is its layer's and each bit is its position's. -/
+from there, in bytes, if each key is its layer's and each bit is its position's. -/
 theorem foldl_layers (pos : Nat) :
     ∀ (layers : List (Vector (BitVec 32) 8 × Vector (BitVec 32) 8 × Bool)) (l : Nat)
       (x : Vector (BitVec 32) 8),
       (∀ i (h : i < layers.length),
-        layers[i].1 = Transaction.domainKey (Transaction.nodeDomain (l + i)) ∧
+        layers[i].1 = _root_.Blake3.keyWords
+          (Transaction.domainKey (Transaction.nodeDomain (l + i))) ∧
         layers[i].2.2 = pos.testBit (l + i)) →
-      layers.foldl layerStep x = Transaction.merkleRootFrom l x pos (layers.map (·.2.1))
+      _root_.Blake3.digestBytes (layers.foldl layerStep x) =
+        Transaction.merkleRootFrom l (_root_.Blake3.digestBytes x) pos
+          (layers.map fun layer => _root_.Blake3.digestBytes layer.2.1)
   | [], _, _, _ => rfl
   | (key, sibling, bit) :: rest, l, x, h => by
     obtain ⟨hk, hb⟩ := h 0 (by simp)
     simp only [List.getElem_cons_zero, Nat.add_zero] at hk hb
     subst hk hb
     rw [List.foldl_cons, List.map_cons, Transaction.merkleRootFrom, foldl_layers pos rest (l + 1)]
-    · cases pos.testBit l <;> rfl
+    · cases pos.testBit l <;> simp [layerStep, digestBytes_keyedNode, Transaction.nodeHash]
     · intro i hi
       have := h (i + 1) (by simpa using hi)
       simpa [Nat.add_assoc, Nat.add_comm 1 i] using this
 
-/-- **A Merkle root.** Its words are the transaction statement's Merkle root above the leaf's,
-with the siblings' words as the path, if each layer's key is the domain key of its height and
-each bit is its position's bit of `pos`. -/
+/-- **A Merkle root.** Its bytes are the transaction statement's Merkle root above the leaf's
+bytes, with the siblings' bytes as the path, if each layer's key is the words of the domain key
+of its height and each bit is its position's bit of `pos`. -/
 theorem merkleRoot_spec {n : Nat} {regions : List (Nat × Chip)} (region : Nat)
     (hreg : (region, compressionChip) ∈ regions) (P : Array Nat)
     (keys : Vector (Vector (Value 32) 8) n) (leaf : Vector (Value 32) 8)
@@ -606,10 +620,12 @@ theorem merkleRoot_spec {n : Nat} {regions : List (Nat × Chip)} (region : Nat)
     StatementSpec (Frame regions P) (merkleRoot region keys leaf path)
       (fun _ _ t => Frame regions P t)
       (fun r F e => ∀ pos : Nat, (∀ l (h : l < n),
-          wordsOf F e keys[l] = Transaction.domainKey (Transaction.nodeDomain l) ∧
+          wordsOf F e keys[l] =
+            _root_.Blake3.keyWords (Transaction.domainKey (Transaction.nodeDomain l)) ∧
           pos.testBit l = F.eval e path[l].2.expr 0) →
-        wordsOf F e r = Transaction.merkleRoot (wordsOf F e leaf) pos
-          (path.toList.map fun layer => wordsOf F e layer.1)) := by
+        _root_.Blake3.digestBytes (wordsOf F e r) =
+          Transaction.merkleRoot (_root_.Blake3.digestBytes (wordsOf F e leaf)) pos
+            (path.toList.map fun layer => _root_.Blake3.digestBytes (wordsOf F e layer.1))) := by
   -- Each layer, as words.
   let words (F : StatementBuilder) (e : Assignment)
       (layer : Vector (Value 32) 8 × Vector (Value 32) 8 × Value 1) :=
@@ -622,8 +638,7 @@ theorem merkleRoot_spec {n : Nat} {regions : List (Nat × Chip)} (region : Nat)
     (fun node _ _ => merkleNode_spec region hreg P _ node _ _) leaf) wf hF
     fun r t wf _ hF => ⟨hF, ?_⟩
   intro_facts F e _ _ h pos hlayers
-  rw [h, ← List.foldl_map (f := words F e), Transaction.merkleRoot,
-    foldl_layers pos _ 0]
+  rw [h, ← List.foldl_map (f := words F e), Transaction.merkleRoot, foldl_layers pos _ 0]
   · congr 1
     apply List.ext_getElem (by simp)
     intro l h₁ h₂

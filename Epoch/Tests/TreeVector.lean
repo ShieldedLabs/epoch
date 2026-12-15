@@ -4,9 +4,10 @@ import Epoch.Spec.Transaction.Tree
 # A note commitment tree test vector
 
 The specification's `merkleRoot` against an independent implementation, on one path of depth
-32. The leaf is `BLAKE3("leaf")`, sibling `l` is `BLAKE3("sibling l")`, each as 8 little-endian
-words, and the position is `0x0badcafe`. The root was computed for these inputs by an independent
-implementation of the tree, in Rust, and any implementation can recompute it from them.
+32. The leaf is `BLAKE3("leaf")`, sibling `l` is `BLAKE3("sibling l")`, each written here as its
+8 little-endian words, and the position is `0x0badcafe`. The root was computed for these inputs
+by an independent implementation of the tree, in Rust, and any implementation can recompute it
+from them.
 
 The BLAKE3 vectors test the hash; this tests the tree around it: the domain keys, their names
 per height, the keys' layers, and which side the position's bits put each node on. It is a test
@@ -15,13 +16,15 @@ of the specification, run by compiled evaluation, not a proof.
 
 namespace Transaction.TreeVector
 
-def leaf : Transaction.Digest :=
+open Blake3
+
+def leafWords : Vector Word 8 :=
   #v[0x12ea449f, 0xf90ae2f7, 0xfa0ff934, 0xcaa62aaa, 0x3bea8824, 0x5ba238c2, 0x4c68d1d8, 0x83fd35e9]
 
 /-- The position, 0xbadcafe: its bits put the node on both sides. -/
 def position : Nat := 0xbadcafe
 
-def siblings : Vector Transaction.Digest 32 := #v[
+def siblingWords : Vector (Vector Word 8) 32 := #v[
     #v[0xaf57631c, 0xb2d627ac, 0xf159532e, 0xdf821fab, 0xf3817583, 0x233cab68, 0xd929c3dc, 0xf40b85c1],
     #v[0xa530598f, 0xb9695e2f, 0xad5eff21, 0xba9b8f97, 0xea4faaa4, 0x2641d0f7, 0xb3e77778, 0xe0b2af06],
     #v[0x5b90286a, 0x0284e526, 0x05a30126, 0xf72d400f, 0x7aa080c9, 0xf0d9e26a, 0x92ba9e7c, 0x8bddcb5e],
@@ -55,8 +58,13 @@ def siblings : Vector Transaction.Digest 32 := #v[
     #v[0x580e0b22, 0x6e74bf33, 0xccb1bf11, 0xeb00e673, 0x13bcdb7e, 0x49c3278a, 0xe8eb3024, 0xfdca0487],
     #v[0x3d847629, 0x5de4c7a6, 0xd27c972c, 0x1160de21, 0x6ccd4513, 0xdc3d4dec, 0x5cfc2904, 0xdde1cd80]]
 
-def root : Transaction.Digest :=
+def rootWords : Vector Word 8 :=
   #v[0xc3103699, 0xba57456b, 0x3b896403, 0x37809048, 0x7cb5b301, 0xebdbcef0, 0xeb6fc8cf, 0xdda56bf6]
-#guard merkleRoot leaf position siblings.toList == root
+
+def leaf : List Byte := digestBytes leafWords
+def siblings : List (List Byte) := siblingWords.toList.map digestBytes
+def root : List Byte := digestBytes rootWords
+
+#guard merkleRoot leaf position siblings == root
 
 end Transaction.TreeVector

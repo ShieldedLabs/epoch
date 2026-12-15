@@ -10,8 +10,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
    `Epoch/Spec`: for example, `Spec/Transaction/Tree.lean` defines `merkleRoot`, and
    `Spec/Blake3.lean` defines BLAKE3. The BLAKE3 definition is tested against the published test
    vectors in `Epoch/Tests/Blake3Vectors.lean`, and the tree's `merkleRoot` against an
-   independent implementation in `Epoch/Tests/TreeVector.lean`. The tree hashes words; each of
-   its nodes is BLAKE3 `keyed_hash` of the children's bytes (`Transaction.digestBytes_nodeHash`).
+   independent implementation in `Epoch/Tests/TreeVector.lean`. Specifications are stated on
+   bytes, as the protocol is; what a circuit computes on words is related to them by proved
+   lemmas (`Epoch/Proofs/Spec`).
 2. **Circuit to specification (proved).** The circuit is a statement program in Lean, and the
    `ChipSystem` `C` it lowers to, as defined in `Epoch/R1CS.lean`. The proof has three layers,
    each proved once and reused:
@@ -100,10 +101,12 @@ Lean, which are checked by compiled code, and which do not exist yet.
   built from gates. Placing the Merkle path inside a larger statement is covered: its
   specification holds in every statement its program grows into (`Logic.Spec`). What is
   missing is the transaction's program and its other chips.
-- **The public input layout.** The Merkle path system takes the root as eight 64-bit public
-  words, each holding one 32-bit word in its low half. This is the slice's own layout, not the
-  specification's encoding of the statement's public input as bytes. The system pins the high
-  halves to zero, so each root has one public input.
+- **The public input layout.** The Merkle path system takes the root's 32 bytes as their eight
+  little-endian 32-bit words, each in the low half of a 64-bit public word. This is the slice's
+  own layout, defined from the root's bytes, not the specification's encoding of the
+  transaction's public input. The system pins the high halves to zero, so each root has one
+  public input. The transaction's public input mixes widths, so it needs a round trip like
+  `Statement.encodeWords_decodeWords` for values of several widths.
 - **Statement operations the transaction needs.** The statement builder has only what the
   Merkle path uses: private inputs, calls and public outputs. The transaction also needs public
   inputs, the XOR of values, slices and concatenations of values, and assertions that a value is
@@ -128,8 +131,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
   adding a line to a program adds one step and one name to its proof. Loops use `Logic.foldlM`
   and `Logic.ofFnM`, whose invariant `I i` holds before step `i`, so a loop can add to the
   statement as it goes: a per-Action loop that publishes 16 words takes
-  `I i = Frame regions (P ++ replicate (16 * i) 32)`. A program ending `let x ← m; pure x` is elaborated as `m`, so its proof ends
-  with `Logic.last` on `m`.
+  `I i = Frame regions (P ++ replicate (16 * i) 32)`. A program ending `let x ← m; pure x` is
+  elaborated as `m`, so its proof ends with `Logic.last` on `m`.
 - **Widths are types.** Chip vectors are `Vec w` and statement values are `Value w`; programs
   and proofs never state their widths.
 - **A chip is called through its interface.** Each chip states its `Interface` in segments of
@@ -161,6 +164,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **Public inputs are decoded generically.** A statement whose public values are words of one
   width uses `encodeWords` and `decodeWords`, and `Statement.encodeWords_decodeWords` proves its
   round trip.
+- **Specifications are in bytes.** A specification states its hashes and values on bytes, as the
+  protocol does, and its relation's public and private values are bytes. A circuit's
+  specifications are stated on words, and lemmas in `Epoch/Proofs/Spec` carry them to bytes,
+  once: `Blake3.keyedHash_flatMap` for a keyed hash of whole words, and `digestBytes_keyWords`
+  and `keyWords_digestBytes` for a 32-byte value and its words.
 
 ## Known costs of extending it
 
