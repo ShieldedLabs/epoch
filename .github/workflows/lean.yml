@@ -52,10 +52,12 @@ jobs:
             --allow propext,Classical.choice,Quot.sound \
             --root Epoch --modules-from Epoch
 
-      # Elaborates each module again, timed, and fails if one takes over a minute: no proof
-      # should grow with the size of a circuit, and a proof that evaluates one (an `rfl`,
-      # `decide` or `show` against a chip or a circuit) shows up here. The kernel check of a
-      # chip is the one expected cost, and it grows faster than the chip.
+      # Elaborates each module again, timed, and fails if one takes over 45 s, about four times
+      # the slowest today: no proof should grow with the size of a circuit, and a proof that
+      # evaluates one (an `rfl`, `decide` or `show` against a chip or a circuit) shows up here.
+      # The kernel check of a chip is the one expected cost, and it grows faster than the chip.
+      # Elaborating again doubles the time Lean takes in CI; once that matters, take the times
+      # from the build instead.
       - name: Check each module's time
         run: |
           over=0
@@ -64,8 +66,8 @@ jobs:
             lake env lean "$file" > /dev/null
             seconds=$(( $(date +%s) - start ))
             echo "$seconds s $file"
-            if [ "$seconds" -gt 60 ]; then
-              echo "::error file=$file::took $seconds s, over the 60 s budget"
+            if [ "$seconds" -gt 45 ]; then
+              echo "::error file=$file::took $seconds s, over the 45 s budget"
               over=1
             fi
           done

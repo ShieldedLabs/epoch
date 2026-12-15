@@ -81,7 +81,7 @@ theorem body_spec (n blake3 : Nat) (P : Array Nat) :
     fun root t wf _ hF => ?_
   refine Logic.step (publicOutput_spec _ P (by decide) root) wf hF
     fun ids t wf _ hR => ?_
-  refine Logic.done wf hR ?_
+  refine Logic.done wf ⟨hR.1, hR.2.1⟩ ?_
   intro_facts F e _ _ _ _ hroot hpub pos hpos
   rw [hpub, hroot pos fun l hl => ⟨by simp [wordsOf_nodeKey], hpos l hl⟩]
 

@@ -212,17 +212,18 @@ def bindInput (target : InvocationVector) (value : LinearExpression) : CircuitM 
   modifyGet fun s => s.bindInput target value
 
 /-- Binds the inputs of invocation `invocation` of region `region`, of chip `chip`, to
-`inputs`, in the chip's declaration order: none of them if their number is not the chip's. -/
+`inputs`, in the chip's declaration order: none of them unless their widths are the chip's
+inputs' widths, one for one. -/
 def bindInputs (region invocation : Nat) (chip : Chip) (inputs : List LinearExpression) :
     CircuitM (List InputSource) :=
-  if inputs.length = chip.inputs.length then
+  if inputs.map (·.width) = chip.inputs.map (chip.committedWidth ·.id) then
     (chip.inputs.zip inputs).mapM fun p => bindInput ⟨region, invocation, p.1.id⟩ p.2
   else pure []
 
 /-- The next invocation of region `region`, with `inputs` in its chip's declaration order.
 Returns its outputs, in declaration order. A gadget wraps it with its chip's typed interface,
-`callTyped`. A call with another number of inputs than the chip's binds none of them, so the
-circuit does not lower. -/
+`callTyped`. A call whose inputs' number or widths are not the chip's binds none of them, so
+the circuit does not lower. -/
 def call (region : Nat) (inputs : List LinearExpression) : CircuitM (List LinearExpression) := do
   let r := (← get).regions[region]!
   let invocation := r.invocations

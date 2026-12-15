@@ -32,7 +32,7 @@ Lean, which are checked by compiled code, and which do not exist yet.
      well formed, and that its interface is as calls bind it. The BLAKE3 gadgets' specifications
      (`compress_spec`, `hash_spec`, `merkleNode_spec`, and `merkleRoot_spec`, stated against
      the transaction statement's `merkleRoot`) build on the chip's.
-   - **Statements** (`Epoch/Proofs/Examples`). A circuit's proof composes its program's
+   - **Circuits** (`Epoch/Proofs/Examples`). A circuit's proof composes its program's
      specification from the gadgets', and reads it as the statement's specification.
 
    For the Merkle path, `Examples.MerklePath.sound` is `Reduction.Sound` (`Epoch/R1CS.lean`), for
@@ -172,11 +172,13 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## Known costs of extending it
 
-- **Lowering checks only what soundness needs.** It fails if a private input lives in no call
-  input, and pins the bits of public words above their values. It does not check, for example,
-  that every region is called, that every public bit is placed, or that every public output
-  reads a committed vector; a circuit that gets these wrong is still sound, but may not prove
-  what was meant.
+- **Lowering checks little.** It fails if a private input lives in no call input, and pins the
+  bits of public words above their values, which soundness needs. It also fails if a call's
+  inputs are not its chip's in number and width, which proved circuits never do (`call_spec`
+  requires it) but a circuit not yet proved might, leaving a chip input unconstrained. It does
+  not check, for example, that every region is called, that every public bit is placed, or that
+  every public output reads a committed vector; a circuit that gets these wrong is still sound,
+  but may not prove what was meant.
 - **Positional chip calls.** A call passes and reads its interface's segments by position; for a
   chip of more than a handful of segments, naming them would read better.
 

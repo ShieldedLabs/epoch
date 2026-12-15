@@ -553,7 +553,8 @@ theorem run_publishOne {w : Nat} (value : Value w) (s : CircuitBuilder) :
 theorem publishOne_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Nat} (hw : w ≤ 64)
     (value : Value w) :
     CircuitSpec (Frame regions P) (publishOne value)
-      (fun _ p t => Frame regions (P.push w) t ∧ p.id = P.size)
+      (fun s p t => Frame regions (P.push w) t ∧ p.id = P.size ∧
+        t.privateInputs = s.privateInputs)
       (fun p F e => publicWordOf e p = wordOf F e value) := by
   intro s hs hF
   rw [run_publishOne]
@@ -562,7 +563,7 @@ theorem publishOne_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Nat}
                               (s.publicWidths.size, value.expr) } :=
     ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩, by simp,
       fun _ _ h => h, List.prefix_refl _⟩
-  refine ⟨hs, g, ⟨⟨fun rc hrc => (hF.1 rc hrc).grow g, by simp [hF.2]⟩, by simp [hF.2]⟩,
+  refine ⟨hs, g, ⟨⟨fun rc hrc => (hF.1 rc hrc).grow g, by simp [hF.2]⟩, by simp [hF.2], rfl⟩,
     fun F e hG hH => toWord_congr fun row hrow => ?_⟩
   refine finish_publicOutput F e hH.2 ?_ (by omega) (by rw [value.width_eq]; exact hrow)
   obtain ⟨t, ht⟩ := hG.publicOutputs
@@ -578,13 +579,13 @@ theorem push_append_replicate (P : Array Nat) (n w : Nat) :
 values, after `P`, and each one's word is its value's. -/
 theorem publicOutput_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Nat} (hw : w ≤ 64) :
     ∀ {n} (values : Vector (Value w) n), CircuitSpec (Frame regions P) (publicOutput values)
-      (fun _ ps t => Frame regions (P ++ Array.replicate n w) t ∧
-        ∀ k : Fin n, ps[k].id = P.size + k)
+      (fun s ps t => Frame regions (P ++ Array.replicate n w) t ∧
+        (∀ k : Fin n, ps[k].id = P.size + k) ∧ t.privateInputs = s.privateInputs)
       (fun ps F e => publicWordsOf e ps = wordsOf F e values)
   | 0, values => by
     refine Logic.Spec.intro fun s wf hF => ?_
     simp only [publicOutput, Vector.ofFnM_zero]
-    exact Logic.done wf ⟨by simpa using hF, fun k => k.elim0⟩
+    exact Logic.done wf ⟨by simpa using hF, fun k => k.elim0, rfl⟩
       fun _ _ _ _ => Vector.ext fun k hk => absurd hk (Nat.not_lt_zero _)
   | n + 1, values => by
     have hsplit : publicOutput values = (do
@@ -595,9 +596,10 @@ theorem publicOutput_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Na
     refine Logic.Spec.intro fun s wf hF => ?_
     rw [hsplit]
     refine Logic.step (publicOutput_spec regions P hw values.pop) wf hF
-      fun ps t wf _ ⟨hF, hps⟩ => ?_
-    refine Logic.step (publishOne_spec regions _ hw values[n]) wf hF fun p u wf _ ⟨hF, hp⟩ => ?_
-    refine Logic.done wf ⟨push_append_replicate P n w ▸ hF, fun k => ?_⟩
+      fun ps t wf _ ⟨hF, hps, ht⟩ => ?_
+    refine Logic.step (publishOne_spec regions _ hw values[n]) wf hF
+      fun p u wf _ ⟨hF, hp, hu⟩ => ?_
+    refine Logic.done wf ⟨push_append_replicate P n w ▸ hF, fun k => ?_, hu.trans ht⟩
       fun _ _ _ _ hfirst hlast => ?_
     · refine Fin.lastCases ?_ (fun j => ?_) k
       · simp [hp]
@@ -765,7 +767,10 @@ theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
   dsimp only
   generalize hR0 : s.regions[region]! = R0 at hchip ⊢
   subst hchip
-  rw [bindInputs, ite_eq_left_of_eq_true _ _ (eq_true hlen)]
+  have hwidths : inputs.map (·.width) = R0.chip.inputs.map (R0.chip.committedWidth ·.id) :=
+    List.ext_getElem (by simp [hlen]) fun k h₁ h₂ => by
+      simpa using hw k (by simpa using h₂) (by simpa using h₁)
+  rw [bindInputs, ite_eq_left_of_eq_true _ _ (eq_true hwidths)]
   obtain ⟨qr, qp, qo, qi, qs, qh, qlen, qsrc⟩ :=
     run_bindInputs (fun c => ⟨region, R0.invocations, c⟩) (R0.chip.inputs.zip inputs) s
   generalize hq : ((R0.chip.inputs.zip inputs).mapM fun p =>
