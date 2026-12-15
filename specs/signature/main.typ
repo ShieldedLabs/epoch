@@ -161,7 +161,9 @@ $ sigma = (R, (s_i, fpath_i)_(i=0)^10, (ctr_L, (y^((i))_L)_(i=0)^63, path_L)_(L=
 )
 
 The total is 4,696 bytes. As a byte string,
-$ sigma = R cat s_0 cat fpath_0 cat dots cat s_10 cat fpath_10 cat LE_4(ctr_0) cat y^((0))_0 cat dots cat y^((63))_0 cat path_0 cat LE_4(ctr_1) cat y^((0))_1 cat dots cat y^((63))_1 cat path_1. $
+$ sigma = & R cat s_0 cat fpath_0 cat dots cat s_10 cat fpath_10 \
+  & cat LE_4(ctr_0) cat y^((0))_0 cat dots cat y^((63))_0 cat path_0 \
+  & cat LE_4(ctr_1) cat y^((0))_1 cat dots cat y^((63))_1 cat path_1. $
 An authentication path is its siblings concatenated from height 0 upward (@sec:keygen).
 
 = Verification <sec:verify>

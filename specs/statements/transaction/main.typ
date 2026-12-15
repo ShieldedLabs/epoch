@@ -102,6 +102,8 @@ The signature scheme is specified in @SigSpec, version 0. The statement uses its
   [$Verify(ak, m, sigma)$], [Checked inside the proof (@sec:st-auth). It takes 324 compressions.],
 )
 
+The sizes, the cap and the cost of $Verify$ are those of version 0 of @SigSpec.
+
 A signer MUST meet the signing requirements of @SigSpec[Section 8], including counting its signatures.
 
 == Notes <sec:notes>
@@ -109,7 +111,7 @@ A signer MUST meet the signing requirements of @SigSpec[Section 8], including co
 A note is $(apk, v, rho, rcm)$:
 - $apk$ is the paying key of the recipient's address (@sec:keys).
 - $v$ is the value, an integer in $[0, 2^64)$.
-- $rho in BB^32$ is the nullifier of the note spent in the Action that creates this note.
+- $rho in BB^32$ is the nullifier $nf_i$ published by the Action that created this note, which is the nullifier of the note that Action spends (@sec:st-new). It is fixed when the note is created.
 - $rcm in BB^32$ is the commitment trapdoor. The sender MUST choose it uniformly at random, independently for each note.
 
 A note has a commitment $cm$ (@sec:st-spent, @sec:st-new) and, given its owner's $nk$, a nullifier $nf$ (@sec:st-nullifier).
@@ -246,7 +248,7 @@ This section adds no relation. It states how a prover fills Actions it does not 
 
 - A *dummy spend* has $v^old = 0$, any diversifier $d$, and $rho^old$ and $rcm^old$ that the prover MUST choose uniformly at random and keep secret. By @sec:st-merkle its commitment need not be in the tree, so its $pos$ and $sib$ are unconstrained. Every other relation applies: the spent note's paying key is derived from the transaction's $ivk$, and the dummy spend publishes a nullifier.
 - A *dummy output* has $v^new = 0$, any paying key, and $rcm^new$ chosen as for any note (@sec:notes). Its note-encryption data MUST be indistinguishable from that of any other output.
-- A transaction that spends no note still has a key and a signature. It MAY use the key generated from $sk = mono("0x00")^32$, so that no user key is needed. The resulting constants are
+- A transaction that spends no note still has a key and a signature. It MAY use the key generated from $sk = mono("0x00")^32$, so that no user key is needed. Its $sk$ is public, so its signatures protect nothing and the cap of @sec:sig does not apply to it. The resulting constants are
   $ak = mono("3927cce7b902ab27abef75e86af8e6baf1d920c380c0258ddcf187a740915bf0")$ and
   $nk = mono("1981d45df8dcb112b50b6cdaecf13c833224611d5de1e7df14243d9182d911fa")$, in hexadecimal. Anyone can spend a note whose paying key is derived from this key, so a wallet MUST NOT create such a note with non-zero value.
 
@@ -329,7 +331,7 @@ The intended level is 128 bits against classical attacks. Against quantum attack
   [10], [*Paying key unlinkability.* Paying keys for different diversifiers are unlinkable without $ivk$. Whether whole addresses are unlinkable depends on their transmission keys (@sec:open).], [PRF-type assumption on $Hd("apk")$.],
   [11], [*Signer safety.* A signer following @sec:signer gives up at most the $C - X$ it was shown.], [Properties 2 to 6 and 13; collision resistance of $Hd("cm")$ and of the sighash.],
   [12], [*Signature unforgeability.* Without $sk$, nobody can produce a valid signature under $ak$ on a sighash the signer has not signed, even with $nk$, while the key has signed at most $2^20$ times.], [The assumptions stated in @SigSpec; the key-derivation assumption.],
-  [13], [*Spendability.* A note its recipient accepted can be spent by the holder of its spending key, while the tree has room for the commitments of the spending transaction.], [Properties 4 and 5; completeness of the proof system; the anchor rule of @sec:consensus; a recipient accepting a note only if its paying key is $Hd("apk")(ivk cat d)$ for one of its own $ivk$ and a diversifier $d$ it knows, and the note opens $cm^new_i$ with $rho = nf_i$.],
+  [13], [*Spendability.* A note its recipient accepted can be spent by the holder of its spending key, while that key has signed fewer than $2^20$ times and the tree has room for the commitments of the spending transaction.], [Properties 4 and 5; completeness of the proof system; the anchor rule of @sec:consensus; a recipient accepting a note only if its paying key is $Hd("apk")(ivk cat d)$ for one of its own $ivk$ and a diversifier $d$ it knows, and the note opens $cm^new_i$ with $rho = nf_i$.],
 )
 
 = Status <sec:open>
