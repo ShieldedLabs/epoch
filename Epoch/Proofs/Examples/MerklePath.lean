@@ -71,7 +71,8 @@ theorem body_spec (n blake3 : Nat) (P : Array Nat) :
   unfold body
   refine Logic.step (privateInputs_spec _ 32 8) wf hF fun leaf t wf g ⟨_, _, hp⟩ => ?_
   have hF := hF.grow g hp
-  refine Logic.step (Logic.ofFnM _ fun _ => layerInputs_spec [(blake3, compressionChip)] P) wf hF
+  refine Logic.step (Logic.ofFnM (fun _ => Frame [(blake3, compressionChip)] P)
+    fun _ => layerInputs_spec [(blake3, compressionChip)] P) wf hF
     fun path t wf _ hF => ?_
   refine Logic.step (merkleRoot_spec blake3 (List.mem_singleton_self _) P _ leaf path) wf hF
     fun root t wf _ hF => ?_

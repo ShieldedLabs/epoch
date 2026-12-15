@@ -240,7 +240,7 @@ theorem done {t : BuildState} {b : β} {Γ : List (BuildState → (Nat → Bits)
 theorem ofFnM {n : Nat} {f : Fin n → BuilderM α} {φ : Fin n → α → BuildState → (Nat → Bits) → Prop}
     (h : ∀ i, ChipSpec (f i) (φ i)) :
     ChipSpec (Vector.ofFnM f) (fun r F v => ∀ i, φ i r[i] F v) :=
-  Logic.ofFnM (fun _ => True) h
+  Logic.ofFnM (fun _ _ => True) h
 
 /-- A program run over a list, from an initial result: if each step moves the meaning `μ` of its
 result by `step`, the whole run moves it by `step` over the list. -/
@@ -249,7 +249,8 @@ theorem foldlM {δ : Type} {f : β → γ → BuilderM β}
     (h : ∀ acc x, ChipSpec (f acc x) (fun r F v => μ r F v = step F v (μ acc F v) x)) :
     ∀ (xs : List γ) (init : β),
       ChipSpec (xs.foldlM f init) (fun r F v => μ r F v = xs.foldl (step F v) (μ init F v)) :=
-  fun xs init => Logic.foldlM (fun _ => True) xs μ step (fun acc x _ => h acc x) init
+  fun xs init => Logic.foldlM (fun _ _ => True) xs μ step
+    (fun acc i _ => h acc xs[i]) init
 
 end ChipSpec
 

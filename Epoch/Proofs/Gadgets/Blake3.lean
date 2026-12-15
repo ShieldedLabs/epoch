@@ -481,9 +481,9 @@ theorem hash_spec {regions : List (Nat × Chip)} (region : Nat)
           (BitVec.ofNat 32 (blockFlags index ((length + 63) / 64))))
         (wordsOf F e key)) := by
   unfold hash
-  exact Logic.foldlM (Frame regions P) _
+  exact Logic.foldlM (fun _ => Frame regions P) _
     (fun r F (e : Assignment) => wordsOf F e r) _
-    (fun cv index _ => hashBlock_spec region hreg P message length _ swap cv index) key
+    (fun cv _ _ => hashBlock_spec region hreg P message length _ swap cv _) key
 
 /-- The block of two 8-word halves. -/
 theorem blockValues_halves (x y : Vector (Value 32) 8) (j : Nat) (hj : j < 16) :
@@ -584,10 +584,10 @@ theorem merkleRoot_spec {n : Nat} {regions : List (Nat × Chip)} (region : Nat)
     (wordsOf F e layer.1, wordsOf F e layer.2.1, F.eval e layer.2.2.expr 0)
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold merkleRoot
-  refine Logic.last (Logic.foldlM (Frame regions P) _
+  refine Logic.last (Logic.foldlM (fun _ => Frame regions P) _
     (fun r F (e : Assignment) => wordsOf F e r)
     (fun F e node layer => layerStep node (words F e layer))
-    (fun node layer _ => merkleNode_spec region hreg P layer.1 node layer.2.1 layer.2.2) leaf) wf hF
+    (fun node _ _ => merkleNode_spec region hreg P _ node _ _) leaf) wf hF
     fun r t wf _ hF => ⟨hF, ?_⟩
   intro_facts F e _ _ h pos hlayers
   rw [h, ← List.foldl_map (f := words F e), Transaction.merkleRoot,

@@ -126,7 +126,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
   a chip) per part of the program that has a specification, then `Logic.done` or `Logic.last`. The
   end receives every step's fact in program order (`intro_facts` names them, beta-reduced), so
   adding a line to a program adds one step and one name to its proof. Loops use `Logic.foldlM`
-  and `Logic.ofFnM`. A program ending `let x ← m; pure x` is elaborated as `m`, so its proof ends
+  and `Logic.ofFnM`, whose invariant `I i` holds before step `i`, so a loop can add to the
+  statement as it goes: a per-Action loop that publishes 16 words takes
+  `I i = Frame regions (P ++ replicate (16 * i) 32)`. A program ending `let x ← m; pure x` is elaborated as `m`, so its proof ends
   with `Logic.last` on `m`.
 - **Widths are types.** Chip vectors are `Vec w` and statement values are `Value w`; programs
   and proofs never state their widths.
