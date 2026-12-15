@@ -2,9 +2,9 @@ import Epoch.Arithmetization.Witness
 import Epoch.Proofs.R1CS
 
 /-!
-# Checks of a lowered statement
+# Checks of a lowered circuit
 
-What a check of any statement needs: a monad that collects failures, and `checkWitness`, which
+What a check of any circuit needs: a monad that collects failures, and `checkWitness`, which
 decides with `System.check` that a generated witness satisfies a chip system on a public input.
 
 This program and Lean's compiler are trusted: they run outside the kernel.

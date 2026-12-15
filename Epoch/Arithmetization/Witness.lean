@@ -3,7 +3,7 @@ import Epoch.Arithmetization.Lowering
 /-!
 # Witness generation
 
-A witness for a statement, from the values of its private inputs: each invocation's committed
+A witness for a circuit, from the values of its private inputs: each invocation's committed
 vectors, computed by its chip's witness sources in the order the invocations were made, and
 then placed in the witness words where the layout puts them, as `vectorBits` reads them back.
 
@@ -89,12 +89,12 @@ def vector (vectors : Array (Array (Array UInt64))) (v : InvocationVector) :
   | none => throw s!"invocation vector {v.region}/{v.invocation}/{v.committed} is read before \
       it is computed"
 
-/-- A witness for the statement `s` builds, lowered to `C`, with private input `id` holding
+/-- A witness for the circuit `s` builds, lowered to `C`, with private input `id` holding
 `privates id`: the witness words, and the public values. `C` lists the regions of `s`, in the
 same order, as lowering gives it. -/
-def generate (s : StatementBuilder) (C : R1CS.ChipSystem) (privates : Nat → Option UInt64) :
+def generate (s : CircuitBuilder) (C : R1CS.ChipSystem) (privates : Nat → Option UInt64) :
     Except String (Array UInt64 × Array UInt64) := do
-  if C.regions.size != s.regions.size then throw "the system has other regions than the statement"
+  if C.regions.size != s.regions.size then throw "the system has other regions than the circuit"
   let private? (id : Nat) : Except String UInt64 :=
     match privates id with
     | some x => pure x

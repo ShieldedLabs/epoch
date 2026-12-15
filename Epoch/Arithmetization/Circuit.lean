@@ -1,9 +1,9 @@
 import Epoch.Arithmetization.IR
 
 /-!
-# Statement builder
+# Circuit builder
 
-A statement is calls to regions, each region one chip stamped into invocations, and values are
+A circuit is calls to regions, each region one chip stamped into invocations, and values are
 GF(2)-linear expressions over the regions' committed vectors, the public values and the private
 inputs. Each call input becomes one copy constraint, the input vector XOR its expression, except
 the first input to take a private input whole: the private input lives there, with no
@@ -52,7 +52,7 @@ structure LinearExpression where
 def LinearExpression.whole (width : Nat) (origin : Origin) : LinearExpression :=
   ⟨width, [Placement.whole origin width], 0⟩
 
-/-- A value of the statement, of `w` bits: a linear expression, with its width as the value's
+/-- A value of the circuit, of `w` bits: a linear expression, with its width as the value's
 type, so programs and their proofs need no width facts. -/
 structure Value (w : Nat) where
   expr     : LinearExpression
@@ -167,8 +167,8 @@ structure Region where
 /-- The width of committed vector `id` of `chip`. -/
 def Chip.committedWidth (chip : Chip) (id : Nat) : Nat := chip.committedWidths.getD id 0
 
-/-- The statement built so far. -/
-structure StatementBuilder where
+/-- The circuit built so far. -/
+structure CircuitBuilder where
   regions         : Array Region := #[]
   publicWidths    : Array Nat := #[]
   publicOutputs   : Array (Nat × LinearExpression) := #[]
@@ -176,27 +176,27 @@ structure StatementBuilder where
   privateInputs   : Array (Nat × Option InvocationVector) := #[]
   invocationOrder : Array (Nat × Nat) := #[]
 
-abbrev StatementM := StateM StatementBuilder
+abbrev CircuitM := StateM CircuitBuilder
 
 /-- Adds a region of `chip`. Returns its position. -/
-def addRegion (name : String) (chip : Chip) : StatementM Nat :=
+def addRegion (name : String) (chip : Chip) : CircuitM Nat :=
   modifyGet fun s => (s.regions.size, { s with regions := s.regions.push ⟨name, chip, 0, #[]⟩ })
 
 /-- A private input of `width` bits. -/
-def privateInput (width : Nat) : StatementM (Value width) :=
+def privateInput (width : Nat) : CircuitM (Value width) :=
   modifyGet fun s =>
     (Value.whole width (.privateInput s.privateInputs.size),
      { s with privateInputs := s.privateInputs.push (width, none) })
 
 /-- `n` private inputs of `width` bits. -/
-def privateInputs (n width : Nat) : StatementM (Vector (Value width) n) :=
+def privateInputs (n width : Nat) : CircuitM (Vector (Value width) n) :=
   Vector.ofFnM fun _ => privateInput width
 
 /-- Where one input of a call gets its value: the private input it is, if it is one whole that
 lives nowhere yet, which then lives in `target`; else the expression. -/
-def StatementBuilder.bindInput (s : StatementBuilder) (target : InvocationVector)
+def CircuitBuilder.bindInput (s : CircuitBuilder) (target : InvocationVector)
     (value : LinearExpression) :
-    InputSource × StatementBuilder :=
+    InputSource × CircuitBuilder :=
   match value.asWholePrivate with
   | some id =>
     match s.privateInputs[id]? with
@@ -207,14 +207,14 @@ def StatementBuilder.bindInput (s : StatementBuilder) (target : InvocationVector
     | _ => (.expression value, s)
   | none => (.expression value, s)
 
-/-- Binds one input of a call: see `StatementBuilder.bindInput`. -/
-def bindInput (target : InvocationVector) (value : LinearExpression) : StatementM InputSource :=
+/-- Binds one input of a call: see `CircuitBuilder.bindInput`. -/
+def bindInput (target : InvocationVector) (value : LinearExpression) : CircuitM InputSource :=
   modifyGet fun s => s.bindInput target value
 
 /-- Binds the inputs of invocation `invocation` of region `region`, of chip `chip`, to
 `inputs`, in the chip's declaration order: none of them if their number is not the chip's. -/
 def bindInputs (region invocation : Nat) (chip : Chip) (inputs : List LinearExpression) :
-    StatementM (List InputSource) :=
+    CircuitM (List InputSource) :=
   if inputs.length = chip.inputs.length then
     (chip.inputs.zip inputs).mapM fun p => bindInput ⟨region, invocation, p.1.id⟩ p.2
   else pure []
@@ -222,8 +222,8 @@ def bindInputs (region invocation : Nat) (chip : Chip) (inputs : List LinearExpr
 /-- The next invocation of region `region`, with `inputs` in its chip's declaration order.
 Returns its outputs, in declaration order. A gadget wraps it with its chip's typed interface,
 `callTyped`. A call with another number of inputs than the chip's binds none of them, so the
-statement does not lower. -/
-def call (region : Nat) (inputs : List LinearExpression) : StatementM (List LinearExpression) := do
+circuit does not lower. -/
+def call (region : Nat) (inputs : List LinearExpression) : CircuitM (List LinearExpression) := do
   let r := (← get).regions[region]!
   let invocation := r.invocations
   let target := fun committed => InvocationVector.mk region invocation committed
@@ -273,24 +273,24 @@ def Values.of : (segments : List Segment) → (region inv : Nat) → Values segm
 /-- A call of region `region` through its chip's interface `I`: the outputs are the new
 invocation's output vectors. -/
 def callTyped (region : Nat) (I : Interface) (inputs : Values I.inputs) :
-    StatementM (Values I.outputs) := do
+    CircuitM (Values I.outputs) := do
   let invocation := ((← get).regions[region]!).invocations
   let _ ← call region inputs.exprs
   return Values.of I.outputs region invocation
 
-/-- A public value of `w` bits: its position among the statement's public values. -/
+/-- A public value of `w` bits: its position among the circuit's public values. -/
 structure PublicValue (w : Nat) where
   id : Nat
 
 /-- Makes one value public. Returns its public value, the next. -/
-def publishOne {w : Nat} (value : Value w) : StatementM (PublicValue w) := modifyGet fun s =>
+def publishOne {w : Nat} (value : Value w) : CircuitM (PublicValue w) := modifyGet fun s =>
   (⟨s.publicWidths.size⟩,
    { s with publicWidths := s.publicWidths.push w
             publicOutputs := s.publicOutputs.push (s.publicWidths.size, value.expr) })
 
 /-- Makes each value public, in order. Returns their public values. -/
 def publicOutput {w n : Nat} (values : Vector (Value w) n) :
-    StatementM (Vector (PublicValue w) n) :=
+    CircuitM (Vector (PublicValue w) n) :=
   Vector.ofFnM fun k => publishOne values[k]
 
 /-! ## Finishing -/
@@ -303,9 +303,9 @@ structure CopyConstraint where
   constant  : Nat
   deriving DecidableEq, Repr
 
-/-- A finished statement: its regions, the widths of its public values, and its copy
+/-- A finished circuit: its regions, the widths of its public values, and its copy
 constraints. -/
-structure Statement where
+structure Circuit where
   regions         : Array Region
   publicWidths    : Array Nat
   copyConstraints : List CopyConstraint
@@ -315,11 +315,11 @@ structure Statement where
   inputsBound     : Bool
 
 /-- The invocation vector private input `id` lives in, once a call has taken it whole. -/
-def StatementBuilder.home? (s : StatementBuilder) (id : Nat) : Option InvocationVector :=
+def CircuitBuilder.home? (s : CircuitBuilder) (id : Nat) : Option InvocationVector :=
   s.privateInputs[id]?.bind (·.2)
 
 /-- `origin`, or the invocation vector it lives in if it is a private input. -/
-def StatementBuilder.resolveOrigin (s : StatementBuilder) : Origin → Origin
+def CircuitBuilder.resolveOrigin (s : CircuitBuilder) : Origin → Origin
   | .privateInput id =>
     match s.home? id with
     | some home => .invocation home
@@ -327,17 +327,17 @@ def StatementBuilder.resolveOrigin (s : StatementBuilder) : Origin → Origin
   | origin => origin
 
 /-- `e` with every private input replaced by the invocation vector it lives in. -/
-def StatementBuilder.resolve (s : StatementBuilder) (e : LinearExpression) : LinearExpression :=
+def CircuitBuilder.resolve (s : CircuitBuilder) (e : LinearExpression) : LinearExpression :=
   { e with terms := normalize (e.terms.map fun p => { p with source := s.resolveOrigin p.source }) }
 
-/-- An assignment of bits to a statement: each invocation vector's, and each public value's. -/
+/-- An assignment of bits to a circuit: each invocation vector's, and each public value's. -/
 structure Assignment where
   vec     : InvocationVector → Bits
   pubBits : Nat → Bits
 
-/-- The bits of an origin in the statement `s` builds, under assignment `e`: a private input's
+/-- The bits of an origin in the circuit `s` builds, under assignment `e`: a private input's
 are those of the invocation vector it lives in, or zero if it lives in none. -/
-def StatementBuilder.val (s : StatementBuilder) (e : Assignment) : Origin → Bits
+def CircuitBuilder.val (s : CircuitBuilder) (e : Assignment) : Origin → Bits
   | .invocation v => e.vec v
   | .publicValue id => e.pubBits id
   | .privateInput id =>
@@ -367,8 +367,8 @@ def termsAt {S : Type} (val : S → Bits) (terms : List (Placement S)) (row : Na
 def LinearExpression.eval (val : Origin → Bits) (e : LinearExpression) : Bits :=
   fun row => termsAt val e.terms row ^^ e.constant.testBit row
 
-/-- The value of `x` in the statement `F` finishes as, under assignment `e`. -/
-abbrev StatementBuilder.eval (F : StatementBuilder) (e : Assignment) (x : LinearExpression) :
+/-- The value of `x` in the circuit `F` finishes as, under assignment `e`. -/
+abbrev CircuitBuilder.eval (F : CircuitBuilder) (e : Assignment) (x : LinearExpression) :
     Bits :=
   x.eval (F.val e)
 
@@ -383,14 +383,14 @@ def copyConstraint (terms : List (Placement Origin)) (constant : Nat) : CopyCons
   constant := constant
 
 /-- The copy constraint equating `target`, `width` bits wide, with `e`. -/
-def StatementBuilder.equate (s : StatementBuilder) (e : LinearExpression) (target : Origin)
+def CircuitBuilder.equate (s : CircuitBuilder) (e : LinearExpression) (target : Origin)
     (width : Nat) : CopyConstraint :=
   let e := s.resolve e
   copyConstraint (normalize (e.terms ++ [Placement.whole target width])) e.constant
 
 /-- The copy constraints of invocation `invocation` of region `region`: one per input fed by
 an expression, in declaration order. -/
-def StatementBuilder.callConstraints (s : StatementBuilder) (region invocation : Nat) :
+def CircuitBuilder.callConstraints (s : CircuitBuilder) (region invocation : Nat) :
     List CopyConstraint :=
   let r := s.regions[region]!
   r.chip.inputs.zipIdx.filterMap fun (named, i) =>
@@ -400,8 +400,8 @@ def StatementBuilder.callConstraints (s : StatementBuilder) (region invocation :
         (r.chip.committedWidth named.id))
     | _ => none
 
-/-- The statement: each call's copy constraints in call order, then each public output's. -/
-def StatementBuilder.finish (s : StatementBuilder) : Statement where
+/-- The circuit: each call's copy constraints in call order, then each public output's. -/
+def CircuitBuilder.finish (s : CircuitBuilder) : Circuit where
   regions := s.regions
   publicWidths := s.publicWidths
   privatesHomed := s.privateInputs.all (·.2.isSome)

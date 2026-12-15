@@ -1,10 +1,10 @@
-import Epoch.Arithmetization.Statement
+import Epoch.Arithmetization.Circuit
 import Epoch.Proofs.Arithmetization.Program
 import Epoch.Proofs.Arithmetization.Addition
 import Epoch.Proofs.Lists
 
 /-!
-# What a statement's copy constraints mean
+# What a circuit's copy constraints mean
 
 A copy constraint holds when, on each of its 64 rows, the XOR of its committed placements is its
 constant XOR its public placements. This file shows that `normalize` keeps the XOR a list of
@@ -12,8 +12,8 @@ placements makes, bit by bit, and so that the copy constraints `finish` writes s
 builder meant: each call input fed by an expression equals the expression, and each public
 output equals its value, with every private input read where it lives.
 
-It then gives statement programs specifications in the program logic of
-`Epoch/Proofs/Arithmetization/Program.lean`, which chip programs share (`StatementSpec` is its
+It then gives circuit programs specifications in the program logic of
+`Epoch/Proofs/Arithmetization/Program.lean`, which chip programs share (`CircuitSpec` is its
 instance), and each operation its specification. `callTyped_spec` is a call through its chip's
 interface: a chip's proof checks the interface once, in the kernel, and every call to it then
 gets, segment by segment, that its input vectors are the values passed, and its outputs.
@@ -263,21 +263,21 @@ theorem termsAt_copyConstraint (vec : InvocationVector → Bits) (pubBits : Nat 
       simp [Placement.bitAt, groundVal]
 
 /-- Reading a private input where it lives keeps its bits. -/
-theorem groundVal_resolveOrigin (s : StatementBuilder) (e : Assignment) (origin : Origin) :
+theorem groundVal_resolveOrigin (s : CircuitBuilder) (e : Assignment) (origin : Origin) :
     groundVal e.vec e.pubBits (s.resolveOrigin origin) = s.val e origin := by
   cases origin with
   | invocation v => rfl
   | publicValue id => rfl
   | privateInput id =>
-    simp only [StatementBuilder.resolveOrigin, StatementBuilder.val]
+    simp only [CircuitBuilder.resolveOrigin, CircuitBuilder.val]
     cases s.home? id <;> rfl
 
 /-- Reading each private input where it lives keeps an expression's terms' value. -/
-theorem termsAt_resolve (s : StatementBuilder) (e : Assignment) (x : LinearExpression)
+theorem termsAt_resolve (s : CircuitBuilder) (e : Assignment) (x : LinearExpression)
     (row : Nat) :
     termsAt (groundVal e.vec e.pubBits) (s.resolve x).terms row =
       termsAt (s.val e) x.terms row := by
-  simp only [StatementBuilder.resolve]
+  simp only [CircuitBuilder.resolve]
   rw [termsAt_normalize]
   induction x.terms with
   | nil => rfl
@@ -292,26 +292,26 @@ theorem bitAt_whole {S : Type} (val : S → Bits) (source : S) (width row : Nat)
 
 /-- The copy constraint equating `target` with `x` makes them equal, below the width and the
 64 rows. -/
-theorem equate_holds (s : StatementBuilder) (e : Assignment) (x : LinearExpression)
+theorem equate_holds (s : CircuitBuilder) (e : Assignment) (x : LinearExpression)
     (target : Origin) (width : Nat) (h : (s.equate x target width).Holds e.vec e.pubBits)
     {row : Nat} (h64 : row < 64) (hw : row < width) :
     groundVal e.vec e.pubBits target row = x.eval (s.val e) row := by
   have hrow := h row h64
-  simp only [StatementBuilder.equate] at hrow
+  simp only [CircuitBuilder.equate] at hrow
   have hsplit := termsAt_copyConstraint e.vec e.pubBits
     (normalize ((s.resolve x).terms ++ [Placement.whole target width])) (s.resolve x).constant row
   rw [termsAt_normalize, termsAt_append, termsAt_resolve, termsAt_cons, termsAt_nil, bitAt_whole,
     hrow] at hsplit
-  simp only [copyConstraint, StatementBuilder.resolve, hw, decide_true, Bool.true_and,
+  simp only [copyConstraint, CircuitBuilder.resolve, hw, decide_true, Bool.true_and,
     Bool.xor_false, Bool.xor_assoc, Bool.xor_self] at hsplit
   simp only [LinearExpression.eval, ← hsplit]
   cases termsAt (s.val e) x.terms row <;> simp
 
 /-! ## What `finish` says -/
 
-/-- If the finished statement's copy constraints hold, each call input fed by an expression
+/-- If the finished circuit's copy constraints hold, each call input fed by an expression
 equals it, below its width. -/
-theorem finish_call (s : StatementBuilder) (e : Assignment)
+theorem finish_call (s : CircuitBuilder) (e : Assignment)
     (h : ∀ c ∈ s.finish.copyConstraints, c.Holds e.vec e.pubBits)
     {region invocation : Nat} (hmem : (region, invocation) ∈ s.invocationOrder.toList)
     {named : NamedVector} {i : Nat} (hni : (named, i) ∈ (s.regions[region]!).chip.inputs.zipIdx)
@@ -321,40 +321,40 @@ theorem finish_call (s : StatementBuilder) (e : Assignment)
     {row : Nat} (h64 : row < 64) (hw : row < (s.regions[region]!).chip.committedWidth named.id) :
     e.vec ⟨region, invocation, named.id⟩ row = x.eval (s.val e) row := by
   refine equate_holds s e x (.invocation ⟨region, invocation, named.id⟩) _ (h _ ?_) h64 hw
-  simp only [StatementBuilder.finish]
+  simp only [CircuitBuilder.finish]
   refine List.mem_append_left _ (List.mem_flatMap.mpr ⟨(region, invocation), hmem, ?_⟩)
-  simp only [StatementBuilder.callConstraints]
+  simp only [CircuitBuilder.callConstraints]
   exact List.mem_filterMap.mpr ⟨(named, i), hni, by simp [hsrc]⟩
 
-/-- If the finished statement's copy constraints hold, each public output equals its value,
+/-- If the finished circuit's copy constraints hold, each public output equals its value,
 below its width. -/
-theorem finish_publicOutput (s : StatementBuilder) (e : Assignment)
+theorem finish_publicOutput (s : CircuitBuilder) (e : Assignment)
     (h : ∀ c ∈ s.finish.copyConstraints, c.Holds e.vec e.pubBits)
     {id : Nat} {x : LinearExpression} (hmem : (id, x) ∈ s.publicOutputs.toList)
     {row : Nat} (h64 : row < 64) (hw : row < x.width) :
     e.pubBits id row = x.eval (s.val e) row := by
   refine equate_holds s e x (.publicValue id) _ (h _ ?_) h64 hw
-  simp only [StatementBuilder.finish]
+  simp only [CircuitBuilder.finish]
   exact List.mem_append_right _ (List.mem_map.mpr ⟨(id, x), hmem, rfl⟩)
 
-/-! ## Statement states -/
+/-! ## Circuit states -/
 
 
 /-- Each region of `s` holds one input source per input of each invocation. -/
-def StatementBuilder.WF (s : StatementBuilder) : Prop :=
+def CircuitBuilder.WF (s : CircuitBuilder) : Prop :=
   ∀ r < s.regions.size, (s.regions[r]!).inputSources.size =
     (s.regions[r]!).invocations * (s.regions[r]!).chip.inputs.length
 
-/-- The statement `F` finishes as holds under assignment `e`: every invocation's chip
+/-- The circuit `F` finishes as holds under assignment `e`: every invocation's chip
 constraints, and every copy constraint. -/
-def StatementBuilder.Holds (F : StatementBuilder) (e : Assignment) : Prop :=
+def CircuitBuilder.Holds (F : CircuitBuilder) (e : Assignment) : Prop :=
   (∀ r inv, r < F.regions.size → inv < (F.regions[r]!).invocations →
     (F.regions[r]!).chip.Holds fun id => e.vec ⟨r, inv, id⟩) ∧
   ∀ c ∈ F.finish.copyConstraints, c.Holds e.vec e.pubBits
 
 /-- `t` extends `s`: it keeps each region's chip, invocations and input sources, each public
 output, each private input's home, and the call order, adding only after them. -/
-structure StatementBuilder.Grows (s t : StatementBuilder) : Prop where
+structure CircuitBuilder.Grows (s t : CircuitBuilder) : Prop where
   regions : s.regions.size ≤ t.regions.size
   region : ∀ r < s.regions.size, (t.regions[r]!).chip = (s.regions[r]!).chip ∧
     (s.regions[r]!).invocations ≤ (t.regions[r]!).invocations ∧
@@ -363,11 +363,11 @@ structure StatementBuilder.Grows (s t : StatementBuilder) : Prop where
   homes : ∀ id home, s.home? id = some home → t.home? id = some home
   invocationOrder : s.invocationOrder.toList <+: t.invocationOrder.toList
 
-theorem StatementBuilder.Grows.refl (s : StatementBuilder) : s.Grows s :=
+theorem CircuitBuilder.Grows.refl (s : CircuitBuilder) : s.Grows s :=
   ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩, List.prefix_refl _,
     fun _ _ h => h, List.prefix_refl _⟩
 
-theorem StatementBuilder.Grows.trans {s t u : StatementBuilder} (h₁ : s.Grows t) (h₂ : t.Grows u) :
+theorem CircuitBuilder.Grows.trans {s t u : CircuitBuilder} (h₁ : s.Grows t) (h₂ : t.Grows u) :
     s.Grows u := by
   refine ⟨Nat.le_trans h₁.regions h₂.regions, fun r hr => ?_,
     h₁.publicOutputs.trans h₂.publicOutputs,
@@ -378,45 +378,45 @@ theorem StatementBuilder.Grows.trans {s t u : StatementBuilder} (h₁ : s.Grows 
   exact ⟨c₂.trans c₁, Nat.le_trans i₁ i₂, p₁.trans p₂⟩
 
 /-- Region `region` of `s` exists and has chip `chip`. -/
-def StatementBuilder.HasRegion (region : Nat) (chip : Chip) (s : StatementBuilder) : Prop :=
+def CircuitBuilder.HasRegion (region : Nat) (chip : Chip) (s : CircuitBuilder) : Prop :=
   region < s.regions.size ∧ (s.regions[region]!).chip = chip
 
-theorem StatementBuilder.HasRegion.grow {region : Nat} {chip : Chip} {s t : StatementBuilder}
+theorem CircuitBuilder.HasRegion.grow {region : Nat} {chip : Chip} {s t : CircuitBuilder}
     (h : s.HasRegion region chip) (hG : s.Grows t) : t.HasRegion region chip :=
   ⟨Nat.lt_of_lt_of_le h.1 hG.regions, (hG.region region h.1).1.trans h.2⟩
 
-/-- What gadgets need of a statement and keep: each region of `regions` exists with its chip,
+/-- What gadgets need of a circuit and keep: each region of `regions` exists with its chip,
 and the public values have widths `P`. Each gadget asks only that its own region is listed, so
 gadgets of different chips share one frame. -/
-def Frame (regions : List (Nat × Chip)) (P : Array Nat) (s : StatementBuilder) : Prop :=
+def Frame (regions : List (Nat × Chip)) (P : Array Nat) (s : CircuitBuilder) : Prop :=
   (∀ rc ∈ regions, s.HasRegion rc.1 rc.2) ∧ s.publicWidths = P
 
 /-- The frame holds in a state that grows from one where it holds, with the same public values. -/
-theorem Frame.grow {regions : List (Nat × Chip)} {P : Array Nat} {s t : StatementBuilder}
+theorem Frame.grow {regions : List (Nat × Chip)} {P : Array Nat} {s t : CircuitBuilder}
     (h : Frame regions P s) (g : s.Grows t) (hp : t.publicWidths = s.publicWidths) :
     Frame regions P t :=
   ⟨fun rc hrc => (h.1 rc hrc).grow g, hp.trans h.2⟩
 
 /-! ## Values as words -/
 
-/-- The `w`-bit word a value holds, in a finished statement. -/
-abbrev wordOf {w : Nat} (F : StatementBuilder) (e : Assignment) (v : Value w) : BitVec w :=
+/-- The `w`-bit word a value holds, in a finished circuit. -/
+abbrev wordOf {w : Nat} (F : CircuitBuilder) (e : Assignment) (v : Value w) : BitVec w :=
   toWord w (F.eval e v.expr)
 
 /-- The words of a vector of values. -/
-abbrev wordsOf {w n : Nat} (F : StatementBuilder) (e : Assignment) (v : Vector (Value w) n) :
+abbrev wordsOf {w n : Nat} (F : CircuitBuilder) (e : Assignment) (v : Vector (Value w) n) :
     Vector (BitVec w) n :=
   Vector.ofFn fun k => wordOf F e v[k]
 
-theorem eval_whole (F : StatementBuilder) (e : Assignment) (w : Nat) (o : Origin) {row : Nat}
+theorem eval_whole (F : CircuitBuilder) (e : Assignment) (w : Nat) (o : Origin) {row : Nat}
     (h : row < w) : F.eval e (.whole w o) row = F.val e o row := by
   simp [LinearExpression.eval, LinearExpression.whole, bitAt_whole, h]
 
-theorem eval_constant (F : StatementBuilder) (e : Assignment) (w n row : Nat) :
+theorem eval_constant (F : CircuitBuilder) (e : Assignment) (w n row : Nat) :
     F.eval e (Value.constant w n).expr row = (decide (row < w) && n.testBit row) := by
   simp [LinearExpression.eval, Value.constant, Nat.testBit_mod_two_pow]
 
-theorem wordOf_constant (F : StatementBuilder) (e : Assignment) (w n : Nat) :
+theorem wordOf_constant (F : CircuitBuilder) (e : Assignment) (w n : Nat) :
     wordOf F e (Value.constant w n) = BitVec.ofNat w n := by
   apply BitVec.eq_of_getLsbD_eq; intro i hi
   rw [BitVec.getLsbD_ofNat]
@@ -424,25 +424,25 @@ theorem wordOf_constant (F : StatementBuilder) (e : Assignment) (w n : Nat) :
 
 /-! ## Specifications -/
 
-/-- The statement builder's states, as specifications see them, with assignments of bits. -/
-def statementLogic : Logic StatementBuilder Assignment where
-  WF    := StatementBuilder.WF
-  Grows := StatementBuilder.Grows
-  refl  := StatementBuilder.Grows.refl
-  trans := StatementBuilder.Grows.trans
-  Holds := StatementBuilder.Holds
+/-- The circuit builder's states, as specifications see them, with assignments of bits. -/
+def circuitLogic : Logic CircuitBuilder Assignment where
+  WF    := CircuitBuilder.WF
+  Grows := CircuitBuilder.Grows
+  refl  := CircuitBuilder.Grows.refl
+  trans := CircuitBuilder.Grows.trans
+  Holds := CircuitBuilder.Holds
 
-/-- A specification of statement program `prog` (see `Logic.Spec`). -/
-abbrev StatementSpec {α : Type} (pre : StatementBuilder → Prop) (prog : StatementM α)
-    (R : StatementBuilder → α → StatementBuilder → Prop)
-    (φ : α → StatementBuilder → Assignment → Prop) : Prop :=
-  statementLogic.Spec pre prog R φ
+/-- A specification of circuit program `prog` (see `Logic.Spec`). -/
+abbrev CircuitSpec {α : Type} (pre : CircuitBuilder → Prop) (prog : CircuitM α)
+    (R : CircuitBuilder → α → CircuitBuilder → Prop)
+    (φ : α → CircuitBuilder → Assignment → Prop) : Prop :=
+  circuitLogic.Spec pre prog R φ
 
-theorem run_mapM_nil {α β : Type} (f : α → StatementM β) (s : StatementBuilder) :
+theorem run_mapM_nil {α β : Type} (f : α → CircuitM β) (s : CircuitBuilder) :
     (([] : List α).mapM f).run s = ([], s) := rfl
 
-theorem run_mapM_cons {α β : Type} (f : α → StatementM β) (a : α) (l : List α)
-    (s : StatementBuilder) :
+theorem run_mapM_cons {α β : Type} (f : α → CircuitM β) (a : α) (l : List α)
+    (s : CircuitBuilder) :
     ((a :: l).mapM f).run s =
       (((f a).run s).1 :: ((l.mapM f).run ((f a).run s).2).1,
        ((l.mapM f).run ((f a).run s).2).2) := by
@@ -450,25 +450,25 @@ theorem run_mapM_cons {α β : Type} (f : α → StatementM β) (a : α) (l : Li
 
 /-! ## Operations -/
 
-theorem home?_push (s : StatementBuilder) (x : Nat × Option InvocationVector) {id : Nat}
+theorem home?_push (s : CircuitBuilder) (x : Nat × Option InvocationVector) {id : Nat}
     {home : InvocationVector} (h : s.home? id = some home) :
-    ({ s with privateInputs := s.privateInputs.push x } : StatementBuilder).home? id =
+    ({ s with privateInputs := s.privateInputs.push x } : CircuitBuilder).home? id =
       some home := by
-  simp only [StatementBuilder.home?] at h ⊢
+  simp only [CircuitBuilder.home?] at h ⊢
   have hlt : id < s.privateInputs.size := by
     cases hget : s.privateInputs[id]? with
     | none => simp [hget] at h
     | some _ => exact (Array.getElem?_eq_some_iff.mp hget).1
   simp [Array.getElem?_push, show ¬ id = s.privateInputs.size by omega, h]
 
-theorem run_privateInput (w : Nat) (s : StatementBuilder) :
+theorem run_privateInput (w : Nat) (s : CircuitBuilder) :
     (privateInput w).run s =
       (Value.whole w (.privateInput s.privateInputs.size),
        { s with privateInputs := s.privateInputs.push (w, none) }) := rfl
 
 /-- A private input is the whole of the next private input, and keeps the frame. -/
 theorem privateInput_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : Nat) :
-    StatementSpec (Frame regions P) (privateInput w)
+    CircuitSpec (Frame regions P) (privateInput w)
       (fun s v t => Frame regions P t ∧ v = .whole w (.privateInput s.privateInputs.size) ∧
         t.privateInputs.size = s.privateInputs.size + 1)
       (fun _ _ _ => True) := by
@@ -481,7 +481,7 @@ theorem privateInput_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : Na
 
 /-- `n` private inputs are the wholes of the next `n`, and keep the frame. -/
 theorem privateInputs_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : Nat) :
-    ∀ n, StatementSpec (Frame regions P) (privateInputs n w)
+    ∀ n, CircuitSpec (Frame regions P) (privateInputs n w)
       (fun s v t => Frame regions P t ∧
         (∀ i : Fin n, v[i] = .whole w (.privateInput (s.privateInputs.size + i))) ∧
         t.privateInputs.size = s.privateInputs.size + n)
@@ -489,7 +489,7 @@ theorem privateInputs_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : N
   | 0 => by
     intro s hs hF
     simp only [privateInputs, Vector.ofFnM_zero]
-    exact ⟨hs, StatementBuilder.Grows.refl s, ⟨hF, fun i => i.elim0, rfl⟩,
+    exact ⟨hs, CircuitBuilder.Grows.refl s, ⟨hF, fun i => i.elim0, rfl⟩,
       fun _ _ _ _ => trivial⟩
   | n + 1 => by
     have hsplit : privateInputs (n + 1) w = (do
@@ -508,13 +508,13 @@ theorem privateInputs_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : N
       simp only [Fin.getElem_fin, Fin.val_castSucc] at this ⊢
       rw [Vector.getElem_push_lt j.isLt]; exact this
 
-theorem run_addRegion (name : String) (chip : Chip) (s : StatementBuilder) :
+theorem run_addRegion (name : String) (chip : Chip) (s : CircuitBuilder) :
     (addRegion name chip).run s =
       (s.regions.size, { s with regions := s.regions.push ⟨name, chip, 0, #[]⟩ }) := rfl
 
 /-- A new region is the next region, with chip `chip`. -/
-theorem addRegion_spec (pre : StatementBuilder → Prop) (name : String) (chip : Chip) :
-    StatementSpec pre (addRegion name chip)
+theorem addRegion_spec (pre : CircuitBuilder → Prop) (name : String) (chip : Chip) :
+    CircuitSpec pre (addRegion name chip)
       (fun s r t => r = s.regions.size ∧ t.HasRegion r chip ∧
         t.privateInputs = s.privateInputs ∧ t.publicWidths = s.publicWidths)
       (fun _ _ _ => True) := by
@@ -543,7 +543,7 @@ abbrev publicWordsOf {w n : Nat} (e : Assignment) (ps : Vector (PublicValue w) n
     Vector (BitVec w) n :=
   Vector.ofFn fun k => publicWordOf e ps[k]
 
-theorem run_publishOne {w : Nat} (value : Value w) (s : StatementBuilder) :
+theorem run_publishOne {w : Nat} (value : Value w) (s : CircuitBuilder) :
     (publishOne value).run s =
       (⟨s.publicWidths.size⟩,
        { s with publicWidths := s.publicWidths.push w
@@ -552,7 +552,7 @@ theorem run_publishOne {w : Nat} (value : Value w) (s : StatementBuilder) :
 /-- One public output is the next public value, after `P`, and its word is its value's. -/
 theorem publishOne_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Nat} (hw : w ≤ 64)
     (value : Value w) :
-    StatementSpec (Frame regions P) (publishOne value)
+    CircuitSpec (Frame regions P) (publishOne value)
       (fun _ p t => Frame regions (P.push w) t ∧ p.id = P.size)
       (fun p F e => publicWordOf e p = wordOf F e value) := by
   intro s hs hF
@@ -577,7 +577,7 @@ theorem push_append_replicate (P : Array Nat) (n w : Nat) :
 /-- **Public outputs.** Making `n` values of `w` bits public: they are the next `n` public
 values, after `P`, and each one's word is its value's. -/
 theorem publicOutput_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Nat} (hw : w ≤ 64) :
-    ∀ {n} (values : Vector (Value w) n), StatementSpec (Frame regions P) (publicOutput values)
+    ∀ {n} (values : Vector (Value w) n), CircuitSpec (Frame regions P) (publicOutput values)
       (fun _ ps t => Frame regions (P ++ Array.replicate n w) t ∧
         ∀ k : Fin n, ps[k].id = P.size + k)
       (fun ps F e => publicWordsOf e ps = wordsOf F e values)
@@ -635,11 +635,11 @@ theorem eq_whole_of_asWholePrivate {e : LinearExpression} {id : Nat}
 and the input's source is either its expression or the private input it is, which now lives in
 `target`. -/
 theorem run_bindInput (target : InvocationVector) (value : LinearExpression)
-    (s : StatementBuilder) :
+    (s : CircuitBuilder) :
     (bindInput target value).run s = s.bindInput target value := rfl
 
 theorem bindInput_spec (target : InvocationVector) (value : LinearExpression)
-    (s : StatementBuilder) :
+    (s : CircuitBuilder) :
     let r := s.bindInput target value
     r.2.regions = s.regions ∧ r.2.publicWidths = s.publicWidths ∧
       r.2.publicOutputs = s.publicOutputs ∧ r.2.invocationOrder = s.invocationOrder ∧
@@ -647,7 +647,7 @@ theorem bindInput_spec (target : InvocationVector) (value : LinearExpression)
       (∀ id home, s.home? id = some home → r.2.home? id = some home) ∧
       (r.1 = .expression value ∨ ∃ id, r.1 = .privateInput id ∧
         value = .whole value.width (.privateInput id) ∧ r.2.home? id = some target) := by
-  simp only [StatementBuilder.bindInput]
+  simp only [CircuitBuilder.bindInput]
   cases hw : value.asWholePrivate with
   | none => exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, .inl rfl⟩
   | some id =>
@@ -664,23 +664,23 @@ theorem bindInput_spec (target : InvocationVector) (value : LinearExpression)
         · have hlt : id < s.privateInputs.size := (Array.getElem?_eq_some_iff.mp hp).1
           refine ⟨rfl, rfl, rfl, rfl, by simp, fun id' home' h' => ?_, .inr ⟨id, rfl,
             eq_whole_of_asWholePrivate hw, ?_⟩⟩
-          · simp only [StatementBuilder.home?] at h' ⊢
+          · simp only [CircuitBuilder.home?] at h' ⊢
             by_cases hid : id' = id
             · subst hid; simp [hp] at h'
             · simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne
                 (Ne.symm hid)]
               exact h'
-          · simp [StatementBuilder.home?, Array.getElem?_setIfInBounds_self_of_lt hlt]
+          · simp [CircuitBuilder.home?, Array.getElem?_setIfInBounds_self_of_lt hlt]
         · exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, .inl rfl⟩
 
 /-- A source for input `value` with target `target`: its expression, or the private input it is,
 living in `target` in `s`. -/
-def SourceOf (s : StatementBuilder) (target : InvocationVector) (value : LinearExpression)
+def SourceOf (s : CircuitBuilder) (target : InvocationVector) (value : LinearExpression)
     (src : InputSource) : Prop :=
   src = .expression value ∨ ∃ id, src = .privateInput id ∧
     value = .whole value.width (.privateInput id) ∧ s.home? id = some target
 
-theorem SourceOf.grow {s t : StatementBuilder}
+theorem SourceOf.grow {s t : CircuitBuilder}
     (h : ∀ id home, s.home? id = some home → t.home? id = some home) {target : InvocationVector}
     {value : LinearExpression} {src : InputSource} (hs : SourceOf s target value src) :
     SourceOf t target value src := by
@@ -690,7 +690,7 @@ theorem SourceOf.grow {s t : StatementBuilder}
 
 /-- What binding a call's inputs does. -/
 theorem run_bindInputs (target : Nat → InvocationVector) :
-    ∀ (pairs : List (NamedVector × LinearExpression)) (s : StatementBuilder),
+    ∀ (pairs : List (NamedVector × LinearExpression)) (s : CircuitBuilder),
       let r := (pairs.mapM fun (p : NamedVector × LinearExpression) =>
         bindInput (target p.1.id) p.2).run s
       r.2.regions = s.regions ∧ r.2.publicWidths = s.publicWidths ∧
@@ -718,7 +718,7 @@ theorem run_bindInputs (target : Nat → InvocationVector) :
       simp only [List.getElem_cons_succ]
       exact srcs k (by simpa using hk₁) (by simpa using hk₂)
 
-theorem run_call (region : Nat) (inputs : List LinearExpression) (s : StatementBuilder) :
+theorem run_call (region : Nat) (inputs : List LinearExpression) (s : CircuitBuilder) :
     (call region inputs).run s =
       let r := s.regions[region]!
       let q := (bindInputs region r.invocations r.chip inputs).run s
@@ -740,14 +740,14 @@ theorem getElem!_modify {α : Type} [Inhabited α] (xs : Array α) (i j : Nat) (
 
 /-- **A call.** Run from a state whose region `region` has chip `chip`, with one input of the
 chip's width per chip input: the result is the outputs of a new invocation of the region, whose
-chip constraints hold and whose inputs equal the values passed, in every statement it grows
+chip constraints hold and whose inputs equal the values passed, in every circuit it grows
 into. -/
-theorem call_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
+theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
     (inputs : List LinearExpression) (hpre : ∀ s, pre s → s.HasRegion region chip)
     (hlen : inputs.length = chip.inputs.length)
     (hw : ∀ k (h₁ : k < chip.inputs.length) (h₂ : k < inputs.length),
       inputs[k].width = chip.committedWidth chip.inputs[k].id) :
-    StatementSpec pre (call region inputs)
+    CircuitSpec pre (call region inputs)
       (fun s outs t => t.publicWidths = s.publicWidths ∧
         t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size ∧
         outs = chip.outputs.map (fun o => LinearExpression.whole (chip.committedWidth o.id)
@@ -818,7 +818,7 @@ theorem call_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
       have hk : k < (R0.chip.inputs.zip inputs).length := by rw [hzip]; exact h₁
       have hsrc := qsrc k (by rw [qlen]; exact hk) hk
       simp only [List.getElem_zip] at hsrc
-      -- The source, in the statement the call grows into.
+      -- The source, in the circuit the call grows into.
       have hsrcF := SourceOf.grow (t := F) (fun id home h => hG.homes id home h) hsrc
       rcases hsrcF with hexp | ⟨id, -, hwhole, hhome⟩
       · -- An expression: its copy constraint makes the input equal it.
@@ -841,10 +841,10 @@ theorem call_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
         · rw [hc]; exact hidx
       · -- A private input living here: its value is this input's.
         rw [hwhole]
-        simp only [StatementBuilder.eval, LinearExpression.eval, LinearExpression.whole,
+        simp only [CircuitBuilder.eval, LinearExpression.eval, LinearExpression.whole,
           termsAt_cons, termsAt_nil, bitAt_whole, Nat.zero_testBit, Bool.xor_false]
         have hrw : row < inputs[k].width := by rw [hw k h₁ h₂]; exact hrow
-        simp only [hrw, decide_true, Bool.true_and, StatementBuilder.val, hhome]
+        simp only [hrw, decide_true, Bool.true_and, CircuitBuilder.val, hhome]
 
 /-! ## Calls through a chip's interface -/
 
@@ -861,13 +861,13 @@ instance (I : Interface) (chip : Chip) : Decidable (I.Of chip) := by
   unfold Interface.Of; infer_instance
 
 /-- Vector `id` of invocation `inv` of region `region` equals `x` below width `w`, in `F`. -/
-def InputIs (F : StatementBuilder) (e : Assignment) (region inv w id : Nat)
+def InputIs (F : CircuitBuilder) (e : Assignment) (region inv w id : Nat)
     (x : LinearExpression) : Prop :=
   ∀ row < w, row < 64 → e.vec ⟨region, inv, id⟩ row = F.eval e x row
 
 /-- The input vectors of invocation `inv` of region `region` equal the values passed for
 `segments`, segment by segment. -/
-def InputsAre (F : StatementBuilder) (e : Assignment) (region inv : Nat) :
+def InputsAre (F : CircuitBuilder) (e : Assignment) (region inv : Nat) :
     (segments : List Segment) → Values segments → Prop
   | [], () => True
   | g :: _, (xs, rest) =>
@@ -890,7 +890,7 @@ theorem widths_exprs : ∀ {segments : List Segment} (inputs : Values segments),
 
 /-- Values related element by element to segments' vectors, flattened, are related segment by
 segment. -/
-theorem inputsAre_of_flatten (F : StatementBuilder) (e : Assignment) (region inv : Nat) :
+theorem inputsAre_of_flatten (F : CircuitBuilder) (e : Assignment) (region inv : Nat) :
     ∀ {segments : List Segment} (inputs : Values segments),
       Forall₂ (fun (p : Nat × Nat) x => InputIs F e region inv p.2 p.1 x)
         (Segment.flatten segments) inputs.exprs → InputsAre F e region inv segments inputs
@@ -932,15 +932,15 @@ theorem values_of_eq {segments : List Segment} {region inv inv' : Nat}
       exact h.1
     rw [hinv]
 
-theorem run_get (s : StatementBuilder) : (get : StatementM StatementBuilder).run s = (s, s) := rfl
+theorem run_get (s : CircuitBuilder) : (get : CircuitM CircuitBuilder).run s = (s, s) := rfl
 
 /-- **A call, through its chip's interface.** Its outputs are the output vectors of an
 invocation of the region, whose chip's constraints hold on its vectors and whose input vectors
 equal the values passed. -/
-theorem callTyped_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : Chip)
+theorem callTyped_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
     (I : Interface) (hI : I.Of chip) (inputs : Values I.inputs)
     (hpre : ∀ s, pre s → s.HasRegion region chip) :
-    StatementSpec pre (callTyped region I inputs)
+    CircuitSpec pre (callTyped region I inputs)
       (fun s _ t => t.publicWidths = s.publicWidths ∧
         t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size)
       (fun outs F e => ∃ inv, outs = Values.of I.outputs region inv ∧
@@ -979,7 +979,7 @@ theorem callTyped_spec (pre : StatementBuilder → Prop) (region : Nat) (chip : 
     exact fun row hrow h64 => hinputs k hk h₂ row h64 hrow
 
 /-- Input vectors `ids k` equal to values `xs`: their words are the vectors'. -/
-theorem wordsOf_of_inputs {F : StatementBuilder} {e : Assignment} {region inv w n : Nat}
+theorem wordsOf_of_inputs {F : CircuitBuilder} {e : Assignment} {region inv w n : Nat}
     {ids : Fin n → Nat} {xs : Vector (Value w) n} (hw : w ≤ 64)
     (h : ∀ k : Fin n, InputIs F e region inv w (Vector.ofFn ids)[k] xs[k].expr) :
     wordsOf F e xs = Vector.ofFn fun k => toWord w (e.vec ⟨region, inv, ids k⟩) := by
@@ -990,20 +990,20 @@ theorem wordsOf_of_inputs {F : StatementBuilder} {e : Assignment} {region inv w 
   exact toWord_congr fun i hi => (this i hi (by omega)).symm
 
 /-- An input vector `id` equal to `w`-bit value `x`: its word is the vector's. -/
-theorem wordOf_of_input {F : StatementBuilder} {e : Assignment} {region inv w id : Nat}
+theorem wordOf_of_input {F : CircuitBuilder} {e : Assignment} {region inv w id : Nat}
     {x : Value w} (hw : w ≤ 64)
     (h : ∀ k : Fin 1, InputIs F e region inv w #v[id][k] #v[x][k].expr) :
     wordOf F e x = toWord w (e.vec ⟨region, inv, id⟩) :=
   toWord_congr fun i hi => (h 0 i hi (by omega)).symm
 
 /-- An input vector `id` equal to bit `x`: its bit is the vector's. -/
-theorem bit_of_input {F : StatementBuilder} {e : Assignment} {region inv id : Nat} {x : Value 1}
+theorem bit_of_input {F : CircuitBuilder} {e : Assignment} {region inv id : Nat} {x : Value 1}
     (h : ∀ k : Fin 1, InputIs F e region inv 1 #v[id][k] #v[x][k].expr) :
     F.eval e x.expr 0 = e.vec ⟨region, inv, id⟩ 0 :=
   (h 0 0 (by decide) (by decide)).symm
 
 /-- The words of output vectors `ids k` of an invocation, as values: the vectors'. -/
-theorem wordsOf_outputs (F : StatementBuilder) (e : Assignment) (region inv w n : Nat)
+theorem wordsOf_outputs (F : CircuitBuilder) (e : Assignment) (region inv w n : Nat)
     (ids : Fin n → Nat) :
     wordsOf F e (Vector.ofFn fun k : Fin n =>
         Value.whole w (.invocation ⟨region, inv, (Vector.ofFn ids)[k]⟩)) =

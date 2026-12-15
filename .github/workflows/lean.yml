@@ -54,7 +54,7 @@ jobs:
 
       # Elaborates each module again, timed, and fails if one takes over a minute: no proof
       # should grow with the size of a circuit, and a proof that evaluates one (an `rfl`,
-      # `decide` or `show` against a chip or a statement) shows up here. The kernel check of a
+      # `decide` or `show` against a chip or a circuit) shows up here. The kernel check of a
       # chip is the one expected cost, and it grows faster than the chip.
       - name: Check each module's time
         run: |
@@ -81,7 +81,7 @@ jobs:
             lake env leanchecker "$module"
           done
 
-      # The soundness theorem is about every chip system the Merkle path statement lowers to.
+      # The soundness theorem is about every chip system the Merkle path circuit lowers to.
       # This lowers it, and checks that a witness Lean generates satisfies the system on the
       # specification's root, so the theorem is not vacuous. Depth 32 is the statement's tree;
       # depths 5 and 1 check the sizes lowering pads to a power of two, and the smallest tree.

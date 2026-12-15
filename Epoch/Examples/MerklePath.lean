@@ -3,14 +3,14 @@ import Epoch.Arithmetization.Lowering
 import Epoch.Spec.Transaction.Tree
 
 /-!
-# A Merkle path as a statement
+# A Merkle path as a circuit
 
 The note commitment tree's Merkle path of the transaction statement, at any depth `n`: the root
 above a leaf, hashing up the path with `Blake3.merkleRoot`, one compression per layer under the
 key of domain `node.l`. The leaf, the siblings and the position bits are private, and the root
 is public. The statement's tree has depth 32.
 
-The chip system is whatever the statement lowers to, and the proofs hold for every system it
+The chip system is whatever the circuit lowers to, and the proofs hold for every system it
 lowers to. CI checks, at depths 32, 5 and 1, that the system exists and that a generated witness
 satisfies it (`Epoch/Check/MerklePath.lean`).
 
@@ -26,7 +26,7 @@ namespace Examples.MerklePath
 open R1CS (ChipSystem PublicInput Reduction Witness)
 open Arithmetization Gadgets.Blake3
 
-/-! ## The statement program
+/-! ## The circuit program
 
 The compression region, the layer keys as constants, the leaf, then each layer's sibling and
 position bit as private inputs, the root by `merkleRoot`, and the root public. -/
@@ -37,7 +37,7 @@ def nodeKey (l : Nat) : Vector (Value 32) 8 :=
   (Blake3.keyWords (domainKey (nodeDomain l))).map fun word => Value.constant 32 word.toNat
 
 /-- The private inputs of one layer: its sibling, then its position bit. -/
-def layerInputs : StatementM (Vector (Value 32) 8 × Value 1) := do
+def layerInputs : CircuitM (Vector (Value 32) 8 × Value 1) := do
   let sibling ← privateInputs 8 32
   let bit ← privateInputs 1 1
   return (sibling, bit[0])
@@ -49,8 +49,8 @@ structure Handles (n : Nat) where
   path : Vector (Vector (Value 32) 8 × Value 1) n
   root : Vector (PublicValue 32) 8
 
-/-- The statement program at depth `n`, after the compression region `blake3`. -/
-def body (n blake3 : Nat) : StatementM (Handles n) := do
+/-- The circuit program at depth `n`, after the compression region `blake3`. -/
+def body (n blake3 : Nat) : CircuitM (Handles n) := do
   let keys := Vector.ofFn fun l : Fin n => nodeKey l
   let leaf ← privateInputs 8 32
   let path ← Vector.ofFnM fun _ : Fin n => layerInputs
@@ -58,8 +58,8 @@ def body (n blake3 : Nat) : StatementM (Handles n) := do
   let root ← publicOutput rootValues
   return ⟨leaf, path, root⟩
 
-/-- The statement program at depth `n`. -/
-def program (n : Nat) : StatementM (Handles n) := do
+/-- The circuit program at depth `n`. -/
+def program (n : Nat) : CircuitM (Handles n) := do
   let blake3 ← Gadgets.Blake3.new
   body n blake3
 
@@ -69,14 +69,14 @@ program, whose cost grows with the depth; `handles_eq` unfolds it. -/
 
 theorem handles_eq (n : Nat) : handles n = ((program n).run {}).1 := by unfold handles; rfl
 
-/-- The statement the program builds, before it is finished: where each private input lives.
+/-- The circuit the program builds, before it is finished: where each private input lives.
 `built_eq` unfolds it. -/
-@[irreducible] def built (n : Nat) : StatementBuilder := ((program n).run {}).2
+@[irreducible] def built (n : Nat) : CircuitBuilder := ((program n).run {}).2
 
 theorem built_eq (n : Nat) : built n = ((program n).run {}).2 := by unfold built; rfl
 
-/-- The statement at depth `n`. -/
-def statement (n : Nat) : Statement := (built n).finish
+/-- The circuit at depth `n`. -/
+def circuit (n : Nat) : Circuit := (built n).finish
 
 /-! ## What it proves -/
 
@@ -125,7 +125,7 @@ def rootOf (C : ChipSystem) (pub : PublicInput C.publicWords) : Digest :=
 program's handles. -/
 def extract (n : Nat) (C : ChipSystem) (pub : PublicInput C.publicWords)
     (W : R1CS.Witness C.wordLog) : PathWitness n :=
-  let value := (built n).eval ⟨vectorBits (statement n) C W, publicBits C pub⟩
+  let value := (built n).eval ⟨vectorBits (circuit n) C W, publicBits C pub⟩
   { leaf := bytesOfWords (Vector.ofFn fun k => toWord 32 (value (handles n).leaf[k].expr))
     bits := Vector.ofFn fun l => value (handles n).path[l].2.expr 0
     sib  := Vector.ofFn fun l => bytesOfWords (Vector.ofFn fun k =>

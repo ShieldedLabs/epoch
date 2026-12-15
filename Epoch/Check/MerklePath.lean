@@ -1,12 +1,12 @@
 import Std.Data.HashMap
-import Epoch.Check.Statement
+import Epoch.Check.Circuit
 import Epoch.Examples.MerklePath
 import Epoch.Tests.TreeVector
 
 /-!
 # Check that the Merkle path system is satisfiable
 
-`lake exe check-merkle-path <depth>` lowers the statement at depth `n` to its chip system `C`,
+`lake exe check-merkle-path <depth>` lowers the circuit at depth `n` to its chip system `C`,
 and checks, exiting non-zero on any failure:
 
 - that `C` exists, which is what the soundness theorem `Examples.MerklePath.sound` assumes;
@@ -32,10 +32,10 @@ def privateId {w : Nat} (v : Value w) : Out Nat :=
   | some id => pure id
   | none => throw "a handle is not a private input"
 
-/-- Check the depth-`n` statement on the test vector cut to depth `n`. -/
+/-- Check the depth-`n` circuit on the test vector cut to depth `n`. -/
 def merklePath (n : Nat) : Out Unit := do
-  let some C := (MerklePath.statement n).lower
-    | throw "the statement does not lower to a chip system"
+  let some C := (MerklePath.circuit n).lower
+    | throw "the circuit does not lower to a chip system"
   let leaf := TreeVector.leaf
   let siblings := TreeVector.siblings.take n
   let position := TreeVector.position % 2 ^ n

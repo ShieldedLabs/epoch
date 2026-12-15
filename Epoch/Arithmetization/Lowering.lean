@@ -4,7 +4,7 @@ import Epoch.R1CS
 /-!
 # Lowering to the R1CS
 
-A statement as a `ChipSystem` of `Epoch/R1CS.lean`, and one invocation of a `Chip` as an
+A circuit as a `ChipSystem` of `Epoch/R1CS.lean`, and one invocation of a `Chip` as an
 `R1CS.Chip`, at the placement and size of `Epoch/Arithmetization/Layout.lean`:
 
 - Columns are packed 64 to a word: column `c` is bit `c % 64` of word `c / 64`.
@@ -161,9 +161,9 @@ def Chip.decode (chip : Chip) {numWords : Nat} (words : Fin numWords → Word) :
     Nat → Bits :=
   fun id i => columnBit words (chip.column id + i)
 
-/-! ## Statements
+/-! ## Circuits
 
-A statement's regions become the system's regions, one for one, and each copy constraint one
+A circuit's regions become the system's regions, one for one, and each copy constraint one
 I/O check: its committed placements are ports, and its public placements and constant are its
 public operand. A region's chip gets a port for each distinct placement of one of its vectors, in
 order of first use. Then, for each public value narrower than 64 bits, a check with no ports
@@ -284,19 +284,19 @@ def checkedSystem (shape : Shape) (regions : Array R1CS.Region)
     (ioChecks : Array (IOCheck shape.publicWords regions)) : Option ChipSystem :=
   if h : ChipSystem.Valid shape regions ioChecks then some (ChipSystem.ofValid _ _ _ h) else none
 
-/-- The layout of statement `S`. -/
-def Statement.layout (S : Statement) : StatementLayout := StatementLayout.new S.regions.toList
+/-- The layout of circuit `S`. -/
+def Circuit.layout (S : Circuit) : CircuitLayout := CircuitLayout.new S.regions.toList
 
 /-- The ports of each region of `S`. -/
-def Statement.ports (S : Statement) : Array (List PortSpec) :=
+def Circuit.ports (S : Circuit) : Array (List PortSpec) :=
   (assignPorts S.regions.size S.copyConstraints).1
 
 /-- The checks of `S`: one per copy constraint, then the pins. -/
-def Statement.rawChecks (S : Statement) : List RawCheck :=
+def Circuit.rawChecks (S : Circuit) : List RawCheck :=
   (assignPorts S.regions.size S.copyConstraints).2 ++ pinChecks S.publicWidths.toList
 
 /-- The regions of `S`'s chip system: each chip lowered with its ports, at its layout. -/
-def Statement.chipRegions (S : Statement) : Array R1CS.Region :=
+def Circuit.chipRegions (S : Circuit) : Array R1CS.Region :=
   let ports := S.ports
   let layout := S.layout
   S.regions.mapIdx fun i r =>
@@ -305,13 +305,13 @@ def Statement.chipRegions (S : Statement) : Array R1CS.Region :=
       gateBase := layout.rowOffsets.getD i 0 / 64 }
 
 /-- The sizes of `S`'s chip system. -/
-abbrev Statement.shape (S : Statement) : Shape :=
+abbrev Circuit.shape (S : Circuit) : Shape :=
   ⟨S.publicWidths.size, S.layout.columnBits - 6, S.layout.rowBits - 6, ceilLog2 S.rawChecks.length⟩
 
-/-- The chip system of statement `S`, or `none` if it does not meet a chip system's conditions,
+/-- The chip system of circuit `S`, or `none` if it does not meet a chip system's conditions,
 a chip's rows do not fit it, a private input lives in no call input, or an input of a call has
 no source. -/
-def Statement.lower (S : Statement) : Option ChipSystem :=
+def Circuit.lower (S : Circuit) : Option ChipSystem :=
   if S.privatesHomed ∧ S.inputsBound ∧ S.regions.all (·.chip.RowsFit) then
     let regions := S.chipRegions
     match S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size regions) with
@@ -323,7 +323,7 @@ def Statement.lower (S : Statement) : Option ChipSystem :=
 
 /-- The bits of invocation vector `v` that witness `W` of `C` holds, read with the layout of
 `S`'s chip; zero if `C` has no such invocation. -/
-def vectorBits (S : Statement) (C : ChipSystem) (W : Witness C.wordLog) (v : InvocationVector) :
+def vectorBits (S : Circuit) (C : ChipSystem) (W : Witness C.wordLog) (v : InvocationVector) :
     Bits :=
   if h : v.region < C.regions.size then
     if hi : v.invocation < C.regions[v.region].invocations then

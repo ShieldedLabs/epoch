@@ -1,7 +1,7 @@
 /-!
 # Specifications of builder programs
 
-The chip builder and the statement builder are both programs over a state that only grows: each
+The chip builder and the circuit builder are both programs over a state that only grows: each
 operation puts new parts after the ones there are, and keeps those. What a program builds can
 then be read in any state it grows into, and specifications compose.
 
@@ -119,7 +119,7 @@ theorem mono {pre pre' : σ → Prop} {prog : StateM σ α} {R R' : σ → α �
 /-- A program run over a list, from an initial result, with invariant `I i` of the state before
 step `i`: if step `i` moves the meaning `μ` of its result by `next`, from `I i` to `I (i + 1)`,
 the run moves it by `next` over the list, from `I 0` to `I xs.length`. The invariant depends on
-the step, so a loop can add to the statement as it goes, such as public values; a loop that
+the step, so a loop can add to the circuit as it goes, such as public values; a loop that
 keeps the state's shape passes `fun _ => I`. -/
 theorem foldlM {f : β → γ → StateM σ β} (I : Nat → σ → Prop) (xs : List γ) (μ : β → σ → ε → δ)
     (next : σ → ε → δ → γ → δ)

@@ -1,11 +1,11 @@
 import Epoch.Spec.Blake3
 import Epoch.Arithmetization.Builder
-import Epoch.Arithmetization.Statement
+import Epoch.Arithmetization.Circuit
 
 /-!
 # BLAKE3 in circuits
 
-The compression chip, and the statement gadgets that hash with it.
+The compression chip, and the circuit gadgets that hash with it.
 
 The compression chip is one compression of a block of the first chunk, with the next chaining
 value as its output.
@@ -178,12 +178,12 @@ they are: the message a hash with that swap on its first block hashes. -/
 def swapFirst (narrow wide : Bool) (words : List (BitVec 32)) : List (BitVec 32) :=
   (swapBlock narrow wide (_root_.Blake3.block words)).toList ++ words.drop 16
 
-/-! ## In a statement
+/-! ## In a circuit
 
-Every hash of a statement is calls to one compression region. -/
+Every hash of a circuit is calls to one compression region. -/
 
 /-- Adds the compression region. Returns its position, which the gadgets below take. -/
-def new : StatementM Nat := addRegion "blake3 compression" compressionChip
+def new : CircuitM Nat := addRegion "blake3 compression" compressionChip
 
 /-- The conditional swap a compression applies to its block. -/
 inductive Swap where
@@ -211,7 +211,7 @@ def compressionInterface : Interface where
 
 /-- One compression: the chaining value from `cv` and `block`, with `swap` on the block. -/
 def compress (region : Nat) (cv : Vector (Value 32) 8) (block : Vector (Value 32) 16)
-    (blockLength flags : Value 32) (swap : Swap) : StatementM (Vector (Value 32) 8) := do
+    (blockLength flags : Value 32) (swap : Swap) : CircuitM (Vector (Value 32) 8) := do
   let outputs ← callTyped region compressionInterface
     (cv, block, #v[blockLength], #v[flags], #v[swap.values.1], #v[swap.values.2], ())
   return outputs.1
@@ -233,7 +233,7 @@ def blockLength (length blocks index : Nat) : Nat :=
 /-- Compresses block `index` of `blocks` from chaining value `cv`, with `swap` on the first
 block. -/
 def hashBlock (region : Nat) (message : List (Value 32)) (length blocks : Nat) (swap : Swap)
-    (cv : Vector (Value 32) 8) (index : Nat) : StatementM (Vector (Value 32) 8) :=
+    (cv : Vector (Value 32) 8) (index : Nat) : CircuitM (Vector (Value 32) 8) :=
   compress region cv (blockValues message index)
     (Value.constant 32 (blockLength length blocks index))
     (Value.constant 32 (blockFlags index blocks)) (if index = 0 then swap else .none)
@@ -245,21 +245,21 @@ which, like the specification, reads each block's 16 words whatever `length` say
 bytes is hashed as BLAKE3 hashes it when its words are the bytes' little-endian words, zero-padded
 (`Blake3.wordsOfBytes`). -/
 def hash (region : Nat) (key : Vector (Value 32) 8) (message : List (Value 32)) (length : Nat)
-    (swap : Swap) : StatementM (Vector (Value 32) 8) :=
+    (swap : Swap) : CircuitM (Vector (Value 32) 8) :=
   let blocks := (length + 63) / 64
   (List.range blocks).foldlM (hashBlock region message length blocks swap) key
 
 /-- A 32-byte Merkle node: the keyed hash of `child` and `sibling`, with `child` first if `bit`
 is 0 and second if it is 1. -/
 def merkleNode (region : Nat) (key child sibling : Vector (Value 32) 8) (bit : Value 1) :
-    StatementM (Vector (Value 32) 8) :=
+    CircuitM (Vector (Value 32) 8) :=
   hash region key (child.toList ++ sibling.toList) 64 (.wide bit)
 
 /-- The root of a 32-byte Merkle tree of depth `n` above `leaf`: `path` lists, from the leaf up,
 each layer's sibling and position bit, and layer `l` hashes under `keys[l]`. -/
 def merkleRoot {n : Nat} (region : Nat) (keys : Vector (Vector (Value 32) 8) n)
     (leaf : Vector (Value 32) 8) (path : Vector (Vector (Value 32) 8 × Value 1) n) :
-    StatementM (Vector (Value 32) 8) :=
+    CircuitM (Vector (Value 32) 8) :=
   (keys.toList.zip path.toList).foldlM
     (fun node (key, sibling, bit) => merkleNode region key node sibling bit) leaf
 

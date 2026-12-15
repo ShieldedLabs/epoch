@@ -1,4 +1,4 @@
-import Epoch.Arithmetization.Statement
+import Epoch.Arithmetization.Circuit
 
 /-!
 # Layout
@@ -8,7 +8,7 @@ Where everything goes.
 - One invocation of a chip: each committed vector and AND constraint goes at the next multiple
   of its width, in order; the invocation has the least power of two of columns, and of rows,
   that holds them, and at least one 64-bit word of each.
-- A statement: each region's invocations are one span of columns and one of rows, aligned to
+- A circuit: each region's invocations are one span of columns and one of rows, aligned to
   an invocation. Spans go in order of alignment, largest first.
 -/
 
@@ -75,7 +75,7 @@ so; the kernel checks it once per chip, in one linear pass, rather than a proof 
 def Chip.RowsFit (chip : Chip) : Bool :=
   rowsFitFrom (2 ^ chip.rowBits) 0 chip.placedConstraints
 
-/-! ## Statements -/
+/-! ## Circuits -/
 
 /-- Places spans of `(log2 of alignment, length)`, largest alignment first and otherwise in the
 order given, each at the next multiple of its alignment. Returns each span's offset, in the
@@ -89,16 +89,16 @@ def placeSpans (spans : List (Nat × Nat)) : List Nat × Nat :=
     (offsets.set i offset, offset + length)) (List.replicate spans.length 0, 0)
   (offsets, max (ceilLog2 cursor) ((spans.map (·.1)).foldl max 0))
 
-/-- Where a statement's regions go: each region's first column and first row, and log2 of the
-statement's columns and rows. -/
-structure StatementLayout where
+/-- Where a circuit's regions go: each region's first column and first row, and log2 of the
+circuit's columns and rows. -/
+structure CircuitLayout where
   columnOffsets : List Nat
   rowOffsets    : List Nat
   columnBits    : Nat
   rowBits       : Nat
 
 /-- Lays out every region of `regions`. -/
-def StatementLayout.new (regions : List Region) : StatementLayout :=
+def CircuitLayout.new (regions : List Region) : CircuitLayout :=
   let (columnOffsets, columnBits) := placeSpans (regions.map fun r =>
     (r.chip.columnBits, r.invocations * 2 ^ r.chip.columnBits))
   let (rowOffsets, rowBits) := placeSpans (regions.map fun r =>

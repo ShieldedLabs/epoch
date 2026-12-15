@@ -1,7 +1,7 @@
 import Epoch.Gadgets.Blake3
 import Epoch.Proofs.Arithmetization.Builder
 import Epoch.Arithmetization.Layout
-import Epoch.Proofs.Arithmetization.Statement
+import Epoch.Proofs.Arithmetization.Circuit
 import Epoch.Spec.Transaction.Tree
 import Epoch.Proofs.Spec.Blake3
 
@@ -404,17 +404,17 @@ theorem swapBlock_halves (b : Bool) (x y : Vector (BitVec 32) 8) :
 def keyedNode (key left right : Vector (BitVec 32) 8) : Vector (BitVec 32) 8 :=
   _root_.Blake3.hashWords key _root_.Blake3.KEYED_HASH (left.toList ++ right.toList) 64
 
-/-! ## In a statement -/
+/-! ## In a circuit -/
 
 /-- The compression chip's interface is its chip's. -/
 theorem compression_interface : compressionInterface.Of compressionChip := compressionChip_checks.2
 
-/-- **One compression, in a statement.** It outputs the chaining value of the words passed: the
+/-- **One compression, in a circuit.** It outputs the chaining value of the words passed: the
 chaining value, the block swapped by the swap bits, the block length and the flags. -/
 theorem compress_spec {regions : List (Nat × Chip)} (region : Nat)
     (hreg : (region, compressionChip) ∈ regions) (P : Array Nat) (cv : Vector (Value 32) 8)
     (block : Vector (Value 32) 16) (bl fl : Value 32) (swap : Swap) :
-    StatementSpec (Frame regions P) (compress region cv block bl fl swap)
+    CircuitSpec (Frame regions P) (compress region cv block bl fl swap)
       (fun _ _ t => Frame regions P t)
       (fun r F e => wordsOf F e r =
         _root_.Blake3.chainingValue (wordsOf F e cv)
@@ -434,10 +434,10 @@ theorem compress_spec {regions : List (Nat × Chip)} (region : Nat)
     bit_of_input hnarrow]
   exact compression_sound (fun id => e.vec ⟨region, inv, id⟩) hholds
 
-/-! ## Hashing, in a statement -/
+/-! ## Hashing, in a circuit -/
 
 /-- A block of the message's values holds the specification's block of its words. -/
-theorem wordsOf_blockValues (F : StatementBuilder) (e : Assignment) (message : List (Value 32))
+theorem wordsOf_blockValues (F : CircuitBuilder) (e : Assignment) (message : List (Value 32))
     (index : Nat) :
     wordsOf F e (blockValues message index) =
       _root_.Blake3.block ((message.map (wordOf F e)).drop (16 * index)) := by
@@ -475,7 +475,7 @@ first block swapped as `swap` says. -/
 theorem hashBlock_spec {regions : List (Nat × Chip)} (region : Nat)
     (hreg : (region, compressionChip) ∈ regions) (P : Array Nat) (message : List (Value 32))
     (length : Nat) (swap : Swap) (cv : Vector (Value 32) 8) (index : Nat) :
-    StatementSpec (Frame regions P)
+    CircuitSpec (Frame regions P)
       (hashBlock region message length ((length + 63) / 64) swap cv index)
       (fun _ _ t => Frame regions P t)
       (fun r F e => wordsOf F e r =
@@ -509,7 +509,7 @@ theorem hash_spec {regions : List (Nat × Chip)} (region : Nat)
     (hreg : (region, compressionChip) ∈ regions) (P : Array Nat) (key : Vector (Value 32) 8)
     (message : List (Value 32)) (length : Nat) (swap : Swap) (h₀ : 0 < length)
     (h₁ : length ≤ 1024) :
-    StatementSpec (Frame regions P) (hash region key message length swap)
+    CircuitSpec (Frame regions P) (hash region key message length swap)
       (fun _ _ t => Frame regions P t)
       (fun r F e => wordsOf F e r =
         _root_.Blake3.hashWords (wordsOf F e key) _root_.Blake3.KEYED_HASH
@@ -548,7 +548,7 @@ the bit says. -/
 theorem merkleNode_spec {regions : List (Nat × Chip)} (region : Nat)
     (hreg : (region, compressionChip) ∈ regions) (P : Array Nat)
     (key child sibling : Vector (Value 32) 8) (bit : Value 1) :
-    StatementSpec (Frame regions P) (merkleNode region key child sibling bit)
+    CircuitSpec (Frame regions P) (merkleNode region key child sibling bit)
       (fun _ _ t => Frame regions P t)
       (fun r F e => wordsOf F e r =
         if F.eval e bit.expr 0 then
@@ -617,7 +617,7 @@ theorem merkleRoot_spec {n : Nat} {regions : List (Nat × Chip)} (region : Nat)
     (hreg : (region, compressionChip) ∈ regions) (P : Array Nat)
     (keys : Vector (Vector (Value 32) 8) n) (leaf : Vector (Value 32) 8)
     (path : Vector (Vector (Value 32) 8 × Value 1) n) :
-    StatementSpec (Frame regions P) (merkleRoot region keys leaf path)
+    CircuitSpec (Frame regions P) (merkleRoot region keys leaf path)
       (fun _ _ t => Frame regions P t)
       (fun r F e => ∀ pos : Nat, (∀ l (h : l < n),
           wordsOf F e keys[l] =
@@ -627,7 +627,7 @@ theorem merkleRoot_spec {n : Nat} {regions : List (Nat × Chip)} (region : Nat)
           Transaction.merkleRoot (_root_.Blake3.digestBytes (wordsOf F e leaf)) pos
             (path.toList.map fun layer => _root_.Blake3.digestBytes (wordsOf F e layer.1))) := by
   -- Each layer, as words.
-  let words (F : StatementBuilder) (e : Assignment)
+  let words (F : CircuitBuilder) (e : Assignment)
       (layer : Vector (Value 32) 8 × Vector (Value 32) 8 × Value 1) :=
     (wordsOf F e layer.1, wordsOf F e layer.2.1, F.eval e layer.2.2.expr 0)
   refine Logic.Spec.intro fun s wf hF => ?_

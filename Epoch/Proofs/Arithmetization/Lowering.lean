@@ -1,15 +1,15 @@
 import Epoch.Arithmetization.Lowering
 import Epoch.Proofs.R1CS
-import Epoch.Proofs.Arithmetization.Statement
+import Epoch.Proofs.Arithmetization.Circuit
 
 /-!
 # Soundness of lowering
 
 If the gates of `chip.lower` hold on an invocation's words, the AND constraints of `chip` hold on
-the committed vectors those words hold (`Chip.decode`). For a statement: if the system it lowers
+the committed vectors those words hold (`Chip.decode`). For a circuit: if the system it lowers
 to is satisfied, every invocation's chip constraints and every copy constraint hold on the
-vectors the witness holds (`Statement.lower_sound`), and each public word is its value,
-zero-extended (`Statement.publicInput_canonical`, `Statement.encodeWords_decodeWords`).
+vectors the witness holds (`Circuit.lower_sound`), and each public word is its value,
+zero-extended (`Circuit.publicInput_canonical`, `Circuit.encodeWords_decodeWords`).
 -/
 
 namespace Arithmetization
@@ -288,7 +288,7 @@ theorem lower_io_getLsbD (chip : Chip) (name : String) (ports : List PortSpec)
   · rename_i h; simp [Form.eval, h, Chip.decode, Nat.add_assoc]
   · rename_i h; simp [Form.eval, Form.zero, h]
 
-/-! ## Statements: ports -/
+/-! ## Circuits: ports -/
 
 /-- Each region's ports in `P` start each region's ports in `P'`. -/
 def PortsGrow (P P' : Array (List PortSpec)) : Prop :=
@@ -393,7 +393,7 @@ theorem assignPorts_spec (n : Nat) (cs : List CopyConstraint) :
   refine ⟨by rw [← hg.1]; simp, ?_⟩
   rw [h2]; simpa using hraws
 
-/-! ## Statements: what an I/O check reads -/
+/-! ## Circuits: what an I/O check reads -/
 
 theorem toIOCheck?_spec {pubWords : Nat} {regions : Array R1CS.Region} {c : RawCheck}
     {ch : IOCheck pubWords regions} (h : c.toIOCheck? pubWords regions = some ch) :
@@ -493,20 +493,20 @@ theorem xorList_publicBits (val : Nat → Bits) (row : Nat) :
       xorList_range]
     rfl
 
-/-! ## Statements: soundness of lowering -/
+/-! ## Circuits: soundness of lowering -/
 
-theorem size_chipRegions (S : Statement) : S.chipRegions.size = S.regions.size := by
-  simp [Statement.chipRegions]
+theorem size_chipRegions (S : Circuit) : S.chipRegions.size = S.regions.size := by
+  simp [Circuit.chipRegions]
 
-theorem chipRegions_chip (S : Statement) (r : Nat) (h : r < S.chipRegions.size) :
+theorem chipRegions_chip (S : Circuit) (r : Nat) (h : r < S.chipRegions.size) :
     S.chipRegions[r].chip = (S.regions[r]!).chip.lower (S.regions[r]!).name S.ports[r]! := by
   have h' : r < S.regions.size := by rwa [size_chipRegions] at h
-  simp [Statement.chipRegions, getElem!_pos S.regions r h']
+  simp [Circuit.chipRegions, getElem!_pos S.regions r h']
 
-theorem chipRegions_invocations (S : Statement) (r : Nat) (h : r < S.chipRegions.size) :
+theorem chipRegions_invocations (S : Circuit) (r : Nat) (h : r < S.chipRegions.size) :
     S.chipRegions[r].invocations = (S.regions[r]!).invocations := by
   have h' : r < S.regions.size := by rwa [size_chipRegions] at h
-  simp [Statement.chipRegions, getElem!_pos S.regions r h']
+  simp [Circuit.chipRegions, getElem!_pos S.regions r h']
 
 /-- `lower_io_getLsbD`, for a chip known to be a lowered one. -/
 theorem io_getLsbD_of_eq {R : R1CS.Chip} {chip : Chip} {name : String} {ports : List PortSpec}
@@ -529,9 +529,9 @@ theorem holds_of_eq {R : R1CS.Chip} {chip : Chip} {name : String} {ports : List 
     (h : R.GatesHold w) : chip.Holds (chip.decode w) := by
   subst hR; exact lower_sound chip name ports hfit w h
 
-/-- **What a lowered statement is.** If `S` lowers to `C`, then `C` is `S`'s shape, regions and
+/-- **What a lowered circuit is.** If `S` lowers to `C`, then `C` is `S`'s shape, regions and
 the checks its raw checks become, and its chips' rows fit them. Proofs about `C` start here. -/
-theorem Statement.lower_cases (S : Statement) {C : ChipSystem} (hC : S.lower = some C)
+theorem Circuit.lower_cases (S : Circuit) {C : ChipSystem} (hC : S.lower = some C)
     {motive : ChipSystem → Prop}
     (h : ∀ (l : List (IOCheck S.publicWidths.size S.chipRegions))
       (hv : ChipSystem.Valid S.shape S.chipRegions l.toArray),
@@ -539,7 +539,7 @@ theorem Statement.lower_cases (S : Statement) {C : ChipSystem} (hC : S.lower = s
       S.rawChecks.mapM (·.toIOCheck? S.publicWidths.size S.chipRegions) = some l →
       motive (ChipSystem.ofValid S.shape S.chipRegions l.toArray hv)) :
     motive C := by
-  unfold Statement.lower at hC
+  unfold Circuit.lower at hC
   by_cases hfit : S.privatesHomed = true ∧ S.inputsBound = true ∧
       S.regions.all (·.chip.RowsFit) = true
   case neg => simp only [hfit, ↓reduceIte, reduceCtorEq] at hC
@@ -555,10 +555,10 @@ theorem Statement.lower_cases (S : Statement) {C : ChipSystem} (hC : S.lower = s
   cases hC
   exact h l hv hfit.2.2 hl
 
-/-- **Lowering a statement is sound.** If the chip system a statement lowers to is satisfied,
+/-- **Lowering a circuit is sound.** If the chip system a circuit lowers to is satisfied,
 every invocation's chip constraints hold on its vectors, every copy constraint holds, and each
 public word's bits above its value's width are zero. -/
-theorem Statement.lower_sound (S : Statement) {C : ChipSystem} (hC : S.lower = some C)
+theorem Circuit.lower_sound (S : Circuit) {C : ChipSystem} (hC : S.lower = some C)
     (pub : PublicInput C.publicWords) (W : Witness C.wordLog) (hsat : C.Satisfies pub W) :
     (∀ r inv, r < S.regions.size → inv < (S.regions[r]!).invocations →
       (S.regions[r]!).chip.Holds fun id => vectorBits S C W ⟨r, inv, id⟩) ∧
@@ -679,33 +679,33 @@ theorem Statement.lower_sound (S : Statement) {C : ChipSystem} (hC : S.lower = s
       subst h1 h2 h3
       simp [publicBits, hword]
 
-/-- A lowered statement has one public word per public value. -/
-theorem Statement.lower_publicWords (S : Statement) {C : ChipSystem} (hC : S.lower = some C) :
+/-- A lowered circuit has one public word per public value. -/
+theorem Circuit.lower_publicWords (S : Circuit) {C : ChipSystem} (hC : S.lower = some C) :
     C.publicWords = S.publicWidths.size :=
   S.lower_cases hC (motive := fun C => C.publicWords = S.publicWidths.size)
     fun _ _ _ _ => rfl
 
 /-- **A satisfiable public input is canonical.** Each public word's bits at or above its value's
 width are zero, so the word is its value, zero-extended. -/
-theorem Statement.publicInput_canonical (S : Statement) {C : ChipSystem} (hC : S.lower = some C)
+theorem Circuit.publicInput_canonical (S : Circuit) {C : ChipSystem} (hC : S.lower = some C)
     (pub : PublicInput C.publicWords) (W : Witness C.wordLog) (hsat : C.Satisfies pub W)
     (j : Fin C.publicWords) (i : Nat) (hi : S.publicWidths[j.val]! ≤ i) :
     (pub j).getLsbD i = false := by
   by_cases h64 : i < 64
-  · have hj : j.val < S.publicWidths.size := Statement.lower_publicWords S hC ▸ j.isLt
-    have := (Statement.lower_sound S hC pub W hsat).2.2 j.val hj i hi h64
+  · have hj : j.val < S.publicWidths.size := Circuit.lower_publicWords S hC ▸ j.isLt
+    have := (Circuit.lower_sound S hC pub W hsat).2.2 j.val hj i hi h64
     simpa [publicBits, j.isLt] using this
   · exact BitVec.getLsbD_of_ge _ _ (by omega)
 
-/-- **Decoding a satisfiable public input and encoding it again gives it back**, for a statement
-whose public values are `n` words of `w` bits. So each such statement's public input is the
+/-- **Decoding a satisfiable public input and encoding it again gives it back**, for a circuit
+whose public values are `n` words of `w` bits. So each such circuit's public input is the
 encoding of the words it states. -/
-theorem Statement.encodeWords_decodeWords (S : Statement) {C : ChipSystem} (hC : S.lower = some C)
+theorem Circuit.encodeWords_decodeWords (S : Circuit) {C : ChipSystem} (hC : S.lower = some C)
     {w n : Nat} (hw : S.publicWidths.toList = List.replicate n w)
     (pub : PublicInput C.publicWords) (W : Witness C.wordLog) (hsat : C.Satisfies pub W) :
     encodeWords C (decodeWords w n C pub) = pub := by
   have hn : C.publicWords = n := by
-    rw [Statement.lower_publicWords S hC, ← Array.length_toList, hw, List.length_replicate]
+    rw [Circuit.lower_publicWords S hC, ← Array.length_toList, hw, List.length_replicate]
   funext j
   have hj : j.val < n := hn ▸ j.isLt
   have hwj : S.publicWidths[j.val]! = w := by
@@ -718,7 +718,7 @@ theorem Statement.encodeWords_decodeWords (S : Statement) {C : ChipSystem} (hC :
     BitVec.getLsbD_setWidth]
   by_cases hiw : i < w
   · simp [hiw, hi]
-  · rw [Statement.publicInput_canonical S hC pub W hsat j i (by rw [hwj]; omega)]
+  · rw [Circuit.publicInput_canonical S hC pub W hsat j i (by rw [hwj]; omega)]
     simp [hiw]
 
 end Arithmetization
