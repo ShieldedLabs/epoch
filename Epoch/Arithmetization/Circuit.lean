@@ -325,8 +325,8 @@ structure TypedChip where
   name      : String
   chip      : Chip
   interface : Interface
-  checks    : interface.Of chip ∧ chip.WellFormed = true ∧ chip.committedWidths.all (· ≤ 64) ∧
-    chip.expressions.all (·.width ≤ 64)
+  checks    : interface.Of chip ∧ chip.WellFormed = true ∧
+    chip.committedWidths.all (· ≤ 64) ∧ chip.expressions.all (·.width ≤ 64)
 
 /-- The region of `T` in `s`, if it has one: the first with `T`'s name and chip. -/
 def CircuitBuilder.regionOf? (s : CircuitBuilder) (T : TypedChip) : Option Nat :=
@@ -358,8 +358,8 @@ def callTyped (T : TypedChip) (inputs : Values T.interface.inputs) :
 A composite chip is a program that calls chips, under its name: `composite name body` runs `body`
 and records the calls and public outputs it made (`Scope`), so the circuit can be described one
 composite at a time, in the order the composites return. A composite is called like any program,
-and its specification is its body's (`composite_spec`). Runs with one name are claimed to be one
-definition: a chip with parameters puts them in its name. -/
+and its specification is its body's (`composite_spec`). The description groups runs by name and
+then by shape, so a name only groups: runs that differ get definitions of their own. -/
 
 /-- How far `s` has been built. -/
 def CircuitBuilder.extent (s : CircuitBuilder) : Extent :=

@@ -66,10 +66,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
       same way, from the circuit's nested description (`Arithmetization.Description`): each
       composite chip's copy constraints once, as a definition, and each run as a call of it.
       `describe` returns a description only if it expands to exactly the circuit's copy
-      constraints (`expand_of_describe`), so the copy checks the description gives are `C`'s.
-      Nothing yet requires the layout a succinct evaluation would need: that the runs of one
-      definition place their invocations at regular, power-of-two-spaced positions. The alternative is to commit to the
-      matrices in a preprocessing step and have the prover open them; `C` then enters through
+      constraints (`expand_of_describe`), which lowering turns into `C`'s copy checks. Not yet
+      built: lowering a description itself, to the copy checks with their ports, which a verifier
+      would read; and the layout a succinct evaluation needs, the runs of one definition placing
+      their invocations at regular, power-of-two-spaced positions. The alternative is to commit
+      to the matrices in a preprocessing step and have the prover open them; `C` then enters through
       whatever builds those commitments.
    2. **A proof that the verifier's structured evaluation equals the true multilinear extension
       of `toSystem C`'s matrices.** This is the bridge layer between circuits and the proof
@@ -148,25 +149,25 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **A chip is called by its `TypedChip`.** Each chip states its `Interface` in segments of one
   width, and its `TypedChip` checks it once with `decide +kernel`. A gadget calls it with
   `callTyped`, which finds the chip's region or adds it, passing values typed by the segments and
-  getting typed outputs back, so a call's region exists and its inputs' number and widths hold
-  by construction; no program names a region. Its call's specification reads each segment with `wordsOf_of_inputs`,
-  `wordOf_of_input` or `bit_of_input`, and its outputs with `wordsOf_outputs`, and applies the
-  chip's theorem.
-- **A gadget that calls chips is a composite chip.** It runs its body under `composite name`,
-  which records the calls and public outputs the body made, so the circuit can be described one
-  composite at a time; its specification is its body's (`composite_spec`). Runs with one name
-  are claimed to be one definition, so a composite with parameters puts them in its name
-  (`merkle root 32`). A circuit's program is its root composite. The description gives a
-  definition per name and shape: runs of one name whose copy constraints differ beyond their
-  invocations, outside values and constants (as when a private input lives in one run's call and
-  reaches the next by a copy constraint) get a definition each, and a constant that differs
-  between runs of one definition becomes an argument of its calls. Composites return values, and
-  only the root publishes, so every chip keeps its frame's public widths.
-- **Gadgets share one frame.** A gadget's specification asks of the circuit a `Frame`: the
-  public values have widths `P`. Its calls find their own regions, so gadgets of different
-  chips compose with no conversion. The circuit builder's operations are stated the same way: `privateInputs_spec`
-  keeps the frame, and `publicOutput_spec` extends `P` by its values' widths, so a circuit's
-  proof chains them like gadgets.
+  getting typed outputs back, so a call's region exists and its inputs' number and widths hold by
+  construction; no program names a region. Its call's specification reads each segment with
+  `wordsOf_of_inputs`, `wordOf_of_input` or `bit_of_input`, and its outputs with `wordsOf_outputs`,
+  and applies the chip's theorem.
+- **A gadget that calls chips is a composite chip.** It runs its body under `composite name`, which
+  records the calls and public outputs the body made, so the circuit can be described one composite
+  at a time; its specification is its body's (`composite_spec`). A circuit's program is its root
+  composite. The description gives a definition per name and shape: runs of one name whose copy
+  constraints differ beyond their invocations, outside values and constants (as when a private input
+  lives in one run's call and reaches the next by a copy constraint) get a definition each, and a
+  constant that differs between runs of one definition becomes an argument of its calls. A name only
+  groups runs, so a wrong one costs definitions, never soundness; a composite with parameters puts
+  them in its name (`merkle root 32`) to keep its runs apart. Composites return values, and only the
+  root publishes, so every chip keeps its frame's public widths.
+- **Gadgets share one frame.** A gadget's specification asks of the circuit a `Frame`: the public
+  values have widths `P`. Its calls find their own regions, so gadgets of different chips compose
+  with no conversion. The circuit builder's operations are stated the same way: `privateInputs_spec`
+  keeps the frame, and `publicOutput_spec` extends `P` by its values' widths, so a circuit's proof
+  chains them like gadgets.
 - **Public values are typed.** `publicOutput` returns a `PublicValue w` per value, and its
   specification says their words are the values' (`publicWordsOf`), so a circuit states its
   public values as words, not as bits at positions.
@@ -183,20 +184,19 @@ Lean, which are checked by compiled code, and which do not exist yet.
   not leave it to decide that two forms of a chip's vector name are equal: the interface readers
   give each name exactly as the chip's theorem states it (`ids k`, not `(Vector.ofFn ids)[k]`).
 - **Rule out by construction what can be; lowering checks the rest.** Programs built with the
-  builder's operations cannot write what no circuit means where a type can say so: a call's
-  region exists and its inputs and interface are its chip's (`TypedChip`, `callTyped`), every
-  chip vector is at most 64 bits (`TypedChip`), and a hash is at most one chunk (`hash`'s
-  length bound). A program that writes the builder's state directly, or calls `callRegion`, is
-  outside them, and lowering checks the first two again, since a `Circuit` is data. What the
-  types do not rule out, lowering rejects (`Circuit.errors`), with a test in
-  `Epoch/Tests/LoweringChecks.lean`: every value in a copy constraint fits, at most 64 bits,
-  which also bounds each public value, its constant below `2 ^ width`, and each placement inside
-  its width and inside its source, which exists; and every private input lives in a call input.
-  Only lowering checks these, so a proved circuit must also be shown to lower, as its soundness
-  theorem assumes and CI checks. A new operation states what it needs in its types where it can,
-  and otherwise adds its rule here, with its test. And a specification's hypotheses should exclude only what no caller
-  needs: `hash_spec` once assumed a non-empty message, which hid that the gadget hashed the empty
-  one wrongly.
+  builder's operations cannot write what no circuit means where a type can say so: a call's region
+  exists and its inputs and interface are its chip's (`TypedChip`, `callTyped`), every chip vector
+  is at most 64 bits (`TypedChip`), and a hash is at most one chunk (`hash`'s length bound). A
+  program that writes the builder's state directly, or calls `callRegion`, is outside them, and
+  lowering checks the first two again, since a `Circuit` is data. What the types do not rule out,
+  lowering rejects (`Circuit.errors`), with a test in `Epoch/Tests/LoweringChecks.lean`: every value
+  in a copy constraint fits, at most 64 bits, which also bounds each public value, its constant
+  below `2 ^ width`, and each placement inside its width and inside its source, which exists; and
+  every private input lives in a call input. Only lowering checks these, so a proved circuit must
+  also be shown to lower, as its soundness theorem assumes and CI checks. A new operation states
+  what it needs in its types where it can, and otherwise adds its rule here, with its test. And a
+  specification's hypotheses should exclude only what no caller needs: `hash_spec` once assumed a
+  non-empty message, which hid that the gadget hashed the empty one wrongly.
 - **Public inputs are decoded generically.** A circuit whose public values are words of one
   width uses `encodeWords` and `decodeWords`, and `Circuit.encodeWords_decodeWords` proves its
   round trip.

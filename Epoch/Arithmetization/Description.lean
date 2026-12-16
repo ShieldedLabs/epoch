@@ -114,7 +114,8 @@ def DefinitionConstraint.instantiate (bases : Array Nat) (args : Array Argument)
 /-- The copy constraints of a run of definition `d` starting at `bases` with arguments `args`:
 those of its chip calls, and those of its public outputs. Calls may nest `fuel` deep. -/
 def Description.expandRun (D : Description) :
-    Nat → Nat → Array Nat → Array Argument → Option (List CopyConstraint × List CopyConstraint)
+    Nat → Nat → Array Nat → Array Argument →
+      Option (List CopyConstraint × List CopyConstraint)
   | 0, _, _, _ => none
   | fuel + 1, d, bases, args => do
     let definition ← D.definitions[d]?
@@ -127,7 +128,8 @@ def Description.expandRun (D : Description) :
       List.flatten <$> steps.mapM fun
         | .own constraints => constraints.mapM (·.instantiate bases args)
         | .call index => part <$> runs[index]?
-    pure (← expandSteps (·.1) definition.callSteps, ← expandSteps (·.2) definition.outputSteps)
+    pure (← expandSteps (·.1) definition.callSteps,
+      ← expandSteps (·.2) definition.outputSteps)
 
 /-- The copy constraints `D` describes: those of the root's run, from the circuit's start, in the
 order a circuit's are (`CircuitBuilder.finish`): from chip calls, then from public outputs. -/
@@ -243,7 +245,8 @@ def Definition.mapConstants {m : Type → Type} [Monad m] (f : Nat → m Referen
     | .call index => pure (.call index)
   let calls ← d.calls.mapM fun c => do
     pure { c with arguments := ← c.arguments.mapM (·.mapConstant f) }
-  pure { d with calls, callSteps := ← d.callSteps.mapM step, outputSteps := ← d.outputSteps.mapM step }
+  pure { d with calls, callSteps := ← d.callSteps.mapM step,
+                   outputSteps := ← d.outputSteps.mapM step }
 
 /-- The constants written in `d`, in order, and `d` with each of them zero. -/
 def Definition.constants (d : Definition) : Definition × Array Nat :=
