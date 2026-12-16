@@ -49,8 +49,8 @@ structure Handles (n : Nat) where
   path : Vector (Vector (Value 32) 8 × Value 1) n
   root : Vector (PublicValue 32) 8
 
-/-- The circuit program at depth `n`. -/
-def program (n : Nat) : CircuitM (Handles n) := do
+/-- The circuit program at depth `n`: the circuit's root chip. -/
+def program (n : Nat) : CircuitM (Handles n) := composite s!"merkle path {n}" do
   let keys := Vector.ofFn fun l : Fin n => nodeKey l
   let leaf ← privateInputs 8 32
   let path ← Vector.ofFnM fun _ : Fin n => layerInputs

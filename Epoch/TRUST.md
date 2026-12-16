@@ -145,6 +145,12 @@ Lean, which are checked by compiled code, and which do not exist yet.
   by construction; no program names a region. Its call's specification reads each segment with `wordsOf_of_inputs`,
   `wordOf_of_input` or `bit_of_input`, and its outputs with `wordsOf_outputs`, and applies the
   chip's theorem.
+- **A gadget that calls chips is a composite chip.** It runs its body under `composite name`,
+  which records the calls and public outputs the body made, so the circuit can be described one
+  composite at a time; its specification is its body's (`composite_spec`). Runs with one name
+  are claimed to be one definition, so a composite with parameters puts them in its name
+  (`merkle root 32`). A circuit's program is its root composite. Composites return values, and
+  only the root publishes, so every chip keeps its frame's public widths.
 - **Gadgets share one frame.** A gadget's specification asks of the circuit a `Frame`: the
   public values have widths `P`. Its calls find their own regions, so gadgets of different
   chips compose with no conversion. The circuit builder's operations are stated the same way: `privateInputs_spec`

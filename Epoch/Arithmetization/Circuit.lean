@@ -178,6 +178,21 @@ structure Region where
 /-- The width of committed vector `id` of `chip`. -/
 def Chip.committedWidth (chip : Chip) (id : Nat) : Nat := chip.committedWidths.getD id 0
 
+/-- How far a circuit has been built: its calls, its public outputs and each region's
+invocations. -/
+structure Extent where
+  calls             : Nat
+  publicOutputs     : Nat
+  regionInvocations : Array Nat
+  deriving DecidableEq, Repr, Inhabited
+
+/-- One run of a composite chip: its name, and the circuit's extent before and after it. -/
+structure Scope where
+  name   : String
+  before : Extent
+  after  : Extent
+  deriving DecidableEq, Repr, Inhabited
+
 /-- The circuit built so far. -/
 structure CircuitBuilder where
   regions         : Array Region := #[]
@@ -188,6 +203,8 @@ structure CircuitBuilder where
   invocationOrder : Array (Nat × Nat) := #[]
   /-- What the program asked that the circuit cannot mean. -/
   errors          : Array String := #[]
+  /-- Each composite chip's run, as it returned: nothing the circuit means reads them. -/
+  scopes          : Array Scope := #[]
 
 abbrev CircuitM := StateM CircuitBuilder
 
@@ -335,6 +352,23 @@ def callTyped (T : TypedChip) (inputs : Values T.interface.inputs) :
     CircuitM (Values T.interface.outputs) := do
   let region ← regionOf T
   callRegionTyped region T.interface inputs
+
+/-! ## Composite chips
+
+A composite chip is a program that calls chips, under its name: `composite name body` runs `body`
+and records the calls and public outputs it made (`Scope`), so the circuit can be described one
+composite at a time, in the order the composites return. A composite is called like any program,
+and its specification is its body's (`composite_spec`). Runs with one name are claimed to be one
+definition: a chip with parameters puts them in its name. -/
+
+/-- How far `s` has been built. -/
+def CircuitBuilder.extent (s : CircuitBuilder) : Extent :=
+  ⟨s.invocationOrder.size, s.publicOutputs.size, s.regions.map (·.invocations)⟩
+
+/-- Runs `body` as the composite chip `name`. -/
+def composite {α : Type} (name : String) (body : CircuitM α) : CircuitM α := fun s =>
+  let r := body.run s
+  (r.1, { r.2 with scopes := r.2.scopes.push ⟨name, s.extent, r.2.extent⟩ })
 
 /-- A public value of `w` bits: its position among the circuit's public values. -/
 structure PublicValue (w : Nat) where

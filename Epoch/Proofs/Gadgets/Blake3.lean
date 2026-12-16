@@ -544,8 +544,8 @@ theorem merkleNode_spec (P : Array Nat)
         else
           keyedNode (wordsOf F e key) (wordsOf F e child)
             (wordsOf F e sibling)) := by
-  refine Logic.Spec.intro fun s wf hF => ?_
   unfold merkleNode
+  refine composite_spec (fun _ _ _ _ h => h) (Logic.Spec.intro fun s wf hF => ?_)
   refine Logic.last (hash_spec P key _ 64 (.wide bit) (by decide)) wf hF
     fun _ t wf _ hF => ⟨hF, ?_⟩
   intro_facts F e _ _ h
@@ -614,8 +614,8 @@ theorem merkleRoot_spec {n : Nat} (P : Array Nat)
   let words (F : CircuitBuilder) (e : Assignment)
       (layer : Vector (Value 32) 8 × Vector (Value 32) 8 × Value 1) :=
     (wordsOf F e layer.1, wordsOf F e layer.2.1, F.eval e layer.2.2.expr 0)
-  refine Logic.Spec.intro fun s wf hF => ?_
   unfold merkleRoot
+  refine composite_spec (fun _ _ _ _ h => h) (Logic.Spec.intro fun s wf hF => ?_)
   refine Logic.last (Logic.foldlM (fun _ => Frame P) _
     (fun r F (e : Assignment) => wordsOf F e r)
     (fun F e node layer => layerStep node (words F e layer))

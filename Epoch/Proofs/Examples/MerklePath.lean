@@ -66,8 +66,8 @@ theorem program_builds (n : Nat) (P : Array Nat) :
         Blake3.digest (publicWordsOf e h.root) =
           merkleRoot (Blake3.digest (wordsOf F e h.leaf)) pos
             (h.path.toList.map fun layer => Blake3.digest (wordsOf F e layer.1))) := by
-  refine Logic.Spec.intro fun s wf hF => ?_
   unfold program
+  refine composite_spec (fun _ _ _ _ h => h) (Logic.Spec.intro fun s wf hF => ?_)
   refine Logic.step (privateInputs_spec P 32 8) wf hF fun leaf t wf _ ⟨hF, _⟩ => ?_
   refine Logic.step (Logic.ofFnM (fun _ => Frame P) fun _ => layerInputs_spec P) wf hF
     fun path t wf _ hF => ?_

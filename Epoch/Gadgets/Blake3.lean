@@ -256,18 +256,18 @@ def hash (key : Vector (Value 32) 8) (message : List (Value 32)) (length : Nat)
   let blocks := max 1 ((length + 63) / 64)
   (List.range blocks).foldlM (hashBlock message length blocks swap) key
 
-/-- A 32-byte Merkle node: the keyed hash of `child` and `sibling`, with `child` first if `bit`
-is 0 and second if it is 1. -/
+/-- A 32-byte Merkle node, a composite chip: the keyed hash of `child` and `sibling`, with `child`
+first if `bit` is 0 and second if it is 1. -/
 def merkleNode (key child sibling : Vector (Value 32) 8) (bit : Value 1) :
     CircuitM (Vector (Value 32) 8) :=
-  hash key (child.toList ++ sibling.toList) 64 (.wide bit)
+  composite "merkle node" <| hash key (child.toList ++ sibling.toList) 64 (.wide bit)
 
-/-- The root of a 32-byte Merkle tree of depth `n` above `leaf`: `path` lists, from the leaf up,
+/-- The root of a 32-byte Merkle tree of depth `n` above `leaf`, a composite chip of `n` nodes: `path` lists, from the leaf up,
 each layer's sibling and position bit, and layer `l` hashes under `keys[l]`. -/
 def merkleRoot {n : Nat} (keys : Vector (Vector (Value 32) 8) n)
     (leaf : Vector (Value 32) 8) (path : Vector (Vector (Value 32) 8 × Value 1) n) :
     CircuitM (Vector (Value 32) 8) :=
-  (keys.toList.zip path.toList).foldlM
+  composite s!"merkle root {n}" <| (keys.toList.zip path.toList).foldlM
     (fun node layer => merkleNode layer.1 node layer.2.1 layer.2.2) leaf
 
 end Gadgets.Blake3

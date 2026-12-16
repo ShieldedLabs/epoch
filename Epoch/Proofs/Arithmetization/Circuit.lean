@@ -540,6 +540,18 @@ theorem regionOf_spec (pre : CircuitBuilder → Prop) (T : TypedChip) :
       exact ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩
     · rw [getElem!_pos _ _ (by simp)]; simp
 
+/-- **A composite chip.** Its specification is its body's, for a result about what scopes do
+not record. -/
+theorem composite_spec {α : Type} {pre : CircuitBuilder → Prop} {name : String}
+    {body : CircuitM α} {R : CircuitBuilder → α → CircuitBuilder → Prop}
+    {φ : α → CircuitBuilder → Assignment → Prop}
+    (hR : ∀ s a t (scopes : Array Scope), R s a t → R s a { t with scopes := scopes })
+    (h : CircuitSpec pre body R φ) : CircuitSpec pre (composite name body) R φ := by
+  intro s hs hp
+  obtain ⟨wf, g, r, sem⟩ := h s hs hp
+  exact ⟨wf, ⟨g.regions, g.region, g.publicOutputs, g.homes, g.invocationOrder⟩, hR _ _ _ _ r,
+    fun F e hG => sem F e ⟨hG.regions, hG.region, hG.publicOutputs, hG.homes, hG.invocationOrder⟩⟩
+
 /-- The `w`-bit word public value `p` holds, under assignment `e`. -/
 abbrev publicWordOf {w : Nat} (e : Assignment) (p : PublicValue w) : BitVec w :=
   toWord w (e.pubBits p.id)
