@@ -649,6 +649,13 @@ theorem foldl_layers (pos : Nat) :
       have := h (i + 1) (by simpa using hi)
       simpa [Nat.add_assoc, Nat.add_comm 1 i] using this
 
+/-- A domain key's words are its key words. -/
+theorem wordsOf_domainKeyValues (env : Env) (name : String) :
+    wordsOf env (domainKeyValues name) =
+      _root_.Blake3.keyWords (_root_.Transaction.domainKey name) := by
+  apply Vector.ext; intro i hi
+  simp [wordsOf, domainKeyValues, wordOf_constant]
+
 /-- **A Merkle root.** Its bytes are the transaction statement's Merkle root above the leaf's
 bytes, with the siblings' bytes as the path, if each layer's key is the words of the domain key
 of its height and each bit is its position's bit of `pos`. -/

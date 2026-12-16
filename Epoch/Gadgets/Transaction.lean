@@ -13,11 +13,6 @@ namespace Gadgets.Transaction
 
 open Arithmetization Gadgets.Blake3
 
-/-- The key of domain `name`, as constant words. -/
-def domainKeyValues (name : String) : Vector (Value 32) 8 :=
-  (_root_.Blake3.keyWords (_root_.Transaction.domainKey name)).map fun word =>
-    Value.constant 32 word.toNat
-
 /-- `ivk = H_ivk(ak ‖ nk)`. -/
 def incomingViewingKey (ak nk : Vector (Value 32) 8) :
     CircuitM (Vector (Value 32) 8) :=
@@ -38,9 +33,5 @@ def noteCommitment (apk : Vector (Value 32) 8) (value : Value 64)
 def nullifier (nk commitment : Vector (Value 32) 8) :
     CircuitM (Vector (Value 32) 8) :=
   keyedHash nk commitment.toList 32
-
-/-- The keys of the tree's heights `0` to `n - 1`, as constants. -/
-def nodeKeys (n : Nat) : Vector (Vector (Value 32) 8) n :=
-  Vector.ofFn fun l => domainKeyValues (_root_.Transaction.nodeDomain l)
 
 end Gadgets.Transaction

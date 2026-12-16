@@ -1,5 +1,6 @@
 import Epoch.Gadgets.Compression
 import Epoch.Arithmetization.Log
+import Epoch.Spec.Transaction.Tree
 
 /-!
 # BLAKE3 in circuits
@@ -92,6 +93,15 @@ first if `bit` is 0 and second if it is 1. -/
 def merkleNode (key child sibling : Vector (Value 32) 8) (bit : Value 1) :
     CircuitM (Vector (Value 32) 8) :=
   composite "merkle node" <| hash key (child.toList ++ sibling.toList) 64 (.wide bit)
+
+/-- The key of domain `name`, as constant words. -/
+def domainKeyValues (name : String) : Vector (Value 32) 8 :=
+  (_root_.Blake3.keyWords (_root_.Transaction.domainKey name)).map fun word =>
+    Value.constant 32 word.toNat
+
+/-- The keys of the tree's heights `0` to `n - 1`, as constants. -/
+def nodeKeys (n : Nat) : Vector (Vector (Value 32) 8) n :=
+  Vector.ofFn fun l => domainKeyValues (_root_.Transaction.nodeDomain l)
 
 /-- The root of a 32-byte Merkle tree of depth `n` above `leaf`, a composite chip of `n` nodes:
 `path` lists, from the leaf up, each layer's sibling and position bit, and layer `l` hashes under

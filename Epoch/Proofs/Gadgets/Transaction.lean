@@ -23,13 +23,6 @@ theorem flatMap_bytesOfWord_wordsOf (env : Env) {n : Nat}
   apply List.ext_getElem (by simp); intro i h₁ h₂
   simp [wordsOf]
 
-/-- A domain key's words are its key words. -/
-theorem wordsOf_domainKeyValues (env : Env) (name : String) :
-    wordsOf env (domainKeyValues name) =
-      _root_.Blake3.keyWords (_root_.Transaction.domainKey name) := by
-  apply Vector.ext; intro i hi
-  simp [wordsOf, domainKeyValues, wordOf_constant]
-
 /-- A domain key's words hold the key. -/
 theorem digest_domainKeyValues (env : Env) (name : String) :
     _root_.Blake3.digest (wordsOf env (domainKeyValues name)) =

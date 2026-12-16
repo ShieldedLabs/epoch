@@ -1,5 +1,5 @@
 import Epoch.Examples.MerklePath
-import Epoch.Proofs.Gadgets.Transaction
+import Epoch.Proofs.Gadgets.Blake3
 import Epoch.Proofs.Spec.Blake3
 import Epoch.Proofs.Arithmetization.Lowering
 
@@ -50,7 +50,7 @@ theorem program_builds (n : Nat) :
   exact Spec.seq (Spec.true _) fun leaf => Spec.seq (Spec.true _) fun path =>
     Spec.seq (merkleRoot_spec _ leaf path) fun root => Spec.pure fun env hroot _ _ pos hpos =>
       hroot pos fun l hl => ⟨by
-        simp [Gadgets.Transaction.nodeKeys, Gadgets.Transaction.wordsOf_domainKeyValues],
+        simp [nodeKeys, wordsOf_domainKeyValues],
         hpos l hl⟩
 
 /-! ## Soundness -/
@@ -108,7 +108,7 @@ theorem sound (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C) :
 /-- **A root has one public input.** Every public input on which a chip system the circuit
 lowers to is satisfiable is the encoding of the root it states. -/
 theorem encodePublic_rootOf (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C)
-    (pub : R1CS.PublicInput C.publicWords) (W : R1CS.Witness C.wordLog) (hsat : C.Satisfies pub W) :
+    (pub : PublicInput C.publicWords) (W : R1CS.Witness C.wordLog) (hsat : C.Satisfies pub W) :
     encodePublic C (rootOf C pub) = pub := by
   rw [encodePublic, rootOf, Blake3.keyWords_digest]
   exact Circuit.encodeWords_decodeWords _ hC

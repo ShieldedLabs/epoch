@@ -1,4 +1,4 @@
-import Epoch.Gadgets.Transaction
+import Epoch.Gadgets.Blake3
 import Epoch.Arithmetization.Lowering
 import Epoch.Arithmetization.Encoding
 import Epoch.Spec.Transaction.Tree
@@ -30,7 +30,7 @@ open Arithmetization Gadgets.Blake3
 /-! ## The circuit program
 
 The leaf, then each layer's sibling and position bit, as private inputs (`layerInputs`), and the
-root by `merkleRoot` under the tree's layer keys (`Gadgets.Transaction.nodeKeys`), which the
+root by `merkleRoot` under the tree's layer keys (`nodeKeys`), which the
 circuit makes public. -/
 
 /-- What the program returns: the leaf, each layer's sibling and position bit, and the root. -/
@@ -43,7 +43,7 @@ structure Handles (n : Nat) where
 def program (n : Nat) : CircuitM (Handles n) := do
   let leaf ← privateInputs 8 32
   let path ← Vector.ofFnM fun _ : Fin n => layerInputs
-  let root ← merkleRoot (Gadgets.Transaction.nodeKeys n) leaf path
+  let root ← merkleRoot (nodeKeys n) leaf path
   return ⟨leaf, path, root⟩
 
 /-- The circuit's public values: the root's words. -/
@@ -87,13 +87,13 @@ input encoding lays it out. Its private witness is what the program's handles ho
 open Transaction in
 /-- The public input of root `root` to system `C`: its little-endian word `j` in public word
 `j`. -/
-def encodePublic (C : ChipSystem) (root : Digest) : R1CS.PublicInput C.publicWords :=
+def encodePublic (C : ChipSystem) (root : Digest) : PublicInput C.publicWords :=
   encodeWords C (Blake3.keyWords root)
 
 open Transaction in
 /-- The root public input `pub` states: the bytes of the low 32 bits of the first 8 public
 words. -/
-def rootOf (C : ChipSystem) (pub : R1CS.PublicInput C.publicWords) : Digest :=
+def rootOf (C : ChipSystem) (pub : PublicInput C.publicWords) : Digest :=
   Blake3.digest (decodeWords 32 8 C pub)
 
 /-- The private witness that witness `W` of `C`, on public input `pub`, holds: the values of the
