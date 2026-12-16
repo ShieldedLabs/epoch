@@ -28,14 +28,14 @@ def constantArguments (call : DefinitionCall) : List Nat :=
 root composite's calls name, and whether its second and third calls pass the layer keys, which
 differ, as constants. -/
 def merkleDescription : Except String (List String × List Nat × Bool) := do
-  let D ← describe ((MerklePath.program 3).run {}).2
+  let D ← describe (MerklePath.built 3)
   let calls := ((D.definitions.toList.find? (·.name == "merkle root")).map (·.calls)).getD #[]
   let keys := calls.toList.map constantArguments
   pure (D.definitions.toList.map (·.name), calls.toList.map (·.definition),
     keys.length == 3 && !(keys[1]!).isEmpty && keys[1]! != keys[2]!)
 
 #guard merkleDescription matches
-  .ok (["merkle node", "merkle node", "merkle root", "merkle path"], [0, 1, 1], true)
+  .ok (["merkle node", "merkle node", "merkle root", "circuit"], [0, 1, 1], true)
 
 /-- A call of `idChip` on the constant 3. -/
 def callIdOnThree : CircuitM Unit := do let _ ← callTyped idTyped (#v[Value.constant 8 3], ())

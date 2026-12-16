@@ -24,17 +24,18 @@ the program returns, each private input where it lives.
 namespace Examples.MerklePath
 
 open R1CS (ChipSystem PublicInput Reduction Witness)
-open Arithmetization Gadgets.Blake3
+open Arithmetization hiding Value Values CircuitM callTyped composite privateInput privateInputs
+open Arithmetization.Log Gadgets.Blake3
 
 /-! ## The circuit program
 
 The layer keys as constants, the leaf, then each layer's sibling and
-position bit as private inputs, the root by `merkleRoot`, and the root public. -/
+position bit as private inputs, and the root by `merkleRoot`, which the circuit makes public. -/
 
 open Transaction in
 /-- The key of layer `l`, as constants: the words of the domain key of `node.l`. -/
 def nodeKey (l : Nat) : Vector (Value 32) 8 :=
-  (Blake3.keyWords (domainKey (nodeDomain l))).map fun word => Value.constant 32 word.toNat
+  (Blake3.keyWords (domainKey (nodeDomain l))).map fun word => Log.Value.constant 32 word.toNat
 
 /-- The private inputs of one layer: its sibling, then its position bit. -/
 def layerInputs : CircuitM (Vector (Value 32) 8 × Value 1) := do
@@ -42,36 +43,35 @@ def layerInputs : CircuitM (Vector (Value 32) 8 × Value 1) := do
   let bit ← privateInputs 1 1
   return (sibling, bit[0])
 
-/-- What the program returns: the leaf, each layer's sibling and position bit, and the public
-values the root is. -/
+/-- What the program returns: the leaf, each layer's sibling and position bit, and the root. -/
 structure Handles (n : Nat) where
   leaf : Vector (Value 32) 8
   path : Vector (Vector (Value 32) 8 × Value 1) n
-  root : Vector (PublicValue 32) 8
+  root : Vector (Value 32) 8
 
-/-- The circuit program at depth `n`: the circuit's root chip. -/
-def program (n : Nat) : CircuitM (Handles n) := composite "merkle path" do
+/-- The circuit program at depth `n`. -/
+def program (n : Nat) : CircuitM (Handles n) := do
   let keys := Vector.ofFn fun l : Fin n => nodeKey l
   let leaf ← privateInputs 8 32
   let path ← Vector.ofFnM fun _ : Fin n => layerInputs
-  let rootValues ← merkleRoot keys leaf path
-  let root ← publicOutput rootValues
+  let root ← merkleRoot keys leaf path
   return ⟨leaf, path, root⟩
+
+/-- The circuit's public values: the root's words. -/
+def publics {n : Nat} (h : Handles n) : List Term := h.root.toList.map (·.term)
 
 /-- The program's handles. It is irreducible, as `built` is, so that no proof evaluates the
 program, whose cost grows with the depth; `handles_eq` unfolds it. -/
-@[irreducible] def handles (n : Nat) : Handles n := ((program n).run {}).1
+@[irreducible] def handles (n : Nat) : Handles n := (program n {}).1
 
-theorem handles_eq (n : Nat) : handles n = ((program n).run {}).1 := by unfold handles; rfl
+theorem handles_eq (n : Nat) : handles n = (program n {}).1 := by unfold handles; rfl
 
-/-- The circuit the program builds, before it is finished: where each private input lives.
-`built_eq` unfolds it. -/
-@[irreducible] def built (n : Nat) : CircuitBuilder := ((program n).run {}).2
-
-theorem built_eq (n : Nat) : built n = ((program n).run {}).2 := by unfold built; rfl
+/-- The circuit builder's circuit the program assembles: where each call and private input
+lives. -/
+def built (n : Nat) : CircuitBuilder := (assembled (program n) publics).1
 
 /-- The circuit at depth `n`. -/
-def circuit (n : Nat) : Circuit := (built n).finish
+def circuit (n : Nat) : Circuit := assemble (program n) publics
 
 /-! ## What it proves -/
 
@@ -115,11 +115,11 @@ def rootOf (C : ChipSystem) (pub : PublicInput C.publicWords) : Digest :=
 program's handles. -/
 def extract (n : Nat) (C : ChipSystem) (pub : PublicInput C.publicWords)
     (W : R1CS.Witness C.wordLog) : PathWitness n :=
-  let value := (built n).eval ⟨vectorBits (circuit n) C W, publicBits C pub⟩
-  { leaf := Blake3.digest (Vector.ofFn fun k => toWord 32 (value (handles n).leaf[k].expr))
-    bits := Vector.ofFn fun l => value (handles n).path[l].2.expr 0
+  let env := assembledVal (program n) publics ⟨vectorBits (circuit n) C W, publicBits C pub⟩
+  { leaf := Blake3.digest (Vector.ofFn fun k => toWord 32 ((handles n).leaf[k].term.eval env))
+    bits := Vector.ofFn fun l => (handles n).path[l].2.term.eval env 0
     sib  := Vector.ofFn fun l => Blake3.digest (Vector.ofFn fun k =>
-      toWord 32 (value (handles n).path[l].1[k].expr)) }
+      toWord 32 ((handles n).path[l].1[k].term.eval env)) }
 
 open Transaction in
 /-- The reduction from the statement to the chip system `C`. Completeness is not covered here,

@@ -1,7 +1,7 @@
 import Epoch.Gadgets.Blake3
 import Epoch.Proofs.Arithmetization.Builder
 import Epoch.Arithmetization.Layout
-import Epoch.Proofs.Arithmetization.Circuit
+import Epoch.Proofs.Arithmetization.Log
 import Epoch.Spec.Transaction.Tree
 import Epoch.Proofs.Spec.Blake3
 
@@ -15,7 +15,10 @@ builder program has a `ChipSpec`, proved by walking the part step by step.
 
 namespace Gadgets.Blake3
 
-open Arithmetization Arithmetization.Builder
+open Arithmetization hiding Value Values CircuitM callTyped composite privateInput privateInputs
+  wordOf wordsOf wordOf_constant eval_constant eval_whole wordsOf_of_inputs wordOf_of_input
+  bit_of_input wordsOf_outputs InputsAre callTyped_spec composite_spec inputsAre_of_flatten
+open Arithmetization.Builder Arithmetization.Log
 
 /-- The words of a state of 16 vectors. -/
 def words (F : BuildState) (v : Nat → Bits) (st : Vector (Vec 32) 16) : Vector (BitVec 32) 16 :=
@@ -404,41 +407,36 @@ def keyedNode (key left right : Vector (BitVec 32) 8) : Vector (BitVec 32) 8 :=
 
 /-- **One compression, in a circuit.** It outputs the chaining value of the words passed: the
 chaining value, the block swapped by the swap bits, the block length and the flags. -/
-theorem compress_spec (P : Array Nat) (cv : Vector (Value 32) 8)
+theorem compress_spec (cv : Vector (Value 32) 8)
     (block : Vector (Value 32) 16) (bl fl : Value 32) (swap : Swap) :
-    CircuitSpec (Frame P) (compress cv block bl fl swap)
-      (fun _ _ t => Frame P t)
-      (fun r F e => wordsOf F e r =
-        _root_.Blake3.chainingValue (wordsOf F e cv)
-          (swapBlock (F.eval e swap.values.2.expr 0)
-            (F.eval e swap.values.1.expr 0) (wordsOf F e block))
-          0 (wordOf F e bl) (wordOf F e fl)) := by
-  refine Logic.Spec.intro fun s wf hF => ?_
+    Spec (compress cv block bl fl swap) (fun r env => wordsOf env r =
+        _root_.Blake3.chainingValue (wordsOf env cv)
+          (swapBlock (swap.values.2.term.eval env 0)
+            (swap.values.1.term.eval env 0) (wordsOf env block))
+          0 (wordOf env bl) (wordOf env fl)) := by
   unfold compress
-  refine Logic.step (callTyped_spec _ compression _) wf hF fun outs t wf g ⟨hp, _⟩ => ?_
-  refine Logic.done wf (hF.grow hp)
-    fun F e _ _ ⟨region, inv, houts, hholds, hcv, hblock, hbl, hfl, hwide, hnarrow, _⟩ => ?_
+  refine Spec.seq (callTyped_spec compression _) fun outs => Spec.pure
+    fun env ⟨k, houts, hholds, hcv, hblock, hbl, hfl, hwide, hnarrow, _⟩ => ?_
   rw [houts]
-  dsimp only [compression, compressionInterface, Values.of]
-  rw [wordsOf_outputs, wordsOf_of_inputs (by decide) hcv, wordsOf_of_inputs (by decide) hblock,
-    wordOf_of_input (by decide) hbl, wordOf_of_input (by decide) hfl, bit_of_input hwide,
-    bit_of_input hnarrow]
-  exact compression_sound (fun id => e.vec ⟨region, inv, id⟩) hholds
+  dsimp only [compression, compressionInterface, Log.Values.of]
+  rw [wordsOf_outputs, wordsOf_of_inputs hcv, wordsOf_of_inputs hblock, wordOf_of_input hbl,
+    wordOf_of_input hfl, bit_of_input hwide, bit_of_input hnarrow]
+  exact compression_sound (fun id => env (.call k id)) hholds
 
 /-! ## Hashing, in a circuit -/
 
 /-- A block of the message's values holds the specification's block of its words. -/
-theorem wordsOf_blockValues (F : CircuitBuilder) (e : Assignment) (message : List (Value 32))
+theorem wordsOf_blockValues (env : Env) (message : List (Value 32))
     (index : Nat) :
-    wordsOf F e (blockValues message index) =
-      _root_.Blake3.block ((message.map (wordOf F e)).drop (16 * index)) := by
+    wordsOf env (blockValues message index) =
+      _root_.Blake3.block ((message.map (wordOf env)).drop (16 * index)) := by
   apply Vector.ext; intro j hj
   have hl : (blockValues message index)[j] =
       (message[index * 16 + j]?).getD (Value.constant 32 0) := by
     simp only [blockValues, Vector.getElem_ofFn, List.getD_eq_getElem?_getD, List.getElem?_take,
       hj, ↓reduceIte, List.getElem?_drop]
-  have hr : (_root_.Blake3.block ((message.map (wordOf F e)).drop (16 * index)))[j] =
-      ((message[index * 16 + j]?).map (wordOf F e)).getD 0 := by
+  have hr : (_root_.Blake3.block ((message.map (wordOf env)).drop (16 * index)))[j] =
+      ((message[index * 16 + j]?).map (wordOf env)).getD 0 := by
     simp only [_root_.Blake3.block, Vector.getElem_ofFn, List.getD_eq_getElem?_getD,
       List.getElem?_drop, List.getElem?_map, Nat.mul_comm 16 index]
   simp only [wordsOf, Vector.getElem_ofFn, Fin.getElem_fin, hl, hr]
@@ -463,20 +461,15 @@ theorem drop_swapFirst (narrow wide : Bool) (words : List (BitVec 32)) (i : Nat)
 /-- **One block of a hash.** Compressing block `index` of a message of `length` bytes, at most
 one chunk, is the specification's compression of that block: of the message's words with the
 first block swapped as `swap` says. -/
-theorem hashBlock_spec (P : Array Nat) (message : List (Value 32))
+theorem hashBlock_spec (message : List (Value 32))
     (length : Nat) (swap : Swap) (cv : Vector (Value 32) 8) (index : Nat) :
-    CircuitSpec (Frame P)
-      (hashBlock message length (max 1 ((length + 63) / 64)) swap cv index)
-      (fun _ _ t => Frame P t)
-      (fun r F e => wordsOf F e r =
+    Spec (hashBlock message length (max 1 ((length + 63) / 64)) swap cv index)
+      (fun r env => wordsOf env r =
         _root_.Blake3.chunkStep _root_.Blake3.KEYED_HASH _root_.Blake3.ROOT 0
-          (swapFirst (F.eval e swap.values.2.expr 0) (F.eval e swap.values.1.expr 0)
-            (message.map (wordOf F e))) length true (wordsOf F e cv) index) := by
-  refine Logic.Spec.intro fun s wf hF => ?_
+          (swapFirst (swap.values.2.term.eval env 0) (swap.values.1.term.eval env 0)
+            (message.map (wordOf env))) length true (wordsOf env cv) index) := by
   unfold hashBlock
-  refine Logic.last (compress_spec P _ _ _ _ _) wf hF
-    fun _ t wf _ hF => ⟨hF, ?_⟩
-  intro_facts F e _ _ h
+  refine (compress_spec _ _ _ _ _).mono fun r env h => ?_
   have hlen : blockLength length (max 1 ((length + 63) / 64)) index =
       if index + 1 = _root_.Blake3.blockCount length then length - 64 * index else 64 := by
     simp only [blockLength, _root_.Blake3.blockCount, Nat.mul_comm index 64]
@@ -495,22 +488,18 @@ theorem hashBlock_spec (P : Array Nat) (message : List (Value 32))
 
 /-- **A hash.** Hashing a message of at most one chunk outputs BLAKE3's keyed hash of its words,
 with the first block swapped as `swap` says. -/
-theorem hash_spec (P : Array Nat) (key : Vector (Value 32) 8)
+theorem hash_spec (key : Vector (Value 32) 8)
     (message : List (Value 32)) (length : Nat) (swap : Swap) (h₁ : length ≤ 1024) :
-    CircuitSpec (Frame P) (hash key message length swap h₁)
-      (fun _ _ t => Frame P t)
-      (fun r F e => wordsOf F e r =
-        _root_.Blake3.hashWords (wordsOf F e key) _root_.Blake3.KEYED_HASH
-          (swapFirst (F.eval e swap.values.2.expr 0) (F.eval e swap.values.1.expr 0)
-            (message.map (wordOf F e))) length) := by
+    Spec (hash key message length swap h₁) (fun r env => wordsOf env r =
+        _root_.Blake3.hashWords (wordsOf env key) _root_.Blake3.KEYED_HASH
+          (swapFirst (swap.values.2.term.eval env 0) (swap.values.1.term.eval env 0)
+            (message.map (wordOf env))) length) := by
   unfold hash
-  refine Logic.mono (Logic.foldlM (fun _ => Frame P) _
-    (fun r F (e : Assignment) => wordsOf F e r)
-    (fun F e cv index => _root_.Blake3.chunkStep _root_.Blake3.KEYED_HASH _root_.Blake3.ROOT 0
-      (swapFirst (F.eval e swap.values.2.expr 0) (F.eval e swap.values.1.expr 0)
-        (message.map (wordOf F e))) length true cv index)
-    (fun cv i _ => hashBlock_spec P message length swap cv _) key)
-    (fun _ h => h) (fun _ _ _ _ _ h => h) fun _ _ F e _ _ _ h => ?_
+  refine (Spec.foldlM (fun r env => wordsOf env r)
+    (fun env cv index => _root_.Blake3.chunkStep _root_.Blake3.KEYED_HASH _root_.Blake3.ROOT 0
+      (swapFirst (swap.values.2.term.eval env 0) (swap.values.1.term.eval env 0)
+        (message.map (wordOf env))) length true cv index)
+    (fun cv i => hashBlock_spec message length swap cv i) _ key).mono fun r env h => ?_
   rw [h, _root_.Blake3.hashWords_eq_foldl _ _ _ _ h₁]
 
 theorem toList_block {words : List (BitVec 32)} (h : words.length = 16) :
@@ -533,29 +522,24 @@ theorem swapFirst_halves (b : Bool) (x y : Vector (BitVec 32) 8) :
 
 /-- **A Merkle node.** Its words are the node above the child's and the sibling's, in the order
 the bit says. -/
-theorem merkleNode_spec (P : Array Nat)
+theorem merkleNode_spec
     (key child sibling : Vector (Value 32) 8) (bit : Value 1) :
-    CircuitSpec (Frame P) (merkleNode key child sibling bit)
-      (fun _ _ t => Frame P t)
-      (fun r F e => wordsOf F e r =
-        if F.eval e bit.expr 0 then
-          keyedNode (wordsOf F e key) (wordsOf F e sibling)
-            (wordsOf F e child)
+    Spec (merkleNode key child sibling bit) (fun r env => wordsOf env r =
+        if bit.term.eval env 0 then
+          keyedNode (wordsOf env key) (wordsOf env sibling)
+            (wordsOf env child)
         else
-          keyedNode (wordsOf F e key) (wordsOf F e child)
-            (wordsOf F e sibling)) := by
+          keyedNode (wordsOf env key) (wordsOf env child)
+            (wordsOf env sibling)) := by
   unfold merkleNode
-  refine composite_spec (fun _ _ _ _ h => h) (Logic.Spec.intro fun s wf hF => ?_)
-  refine Logic.last (hash_spec P key _ 64 (.wide bit) (by decide)) wf hF
-    fun _ t wf _ hF => ⟨hF, ?_⟩
-  intro_facts F e _ _ h
-  have hchildren : (child.toList ++ sibling.toList).map (wordOf F e) =
-      (wordsOf F e child).toList ++ (wordsOf F e sibling).toList := by
+  refine composite_spec ((hash_spec key _ 64 (.wide bit) (by decide)).mono fun r env h => ?_)
+  have hchildren : (child.toList ++ sibling.toList).map (wordOf env) =
+      (wordsOf env child).toList ++ (wordsOf env sibling).toList := by
     rw [List.map_append]
     congr 1 <;> apply List.ext_getElem (by simp) <;> intro j h₁ h₂ <;> simp [wordsOf]
   rw [h, hchildren]
   simp only [Swap.values, eval_constant, Nat.zero_testBit, Bool.and_false, swapFirst_halves]
-  cases F.eval e bit.expr 0 <;> rfl
+  cases bit.term.eval env 0 <;> rfl
 
 /-- One layer of a Merkle root over words: the node above `node` and the sibling, in the order
 the bit says. -/
@@ -598,31 +582,25 @@ theorem foldl_layers (pos : Nat) :
 /-- **A Merkle root.** Its bytes are the transaction statement's Merkle root above the leaf's
 bytes, with the siblings' bytes as the path, if each layer's key is the words of the domain key
 of its height and each bit is its position's bit of `pos`. -/
-theorem merkleRoot_spec {n : Nat} (P : Array Nat)
+theorem merkleRoot_spec {n : Nat}
     (keys : Vector (Vector (Value 32) 8) n) (leaf : Vector (Value 32) 8)
     (path : Vector (Vector (Value 32) 8 × Value 1) n) :
-    CircuitSpec (Frame P) (merkleRoot keys leaf path)
-      (fun _ _ t => Frame P t)
-      (fun r F e => ∀ pos : Nat, (∀ l (h : l < n),
-          wordsOf F e keys[l] =
+    Spec (merkleRoot keys leaf path) (fun r env => ∀ pos : Nat, (∀ l (h : l < n),
+          wordsOf env keys[l] =
             _root_.Blake3.keyWords (Transaction.domainKey (Transaction.nodeDomain l)) ∧
-          pos.testBit l = F.eval e path[l].2.expr 0) →
-        _root_.Blake3.digest (wordsOf F e r) =
-          Transaction.merkleRoot (_root_.Blake3.digest (wordsOf F e leaf)) pos
-            (path.toList.map fun layer => _root_.Blake3.digest (wordsOf F e layer.1))) := by
+          pos.testBit l = path[l].2.term.eval env 0) →
+        _root_.Blake3.digest (wordsOf env r) =
+          Transaction.merkleRoot (_root_.Blake3.digest (wordsOf env leaf)) pos
+            (path.toList.map fun layer => _root_.Blake3.digest (wordsOf env layer.1))) := by
   -- Each layer, as words.
-  let words (F : CircuitBuilder) (e : Assignment)
+  let words (env : Env)
       (layer : Vector (Value 32) 8 × Vector (Value 32) 8 × Value 1) :=
-    (wordsOf F e layer.1, wordsOf F e layer.2.1, F.eval e layer.2.2.expr 0)
+    (wordsOf env layer.1, wordsOf env layer.2.1, layer.2.2.term.eval env 0)
   unfold merkleRoot
-  refine composite_spec (fun _ _ _ _ h => h) (Logic.Spec.intro fun s wf hF => ?_)
-  refine Logic.last (Logic.foldlM (fun _ => Frame P) _
-    (fun r F (e : Assignment) => wordsOf F e r)
-    (fun F e node layer => layerStep node (words F e layer))
-    (fun node _ _ => merkleNode_spec P _ node _ _) leaf) wf hF
-    fun r t wf _ hF => ⟨hF, ?_⟩
-  intro_facts F e _ _ h pos hlayers
-  rw [h, ← List.foldl_map (f := words F e), Transaction.merkleRoot, foldl_layers pos _ 0]
+  refine composite_spec ((Spec.foldlM (fun r env => wordsOf env r)
+    (fun env node layer => layerStep node (words env layer))
+    (fun node _ => merkleNode_spec _ node _ _) _ leaf).mono fun r env h pos hlayers => ?_)
+  rw [h, ← List.foldl_map (f := words env), Transaction.merkleRoot, foldl_layers pos _ 0]
   · congr 1
     apply List.ext_getElem (by simp)
     intro l h₁ h₂
