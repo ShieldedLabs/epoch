@@ -26,10 +26,10 @@ def constants (words : List Word) : List (Value 32) :=
 
 /-- The circuit: each length's hash, under the test key, made public. -/
 def hashes : CircuitM Unit := do
-  let r ← Gadgets.Blake3.new
   let key := (keyWords Vectors.key).map fun w => Value.constant 32 w.toNat
-  for len in lengths do
-    let digest ← Gadgets.Blake3.hash r key (constants (wordsOfBytes (input len))) len .none
+  for h : len in lengths do
+    let digest ← Gadgets.Blake3.hash key (constants (wordsOfBytes (input len))) len .none
+      (by simp [lengths] at h; omega)
     let _ ← publicOutput digest
 
 /-- The digests the circuit's generated witness makes public, if it satisfies the lowered

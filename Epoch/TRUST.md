@@ -28,8 +28,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
      vectors equal the values passed, one segment of the interface at a time, and its outputs
      are the invocation's; and each public output is its value.
    - **Gadgets** (`Epoch/Proofs/Gadgets`). The chip builder produces each chip's IR from its
-     program, and the chip's proof is about that program; the kernel checks once per chip that it is
-     well formed, and that its interface is as calls bind it. The BLAKE3 gadgets' specifications
+     program, and the chip's proof is about that program; a `TypedChip` holds the kernel's check,
+     once per chip, that it is well formed, that its vectors are at most 64 bits, and that its
+     interface is as calls bind it. The BLAKE3 gadgets' specifications
      (`compress_spec`, `hash_spec`, `merkleNode_spec`, and `merkleRoot_spec`, stated against
      the transaction statement's `merkleRoot`) build on the chip's.
    - **Circuits** (`Epoch/Proofs/Examples`). A circuit's proof composes its program's
@@ -133,20 +134,20 @@ Lean, which are checked by compiled code, and which do not exist yet.
   adding a line to a program adds one step and one name to its proof. Loops use `Logic.foldlM`
   and `Logic.ofFnM`, whose invariant `I i` holds before step `i`, so a loop can add to the
   circuit as it goes: a per-Action loop that publishes 16 words takes
-  `I i = Frame regions (P ++ replicate (16 * i) 32)`. A program ending `let x ← m; pure x` is
+  `I i = Frame (P ++ replicate (16 * i) 32)`. A program ending `let x ← m; pure x` is
   elaborated as `m`, so its proof ends with `Logic.last` on `m`.
 - **Widths are types.** Chip vectors are `Vec w` and circuit values are `Value w`; programs
   and proofs never state their widths.
-- **A chip is called through its interface.** Each chip states its `Interface` in segments of
-  one width, and checks it once with `decide +kernel`. A gadget calls it with `callTyped`,
-  passing values typed by the segments and getting typed outputs back, so widths hold by
-  construction. Its call's specification reads each segment with `wordsOf_of_inputs`,
+- **A chip is called by its `TypedChip`.** Each chip states its `Interface` in segments of one
+  width, and its `TypedChip` checks it once with `decide +kernel`. A gadget calls it with
+  `callTyped`, which finds the chip's region or adds it, passing values typed by the segments and
+  getting typed outputs back, so a call's region exists and its inputs' number and widths hold
+  by construction; no program names a region. Its call's specification reads each segment with `wordsOf_of_inputs`,
   `wordOf_of_input` or `bit_of_input`, and its outputs with `wordsOf_outputs`, and applies the
   chip's theorem.
 - **Gadgets share one frame.** A gadget's specification asks of the circuit a `Frame`: the
-  regions it calls exist with their chips, and the public values have widths `P`. Each gadget
-  asks only that its own region is listed, so gadgets of different chips compose with no
-  conversion. The circuit builder's operations are stated the same way: `privateInputs_spec`
+  public values have widths `P`. Its calls find their own regions, so gadgets of different
+  chips compose with no conversion. The circuit builder's operations are stated the same way: `privateInputs_spec`
   keeps the frame, and `publicOutput_spec` extends `P` by its values' widths, so a circuit's
   proof chains them like gadgets.
 - **Public values are typed.** `publicOutput` returns a `PublicValue w` per value, and its
@@ -155,31 +156,28 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **A chip's theorem comes from its program's.** `ChipSpec.holds` gives a well-formed chip's
   program specification whenever its constraints hold, and `Input.word`, `Input.bit`,
   `words_of_inputs` and `Output.word` read its named inputs and outputs as the chip's vectors.
-- **One kernel check per chip.** A chip's well-formedness and its interface are checked together,
-  in one `decide +kernel`, so the kernel builds the chip once (`compressionChip_checks`).
+- **One kernel check per chip.** A chip's well-formedness, widths and interface are checked
+  together, in one `decide +kernel` in its `TypedChip`, so the kernel builds the chip once
+  (`Gadgets.Blake3.compression`).
 - **Nothing evaluates a program.** Chips, a circuit's built state and its handles are
   `@[irreducible]`, each with an `_eq` lemma proved in its defining module. Proofs never use
   `rfl`, `show` or `decide` against them; the kernel evaluates each chip only for its
   well-formedness and interface checks. The kernel ignores `@[irreducible]`, so a proof must
   not leave it to decide that two forms of a chip's vector name are equal: the interface readers
   give each name exactly as the chip's theorem states it (`ids k`, not `(Vector.ofFn ids)[k]`).
-- **A circuit lowers only if it means what its program wrote.** Lowering holds every program
-  built with the builder's operations to these rules, so that a circuit not yet proved cannot
-  lower into something else; a program that writes the builder's state directly is outside them.
-  The specifications require the first three (`call_spec`, `callTyped_spec`, `hash_spec`), so a
-  proved program keeps them. Only lowering checks the widths and that each value fits, so a
-  proved circuit must also be shown to lower, as its soundness theorem assumes and CI checks.
-  Each is an error the builder records or `finish` finds (`Circuit.errors`), with a test in
-  `Epoch/Tests/LoweringChecks.lean`:
-  - a call's region exists, and its inputs are its chip's in number and width;
-  - a typed call's interface is its chip's (`Interface.Of`);
-  - a hash is at most one chunk;
-  - every chip vector and expression is at most 64 bits, which a copy constraint holds;
-  - every value in a copy constraint fits: at most 64 bits, which also bounds each public value,
-    its constant below `2 ^ width`, and each placement inside its width and inside its source,
-    which exists.
-  A new operation adds its rule here, with its test, when its specification assumes something
-  lowering could check. And a specification's hypotheses should exclude only what no caller
+- **Rule out by construction what can be; lowering checks the rest.** Programs built with the
+  builder's operations cannot write what no circuit means where a type can say so: a call's
+  region exists and its inputs and interface are its chip's (`TypedChip`, `callTyped`), every
+  chip vector is at most 64 bits (`TypedChip`), and a hash is at most one chunk (`hash`'s
+  length bound). A program that writes the builder's state directly, or calls `callRegion`, is
+  outside them, and lowering checks the first two again, since a `Circuit` is data. What the
+  types do not rule out, lowering rejects (`Circuit.errors`), with a test in
+  `Epoch/Tests/LoweringChecks.lean`: every value in a copy constraint fits, at most 64 bits,
+  which also bounds each public value, its constant below `2 ^ width`, and each placement inside
+  its width and inside its source, which exists; and every private input lives in a call input.
+  Only lowering checks these, so a proved circuit must also be shown to lower, as its soundness
+  theorem assumes and CI checks. A new operation states what it needs in its types where it can,
+  and otherwise adds its rule here, with its test. And a specification's hypotheses should exclude only what no caller
   needs: `hash_spec` once assumed a non-empty message, which hid that the gadget hashed the empty
   one wrongly.
 - **Public inputs are decoded generically.** A circuit whose public values are words of one

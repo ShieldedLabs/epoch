@@ -294,13 +294,9 @@ theorem compressionProgram_spec :
   exact ChipSpec.last (outputWords_spec st) wf
     fun _ _ _ ⟨inp, hnamed, hrounds⟩ houts => ⟨st, inp, hnamed, hrounds, houts⟩
 
-/-- The chip is well formed (one linear pass over its expressions, and its names are distinct),
-and its interface is `compressionInterface`: one kernel check, which builds the chip once. -/
-theorem compressionChip_checks :
-    compressionChip.WellFormed = true ∧ compressionInterface.Of compressionChip := by
-  decide +kernel
-
-theorem compressionChip_wellFormed : compressionChip.WellFormed = true := compressionChip_checks.1
+/-- The chip is well formed (one linear pass over its expressions, and its names are distinct):
+`compression`'s kernel check. -/
+theorem compressionChip_wellFormed : compressionChip.WellFormed = true := compression.checks.2.1
 
 /-- **Soundness of the compression chip.** If its constraints hold, its outputs are the BLAKE3
 chaining value of its inputs: the chaining value, the block swapped as the narrow and wide swap
@@ -406,16 +402,12 @@ def keyedNode (key left right : Vector (BitVec 32) 8) : Vector (BitVec 32) 8 :=
 
 /-! ## In a circuit -/
 
-/-- The compression chip's interface is its chip's. -/
-theorem compression_interface : compressionInterface.Of compressionChip := compressionChip_checks.2
-
 /-- **One compression, in a circuit.** It outputs the chaining value of the words passed: the
 chaining value, the block swapped by the swap bits, the block length and the flags. -/
-theorem compress_spec {regions : List (Nat × Chip)} (region : Nat)
-    (hreg : (region, compressionChip) ∈ regions) (P : Array Nat) (cv : Vector (Value 32) 8)
+theorem compress_spec (P : Array Nat) (cv : Vector (Value 32) 8)
     (block : Vector (Value 32) 16) (bl fl : Value 32) (swap : Swap) :
-    CircuitSpec (Frame regions P) (compress region cv block bl fl swap)
-      (fun _ _ t => Frame regions P t)
+    CircuitSpec (Frame P) (compress cv block bl fl swap)
+      (fun _ _ t => Frame P t)
       (fun r F e => wordsOf F e r =
         _root_.Blake3.chainingValue (wordsOf F e cv)
           (swapBlock (F.eval e swap.values.2.expr 0)
@@ -423,12 +415,11 @@ theorem compress_spec {regions : List (Nat × Chip)} (region : Nat)
           0 (wordOf F e bl) (wordOf F e fl)) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold compress
-  refine Logic.step (callTyped_spec _ region compressionChip compressionInterface
-    compression_interface _ fun _ h => h.1 _ hreg) wf hF fun outs t wf g ⟨hp, _, _⟩ => ?_
-  refine Logic.done wf (hF.grow g hp)
-    fun F e _ _ ⟨inv, houts, hholds, hcv, hblock, hbl, hfl, hwide, hnarrow, _⟩ => ?_
+  refine Logic.step (callTyped_spec _ compression _) wf hF fun outs t wf g ⟨hp, _⟩ => ?_
+  refine Logic.done wf (hF.grow hp)
+    fun F e _ _ ⟨region, inv, houts, hholds, hcv, hblock, hbl, hfl, hwide, hnarrow, _⟩ => ?_
   rw [houts]
-  dsimp only [compressionInterface, Values.of]
+  dsimp only [compression, compressionInterface, Values.of]
   rw [wordsOf_outputs, wordsOf_of_inputs (by decide) hcv, wordsOf_of_inputs (by decide) hblock,
     wordOf_of_input (by decide) hbl, wordOf_of_input (by decide) hfl, bit_of_input hwide,
     bit_of_input hnarrow]
@@ -472,19 +463,18 @@ theorem drop_swapFirst (narrow wide : Bool) (words : List (BitVec 32)) (i : Nat)
 /-- **One block of a hash.** Compressing block `index` of a message of `length` bytes, at most
 one chunk, is the specification's compression of that block: of the message's words with the
 first block swapped as `swap` says. -/
-theorem hashBlock_spec {regions : List (Nat × Chip)} (region : Nat)
-    (hreg : (region, compressionChip) ∈ regions) (P : Array Nat) (message : List (Value 32))
+theorem hashBlock_spec (P : Array Nat) (message : List (Value 32))
     (length : Nat) (swap : Swap) (cv : Vector (Value 32) 8) (index : Nat) :
-    CircuitSpec (Frame regions P)
-      (hashBlock region message length (max 1 ((length + 63) / 64)) swap cv index)
-      (fun _ _ t => Frame regions P t)
+    CircuitSpec (Frame P)
+      (hashBlock message length (max 1 ((length + 63) / 64)) swap cv index)
+      (fun _ _ t => Frame P t)
       (fun r F e => wordsOf F e r =
         _root_.Blake3.chunkStep _root_.Blake3.KEYED_HASH _root_.Blake3.ROOT 0
           (swapFirst (F.eval e swap.values.2.expr 0) (F.eval e swap.values.1.expr 0)
             (message.map (wordOf F e))) length true (wordsOf F e cv) index) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold hashBlock
-  refine Logic.last (compress_spec region hreg P _ _ _ _ _) wf hF
+  refine Logic.last (compress_spec P _ _ _ _ _) wf hF
     fun _ t wf _ hF => ⟨hF, ?_⟩
   intro_facts F e _ _ h
   have hlen : blockLength length (max 1 ((length + 63) / 64)) index =
@@ -505,24 +495,21 @@ theorem hashBlock_spec {regions : List (Nat × Chip)} (region : Nat)
 
 /-- **A hash.** Hashing a message of at most one chunk outputs BLAKE3's keyed hash of its words,
 with the first block swapped as `swap` says. -/
-theorem hash_spec {regions : List (Nat × Chip)} (region : Nat)
-    (hreg : (region, compressionChip) ∈ regions) (P : Array Nat) (key : Vector (Value 32) 8)
+theorem hash_spec (P : Array Nat) (key : Vector (Value 32) 8)
     (message : List (Value 32)) (length : Nat) (swap : Swap) (h₁ : length ≤ 1024) :
-    CircuitSpec (Frame regions P) (hash region key message length swap)
-      (fun _ _ t => Frame regions P t)
+    CircuitSpec (Frame P) (hash key message length swap h₁)
+      (fun _ _ t => Frame P t)
       (fun r F e => wordsOf F e r =
         _root_.Blake3.hashWords (wordsOf F e key) _root_.Blake3.KEYED_HASH
           (swapFirst (F.eval e swap.values.2.expr 0) (F.eval e swap.values.1.expr 0)
             (message.map (wordOf F e))) length) := by
   unfold hash
-  rw [ite_eq_right (show ¬ 1024 < length by omega)]
-  dsimp only
-  refine Logic.mono (Logic.foldlM (fun _ => Frame regions P) _
+  refine Logic.mono (Logic.foldlM (fun _ => Frame P) _
     (fun r F (e : Assignment) => wordsOf F e r)
     (fun F e cv index => _root_.Blake3.chunkStep _root_.Blake3.KEYED_HASH _root_.Blake3.ROOT 0
       (swapFirst (F.eval e swap.values.2.expr 0) (F.eval e swap.values.1.expr 0)
         (message.map (wordOf F e))) length true cv index)
-    (fun cv i _ => hashBlock_spec region hreg P message length swap cv _) key)
+    (fun cv i _ => hashBlock_spec P message length swap cv _) key)
     (fun _ h => h) (fun _ _ _ _ _ h => h) fun _ _ F e _ _ _ h => ?_
   rw [h, _root_.Blake3.hashWords_eq_foldl _ _ _ _ h₁]
 
@@ -546,11 +533,10 @@ theorem swapFirst_halves (b : Bool) (x y : Vector (BitVec 32) 8) :
 
 /-- **A Merkle node.** Its words are the node above the child's and the sibling's, in the order
 the bit says. -/
-theorem merkleNode_spec {regions : List (Nat × Chip)} (region : Nat)
-    (hreg : (region, compressionChip) ∈ regions) (P : Array Nat)
+theorem merkleNode_spec (P : Array Nat)
     (key child sibling : Vector (Value 32) 8) (bit : Value 1) :
-    CircuitSpec (Frame regions P) (merkleNode region key child sibling bit)
-      (fun _ _ t => Frame regions P t)
+    CircuitSpec (Frame P) (merkleNode key child sibling bit)
+      (fun _ _ t => Frame P t)
       (fun r F e => wordsOf F e r =
         if F.eval e bit.expr 0 then
           keyedNode (wordsOf F e key) (wordsOf F e sibling)
@@ -560,7 +546,7 @@ theorem merkleNode_spec {regions : List (Nat × Chip)} (region : Nat)
             (wordsOf F e sibling)) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold merkleNode
-  refine Logic.last (hash_spec region hreg P key _ 64 (.wide bit) (by decide)) wf hF
+  refine Logic.last (hash_spec P key _ 64 (.wide bit) (by decide)) wf hF
     fun _ t wf _ hF => ⟨hF, ?_⟩
   intro_facts F e _ _ h
   have hchildren : (child.toList ++ sibling.toList).map (wordOf F e) =
@@ -612,12 +598,11 @@ theorem foldl_layers (pos : Nat) :
 /-- **A Merkle root.** Its bytes are the transaction statement's Merkle root above the leaf's
 bytes, with the siblings' bytes as the path, if each layer's key is the words of the domain key
 of its height and each bit is its position's bit of `pos`. -/
-theorem merkleRoot_spec {n : Nat} {regions : List (Nat × Chip)} (region : Nat)
-    (hreg : (region, compressionChip) ∈ regions) (P : Array Nat)
+theorem merkleRoot_spec {n : Nat} (P : Array Nat)
     (keys : Vector (Vector (Value 32) 8) n) (leaf : Vector (Value 32) 8)
     (path : Vector (Vector (Value 32) 8 × Value 1) n) :
-    CircuitSpec (Frame regions P) (merkleRoot region keys leaf path)
-      (fun _ _ t => Frame regions P t)
+    CircuitSpec (Frame P) (merkleRoot keys leaf path)
+      (fun _ _ t => Frame P t)
       (fun r F e => ∀ pos : Nat, (∀ l (h : l < n),
           wordsOf F e keys[l] =
             _root_.Blake3.keyWords (Transaction.domainKey (Transaction.nodeDomain l)) ∧
@@ -631,10 +616,10 @@ theorem merkleRoot_spec {n : Nat} {regions : List (Nat × Chip)} (region : Nat)
     (wordsOf F e layer.1, wordsOf F e layer.2.1, F.eval e layer.2.2.expr 0)
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold merkleRoot
-  refine Logic.last (Logic.foldlM (fun _ => Frame regions P) _
+  refine Logic.last (Logic.foldlM (fun _ => Frame P) _
     (fun r F (e : Assignment) => wordsOf F e r)
     (fun F e node layer => layerStep node (words F e layer))
-    (fun node _ _ => merkleNode_spec region hreg P _ node _ _) leaf) wf hF
+    (fun node _ _ => merkleNode_spec P _ node _ _) leaf) wf hF
     fun r t wf _ hF => ⟨hF, ?_⟩
   intro_facts F e _ _ h pos hlayers
   rw [h, ← List.foldl_map (f := words F e), Transaction.merkleRoot, foldl_layers pos _ 0]

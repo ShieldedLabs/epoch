@@ -28,7 +28,7 @@ open Arithmetization Gadgets.Blake3
 
 /-! ## The circuit program
 
-The compression region, the layer keys as constants, the leaf, then each layer's sibling and
+The layer keys as constants, the leaf, then each layer's sibling and
 position bit as private inputs, the root by `merkleRoot`, and the root public. -/
 
 open Transaction in
@@ -49,19 +49,14 @@ structure Handles (n : Nat) where
   path : Vector (Vector (Value 32) 8 × Value 1) n
   root : Vector (PublicValue 32) 8
 
-/-- The circuit program at depth `n`, after the compression region `blake3`. -/
-def body (n blake3 : Nat) : CircuitM (Handles n) := do
+/-- The circuit program at depth `n`. -/
+def program (n : Nat) : CircuitM (Handles n) := do
   let keys := Vector.ofFn fun l : Fin n => nodeKey l
   let leaf ← privateInputs 8 32
   let path ← Vector.ofFnM fun _ : Fin n => layerInputs
-  let rootValues ← merkleRoot blake3 keys leaf path
+  let rootValues ← merkleRoot keys leaf path
   let root ← publicOutput rootValues
   return ⟨leaf, path, root⟩
-
-/-- The circuit program at depth `n`. -/
-def program (n : Nat) : CircuitM (Handles n) := do
-  let blake3 ← Gadgets.Blake3.new
-  body n blake3
 
 /-- The program's handles. It is irreducible, as `built` is, so that no proof evaluates the
 program, whose cost grows with the depth; `handles_eq` unfolds it. -/

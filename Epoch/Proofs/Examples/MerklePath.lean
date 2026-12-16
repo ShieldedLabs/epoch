@@ -44,22 +44,22 @@ theorem wordsOf_nodeKey (F : CircuitBuilder) (e : Assignment) (l : Nat) :
 /-! ## The program -/
 
 /-- One layer's private inputs keep the frame. -/
-theorem layerInputs_spec (regions : List (Nat × Chip)) (P : Array Nat) :
-    CircuitSpec (Frame regions P) layerInputs (fun _ _ t => Frame regions P t)
+theorem layerInputs_spec (P : Array Nat) :
+    CircuitSpec (Frame P) layerInputs (fun _ _ t => Frame P t)
       (fun _ _ _ => True) := by
   refine Logic.Spec.intro fun s wf hF => ?_
   unfold layerInputs
-  refine Logic.step (privateInputs_spec regions P 32 8) wf hF fun _ t wf _ ⟨hF, _⟩ => ?_
-  refine Logic.step (privateInputs_spec regions P 1 1) wf hF fun _ t wf _ ⟨hF, _⟩ => ?_
+  refine Logic.step (privateInputs_spec P 32 8) wf hF fun _ t wf _ ⟨hF, _⟩ => ?_
+  refine Logic.step (privateInputs_spec P 1 1) wf hF fun _ t wf _ ⟨hF, _⟩ => ?_
   exact Logic.done wf hF fun _ _ _ _ _ _ => trivial
 
-/-- **What the program builds.** From a circuit whose compression region is `blake3` and whose
-public values have widths `P`, the program adds the root's 8 public values, of 32 bits, and in
+/-- **What the program builds.** From a circuit whose public values have widths `P`, the program
+adds the root's 8 public values, of 32 bits, and in
 every circuit it grows into, their bytes are the Merkle root of the leaf's bytes with the
 path's, at any position whose bits are the path's. -/
-theorem body_spec (n blake3 : Nat) (P : Array Nat) :
-    CircuitSpec (Frame [(blake3, compressionChip)] P) (body n blake3)
-      (fun _ h t => Frame [(blake3, compressionChip)] (P ++ Array.replicate 8 32) t ∧
+theorem program_builds (n : Nat) (P : Array Nat) :
+    CircuitSpec (Frame P) (program n)
+      (fun _ h t => Frame (P ++ Array.replicate 8 32) t ∧
         ∀ k : Fin 8, h.root[k].id = P.size + k)
       (fun h F e => ∀ pos : Nat,
         (∀ l (hl : l < n), pos.testBit l = F.eval e h.path[l].2.expr 0) →
@@ -67,30 +67,20 @@ theorem body_spec (n blake3 : Nat) (P : Array Nat) :
           merkleRoot (Blake3.digest (wordsOf F e h.leaf)) pos
             (h.path.toList.map fun layer => Blake3.digest (wordsOf F e layer.1))) := by
   refine Logic.Spec.intro fun s wf hF => ?_
-  unfold body
-  refine Logic.step (privateInputs_spec _ P 32 8) wf hF fun leaf t wf _ ⟨hF, _⟩ => ?_
-  refine Logic.step (Logic.ofFnM (fun _ => Frame [(blake3, compressionChip)] P)
-    fun _ => layerInputs_spec [(blake3, compressionChip)] P) wf hF
+  unfold program
+  refine Logic.step (privateInputs_spec P 32 8) wf hF fun leaf t wf _ ⟨hF, _⟩ => ?_
+  refine Logic.step (Logic.ofFnM (fun _ => Frame P) fun _ => layerInputs_spec P) wf hF
     fun path t wf _ hF => ?_
-  refine Logic.step (merkleRoot_spec blake3 (List.mem_singleton_self _) P _ leaf path) wf hF
+  refine Logic.step (merkleRoot_spec P _ leaf path) wf hF
     fun root t wf _ hF => ?_
-  refine Logic.step (publicOutput_spec _ P (by decide) root) wf hF
+  refine Logic.step (publicOutput_spec P (by decide) root) wf hF
     fun ids t wf _ hR => ?_
   refine Logic.done wf ⟨hR.1, hR.2.1⟩ ?_
   intro_facts F e _ _ _ _ hroot hpub pos hpos
   rw [hpub, hroot pos fun l hl => ⟨by simp [wordsOf_nodeKey], hpos l hl⟩]
 
-/-- The circuit after the compression region. -/
-def afterNew : CircuitBuilder := (Gadgets.Blake3.new.run {}).2
-
-theorem afterNew_frame : Frame [(0, compressionChip)] #[] afterNew :=
-  ⟨fun _ h => (List.mem_singleton.mp h) ▸ ⟨by decide, rfl⟩, rfl⟩
-
-theorem afterNew_wf : afterNew.WF :=
-  (addRegion_spec (fun _ => True) "blake3 compression" compressionChip {}
-    (fun _ h => absurd h (by simp)) trivial).1
-
-theorem run_program (n : Nat) : (body n 0).run afterNew = (program n).run {} := rfl
+/-- The empty circuit is well formed. -/
+theorem empty_wf : ({} : CircuitBuilder).WF := fun _ h => absurd h (by simp)
 
 /-! ## Soundness -/
 
@@ -105,11 +95,10 @@ theorem program_spec (n : Nat) :
           merkleRoot (Blake3.digest (wordsOf (built n) e (handles n).leaf)) pos
             ((handles n).path.toList.map fun layer =>
               Blake3.digest (wordsOf (built n) e layer.1)) := by
-  obtain ⟨-, -, ⟨hF, hroot⟩, sem⟩ := body_spec n 0 #[] afterNew afterNew_wf afterNew_frame
-  rw [run_program] at hF hroot sem
+  obtain ⟨-, -, ⟨hF, hroot⟩, sem⟩ := program_builds n #[] {} empty_wf rfl
   rw [← handles_eq] at hroot sem
   rw [← built_eq] at hF sem
-  refine ⟨fun k => by simpa using hroot k, by simpa using hF.2,
+  refine ⟨fun k => by simpa using hroot k, by simpa [Frame] using hF,
     fun e hH pos hpos => sem (built n) e (CircuitBuilder.Grows.refl _) hH pos hpos⟩
 
 theorem publicWords_eq (n : Nat) {C : ChipSystem} (hC : (circuit n).lower = some C) :

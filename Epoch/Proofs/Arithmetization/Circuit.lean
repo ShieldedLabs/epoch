@@ -385,17 +385,14 @@ theorem CircuitBuilder.HasRegion.grow {region : Nat} {chip : Chip} {s t : Circui
     (h : s.HasRegion region chip) (hG : s.Grows t) : t.HasRegion region chip :=
   ⟨Nat.lt_of_lt_of_le h.1 hG.regions, (hG.region region h.1).1.trans h.2⟩
 
-/-- What gadgets need of a circuit and keep: each region of `regions` exists with its chip,
-and the public values have widths `P`. Each gadget asks only that its own region is listed, so
-gadgets of different chips share one frame. -/
-def Frame (regions : List (Nat × Chip)) (P : Array Nat) (s : CircuitBuilder) : Prop :=
-  (∀ rc ∈ regions, s.HasRegion rc.1 rc.2) ∧ s.publicWidths = P
+/-- What gadgets need of a circuit and keep: the public values have widths `P`. A gadget's calls
+find their regions, so the frame names none. -/
+def Frame (P : Array Nat) (s : CircuitBuilder) : Prop := s.publicWidths = P
 
-/-- The frame holds in a state that grows from one where it holds, with the same public values. -/
-theorem Frame.grow {regions : List (Nat × Chip)} {P : Array Nat} {s t : CircuitBuilder}
-    (h : Frame regions P s) (g : s.Grows t) (hp : t.publicWidths = s.publicWidths) :
-    Frame regions P t :=
-  ⟨fun rc hrc => (h.1 rc hrc).grow g, hp.trans h.2⟩
+/-- The frame holds in a state with the same public values. -/
+theorem Frame.grow {P : Array Nat} {s t : CircuitBuilder} (h : Frame P s)
+    (hp : t.publicWidths = s.publicWidths) : Frame P t :=
+  hp.trans h
 
 /-! ## Values as words -/
 
@@ -467,9 +464,9 @@ theorem run_privateInput (w : Nat) (s : CircuitBuilder) :
        { s with privateInputs := s.privateInputs.push (w, none) }) := rfl
 
 /-- A private input is the whole of the next private input, and keeps the frame. -/
-theorem privateInput_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : Nat) :
-    CircuitSpec (Frame regions P) (privateInput w)
-      (fun s v t => Frame regions P t ∧ v = .whole w (.privateInput s.privateInputs.size) ∧
+theorem privateInput_spec (P : Array Nat) (w : Nat) :
+    CircuitSpec (Frame P) (privateInput w)
+      (fun s v t => Frame P t ∧ v = .whole w (.privateInput s.privateInputs.size) ∧
         t.privateInputs.size = s.privateInputs.size + 1)
       (fun _ _ _ => True) := by
   intro s hs hF
@@ -477,12 +474,12 @@ theorem privateInput_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : Na
   have g : s.Grows { s with privateInputs := s.privateInputs.push (w, none) } :=
     ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩,
       List.prefix_refl _, fun _ _ h => home?_push s _ h, List.prefix_refl _⟩
-  exact ⟨hs, g, ⟨hF.grow g rfl, rfl, by simp⟩, fun _ _ _ _ => trivial⟩
+  exact ⟨hs, g, ⟨hF.grow rfl, rfl, by simp⟩, fun _ _ _ _ => trivial⟩
 
 /-- `n` private inputs are the wholes of the next `n`, and keep the frame. -/
-theorem privateInputs_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : Nat) :
-    ∀ n, CircuitSpec (Frame regions P) (privateInputs n w)
-      (fun s v t => Frame regions P t ∧
+theorem privateInputs_spec (P : Array Nat) (w : Nat) :
+    ∀ n, CircuitSpec (Frame P) (privateInputs n w)
+      (fun s v t => Frame P t ∧
         (∀ i : Fin n, v[i] = .whole w (.privateInput (s.privateInputs.size + i))) ∧
         t.privateInputs.size = s.privateInputs.size + n)
       (fun _ _ _ => True)
@@ -499,8 +496,8 @@ theorem privateInputs_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : N
       simp only [privateInputs]; rw [Vector.ofFnM_succ]
     refine Logic.Spec.intro fun s wf hF => ?_
     rw [hsplit]
-    refine Logic.step (privateInputs_spec regions P w n) wf hF fun as t wf _ ⟨hF, has, ht⟩ => ?_
-    refine Logic.step (privateInput_spec regions P w) wf hF fun a u wf _ ⟨hF, ha, hu⟩ => ?_
+    refine Logic.step (privateInputs_spec P w n) wf hF fun as t wf _ ⟨hF, has, ht⟩ => ?_
+    refine Logic.step (privateInput_spec P w) wf hF fun a u wf _ ⟨hF, ha, hu⟩ => ?_
     refine Logic.done wf ⟨hF, fun i => ?_, by rw [hu, ht]; omega⟩ fun _ _ _ _ _ _ => trivial
     refine Fin.lastCases ?_ (fun j => ?_) i
     · simp [ha, ht]
@@ -508,31 +505,40 @@ theorem privateInputs_spec (regions : List (Nat × Chip)) (P : Array Nat) (w : N
       simp only [Fin.getElem_fin, Fin.val_castSucc] at this ⊢
       rw [Vector.getElem_push_lt j.isLt]; exact this
 
-theorem run_addRegion (name : String) (chip : Chip) (s : CircuitBuilder) :
-    (addRegion name chip).run s =
-      (s.regions.size, { s with regions := s.regions.push ⟨name, chip, 0, #[]⟩ }) := rfl
+theorem run_regionOf (T : TypedChip) (s : CircuitBuilder) :
+    (regionOf T).run s = match s.regionOf? T with
+      | some region => (region, s)
+      | none => (s.regions.size, { s with regions := s.regions.push ⟨T.name, T.chip, 0, #[]⟩ }) :=
+  rfl
 
-/-- A new region is the next region, with chip `chip`. -/
-theorem addRegion_spec (pre : CircuitBuilder → Prop) (name : String) (chip : Chip) :
-    CircuitSpec pre (addRegion name chip)
-      (fun s r t => r = s.regions.size ∧ t.HasRegion r chip ∧
-        t.privateInputs = s.privateInputs ∧ t.publicWidths = s.publicWidths)
+/-- The region of a chip: one with its chip, found or added. -/
+theorem regionOf_spec (pre : CircuitBuilder → Prop) (T : TypedChip) :
+    CircuitSpec pre (regionOf T)
+      (fun s r t => t.HasRegion r T.chip ∧ t.privateInputs = s.privateInputs ∧
+        t.publicWidths = s.publicWidths)
       (fun _ _ _ => True) := by
   intro s hs _
-  rw [run_addRegion]
-  refine ⟨fun r hr => ?_, ⟨by simp, fun r hr => ?_, List.prefix_refl _,
-    fun _ _ h => h, List.prefix_refl _⟩, ⟨rfl, ⟨by simp, ?_⟩, rfl, rfl⟩,
-    fun _ _ _ _ => trivial⟩
-  · simp only [Array.size_push] at hr
-    by_cases hlt : r < s.regions.size
-    · rw [getElem!_pos _ r (by simpa using hr), Array.getElem_push_lt hlt]
-      have := hs r hlt; rwa [getElem!_pos _ r hlt] at this
-    · have : r = s.regions.size := by omega
-      subst this
-      rw [getElem!_pos _ _ (by simp)]; simp
-  · rw [getElem!_pos _ r (by simp; omega), Array.getElem_push_lt hr, getElem!_pos _ r hr]
-    exact ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩
-  · rw [getElem!_pos _ _ (by simp)]; simp
+  rw [run_regionOf]
+  split
+  next region hfind =>
+    obtain ⟨hlt, hp, -⟩ := Array.findIdx?_eq_some_iff_getElem.mp hfind
+    simp only [Bool.and_eq_true, beq_iff_eq] at hp
+    exact ⟨hs, CircuitBuilder.Grows.refl s, ⟨⟨hlt, by simp only; rw [getElem!_pos s.regions region hlt]; exact hp.2⟩,
+      rfl, rfl⟩, fun _ _ _ _ => trivial⟩
+  next =>
+    refine ⟨fun r hr => ?_, ⟨by simp, fun r hr => ?_, List.prefix_refl _,
+      fun _ _ h => h, List.prefix_refl _⟩, ⟨⟨by simp, ?_⟩, rfl, rfl⟩,
+      fun _ _ _ _ => trivial⟩
+    · simp only [Array.size_push] at hr
+      by_cases hlt : r < s.regions.size
+      · rw [getElem!_pos _ r (by simpa using hr), Array.getElem_push_lt hlt]
+        have := hs r hlt; rwa [getElem!_pos _ r hlt] at this
+      · have : r = s.regions.size := by omega
+        subst this
+        rw [getElem!_pos _ _ (by simp)]; simp
+    · rw [getElem!_pos _ r (by simp; omega), Array.getElem_push_lt hr, getElem!_pos _ r hr]
+      exact ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩
+    · rw [getElem!_pos _ _ (by simp)]; simp
 
 /-- The `w`-bit word public value `p` holds, under assignment `e`. -/
 abbrev publicWordOf {w : Nat} (e : Assignment) (p : PublicValue w) : BitVec w :=
@@ -550,10 +556,10 @@ theorem run_publishOne {w : Nat} (value : Value w) (s : CircuitBuilder) :
                 publicOutputs := s.publicOutputs.push (s.publicWidths.size, value.expr) }) := rfl
 
 /-- One public output is the next public value, after `P`, and its word is its value's. -/
-theorem publishOne_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Nat} (hw : w ≤ 64)
+theorem publishOne_spec (P : Array Nat) {w : Nat} (hw : w ≤ 64)
     (value : Value w) :
-    CircuitSpec (Frame regions P) (publishOne value)
-      (fun s p t => Frame regions (P.push w) t ∧ p.id = P.size ∧
+    CircuitSpec (Frame P) (publishOne value)
+      (fun s p t => Frame (P.push w) t ∧ p.id = P.size ∧
         t.privateInputs = s.privateInputs)
       (fun p F e => publicWordOf e p = wordOf F e value) := by
   intro s hs hF
@@ -563,7 +569,7 @@ theorem publishOne_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Nat}
                               (s.publicWidths.size, value.expr) } :=
     ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩, by simp,
       fun _ _ h => h, List.prefix_refl _⟩
-  refine ⟨hs, g, ⟨⟨fun rc hrc => (hF.1 rc hrc).grow g, by simp [hF.2]⟩, by simp [hF.2], rfl⟩,
+  refine ⟨hs, g, ⟨by simp [Frame, show s.publicWidths = P from hF], by simp [show s.publicWidths = P from hF], rfl⟩,
     fun F e hG hH => toWord_congr fun row hrow => ?_⟩
   refine finish_publicOutput F e hH.2 ?_ (by omega) (by rw [value.width_eq]; exact hrow)
   obtain ⟨t, ht⟩ := hG.publicOutputs
@@ -577,9 +583,9 @@ theorem push_append_replicate (P : Array Nat) (n w : Nat) :
 
 /-- **Public outputs.** Making `n` values of `w` bits public: they are the next `n` public
 values, after `P`, and each one's word is its value's. -/
-theorem publicOutput_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Nat} (hw : w ≤ 64) :
-    ∀ {n} (values : Vector (Value w) n), CircuitSpec (Frame regions P) (publicOutput values)
-      (fun s ps t => Frame regions (P ++ Array.replicate n w) t ∧
+theorem publicOutput_spec (P : Array Nat) {w : Nat} (hw : w ≤ 64) :
+    ∀ {n} (values : Vector (Value w) n), CircuitSpec (Frame P) (publicOutput values)
+      (fun s ps t => Frame (P ++ Array.replicate n w) t ∧
         (∀ k : Fin n, ps[k].id = P.size + k) ∧ t.privateInputs = s.privateInputs)
       (fun ps F e => publicWordsOf e ps = wordsOf F e values)
   | 0, values => by
@@ -595,9 +601,9 @@ theorem publicOutput_spec (regions : List (Nat × Chip)) (P : Array Nat) {w : Na
       simp only [publicOutput]; rw [Vector.ofFnM_succ]; simp
     refine Logic.Spec.intro fun s wf hF => ?_
     rw [hsplit]
-    refine Logic.step (publicOutput_spec regions P hw values.pop) wf hF
+    refine Logic.step (publicOutput_spec P hw values.pop) wf hF
       fun ps t wf _ ⟨hF, hps, ht⟩ => ?_
-    refine Logic.step (publishOne_spec regions _ hw values[n]) wf hF
+    refine Logic.step (publishOne_spec _ hw values[n]) wf hF
       fun p u wf _ ⟨hF, hp, hu⟩ => ?_
     refine Logic.done wf ⟨push_append_replicate P n w ▸ hF, fun k => ?_, hu.trans ht⟩
       fun _ _ _ _ hfirst hlast => ?_
@@ -720,13 +726,6 @@ theorem run_bindInputs (target : Nat → InvocationVector) :
       simp only [List.getElem_cons_succ]
       exact srcs k (by simpa using hk₁) (by simpa using hk₂)
 
-theorem run_call (region : Nat) (inputs : List LinearExpression) (s : CircuitBuilder)
-    (h : region < s.regions.size) :
-    (call region inputs).run s = (callRegion region inputs).run s := by
-  unfold call
-  show (if region < s.regions.size then callRegion region inputs else _).run s = _
-  rw [ite_eq_left h]
-
 theorem run_callRegion (region : Nat) (inputs : List LinearExpression) (s : CircuitBuilder) :
     (callRegion region inputs).run s =
       let r := s.regions[region]!
@@ -747,7 +746,7 @@ theorem getElem!_modify {α : Type} [Inhabited α] (xs : Array α) (i j : Nat) (
     by_cases hij : i = j <;> simp [hij, hj]
   · rw [getElem!_neg _ j (by simpa using hj), getElem!_neg _ j hj]; simp [hj]
 
-/-- **A call.** Run from a state whose region `region` has chip `chip`, with one input of the
+/-- **A call of a region.** Run from a state whose region `region` has chip `chip`, with one input of the
 chip's width per chip input: the result is the outputs of a new invocation of the region, whose
 chip constraints hold and whose inputs equal the values passed, in every circuit it grows
 into. -/
@@ -756,7 +755,7 @@ theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
     (hlen : inputs.length = chip.inputs.length)
     (hw : ∀ k (h₁ : k < chip.inputs.length) (h₂ : k < inputs.length),
       inputs[k].width = chip.committedWidth chip.inputs[k].id) :
-    CircuitSpec pre (call region inputs)
+    CircuitSpec pre (callRegion region inputs)
       (fun s outs t => t.publicWidths = s.publicWidths ∧
         t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size ∧
         outs = chip.outputs.map (fun o => LinearExpression.whole (chip.committedWidth o.id)
@@ -770,7 +769,7 @@ theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
           e.vec ⟨region, inv, chip.inputs[k].id⟩ row = F.eval e inputs[k] row) := by
   intro s hs hp
   obtain ⟨hr, hchip⟩ := hpre s hp
-  rw [run_call region inputs s hr, run_callRegion]
+  rw [run_callRegion]
   dsimp only
   generalize hR0 : s.regions[region]! = R0 at hchip ⊢
   subst hchip
@@ -934,13 +933,11 @@ theorem values_of_eq {segments : List Segment} {region inv inv' : Nat}
 
 theorem run_get (s : CircuitBuilder) : (get : CircuitM CircuitBuilder).run s = (s, s) := rfl
 
-/-- **A call, through its chip's interface.** Its outputs are the output vectors of an
-invocation of the region, whose chip's constraints hold on its vectors and whose input vectors
-equal the values passed. -/
-theorem callTyped_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
+/-- A call of a region, through its chip's interface. -/
+theorem callRegionTyped_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
     (I : Interface) (hI : I.Of chip) (inputs : Values I.inputs)
     (hpre : ∀ s, pre s → s.HasRegion region chip) :
-    CircuitSpec pre (callTyped region I inputs)
+    CircuitSpec pre (callRegionTyped region I inputs)
       (fun s _ t => t.publicWidths = s.publicWidths ∧
         t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size)
       (fun outs F e => ∃ inv, outs = Values.of I.outputs region inv ∧
@@ -964,12 +961,9 @@ theorem callTyped_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Ch
   refine Logic.Spec.intro fun s wf hp => ?_
   have hget : s.regions.getD region default = s.regions[region]! := by
     rw [getElem!_pos s.regions region (hpre s hp).1]; simp [Array.getD, (hpre s hp).1]
-  have hcheck : (checkInterface region I (s.regions[region]!).chip).run s = ((), s) := by
-    rw [(hpre s hp).2]; simp only [checkInterface, hI, ↓reduceIte]; rfl
-  show circuitLogic.Post s _ [] _ ((checkInterface region I (s.regions.getD region default).chip >>=
-    fun _ => call region inputs.exprs >>= fun _ =>
+  show circuitLogic.Post s _ [] _ ((callRegion region inputs.exprs >>= fun _ =>
       pure (Values.of I.outputs region (s.regions.getD region default).invocations)).run s)
-  rw [hget, StateT.run_bind, hcheck]
+  rw [hget]
   refine Logic.step hcall wf hp fun outs t wf _ ⟨hP, hS, hR, houts⟩ => ?_
   refine Logic.done wf ⟨hP, hS, hR⟩ fun F e _ _ ⟨inv, houts', hholds, hinputs⟩ => ?_
   refine ⟨inv, values_of_eq ?_, hholds, inputsAre_of_flatten F e region inv inputs
@@ -983,6 +977,24 @@ theorem callTyped_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Ch
       simp only [← hI.1, List.getElem_map]
     rw [hentry]
     exact fun row hrow h64 => hinputs k hk h₂ row h64 hrow
+
+/-- **A call of a chip.** Its outputs are the output vectors of an invocation of a region of
+the chip, whose constraints hold on its vectors and whose input vectors equal the values
+passed. -/
+theorem callTyped_spec (pre : CircuitBuilder → Prop) (T : TypedChip)
+    (inputs : Values T.interface.inputs) :
+    CircuitSpec pre (callTyped T inputs)
+      (fun s _ t => t.publicWidths = s.publicWidths ∧
+        t.privateInputs.size = s.privateInputs.size)
+      (fun outs F e => ∃ region inv, outs = Values.of T.interface.outputs region inv ∧
+        T.chip.Holds (fun id => e.vec ⟨region, inv, id⟩) ∧
+        InputsAre F e region inv T.interface.inputs inputs) := by
+  refine Logic.Spec.intro fun s wf hp => ?_
+  unfold callTyped
+  refine Logic.step (regionOf_spec pre T) wf hp fun region t wf _ ⟨hreg, hpi, hpw⟩ => ?_
+  refine Logic.last (callRegionTyped_spec (fun u => u = t) region T.chip T.interface T.checks.1
+    inputs fun _ h => h ▸ hreg) wf rfl fun _ u wf _ ⟨hP, hS, _⟩ =>
+      ⟨⟨hP.trans hpw, by rw [hS, hpi]⟩, fun _ _ _ _ _ ⟨inv, h⟩ => ⟨region, inv, h⟩⟩
 
 /-- Input vectors `ids k` equal to values `xs`: their words are the vectors'. -/
 theorem wordsOf_of_inputs {F : CircuitBuilder} {e : Assignment} {region inv w n : Nat}

@@ -10,14 +10,16 @@ the first input to take a private input whole: the private input lives there, wi
 constraint. `finish` turns the calls and public outputs into copy constraints, with every
 private input read where it lives.
 
-A program can ask for what no circuit means: a call to a region that does not exist, inputs that
-are not its chip's, a value placed outside its source or its width. The builder records each as
-an error, and `finish` adds what it finds wrong with the whole circuit; a circuit with an error
-does not lower (`Circuit.lower`). This holds for programs built with the builder's operations;
-a program that writes the builder's state directly is outside it. Some rules are also what the
-specifications require (a call's region, inputs and interface, a hash's length), so a proved
-program keeps them; the rest (the widths, and that each value fits) only lowering checks, so a
-proved circuit is also shown to lower, as its soundness theorem assumes.
+A program calls a chip only through a `TypedChip`: the chip, its interface, and the kernel's
+check that the interface is the chip's and that every vector is at most 64 bits. The call finds
+the chip's region, or adds it, so a call's region exists and its inputs are its chip's, in number
+and width, by construction. What a program can still ask for that no circuit means, a value placed
+outside its source or its width, or a private input no call takes, `finish` finds; a circuit with
+an error does not lower (`Circuit.lower`). Lowering also checks what the builder ensures, since a
+`Circuit` is data. This holds for programs built with the builder's operations; a program that
+writes the builder's state directly, or calls `callRegion`, is outside it. The specifications
+require what the types ensure; the fits only lowering checks, so a proved circuit is also shown to
+lower, as its soundness theorem assumes.
 
 A call takes its inputs in the chip's declaration order and returns its outputs in that order.
 -/
@@ -189,10 +191,6 @@ structure CircuitBuilder where
 
 abbrev CircuitM := StateM CircuitBuilder
 
-/-- Adds a region of `chip`. Returns its position. -/
-def addRegion (name : String) (chip : Chip) : CircuitM Nat :=
-  modifyGet fun s => (s.regions.size, { s with regions := s.regions.push ⟨name, chip, 0, #[]⟩ })
-
 /-- A private input of `width` bits. -/
 def privateInput (width : Nat) : CircuitM (Value width) :=
   modifyGet fun s =>
@@ -238,7 +236,10 @@ def bindInputs (region invocation : Nat) (chip : Chip) (inputs : List LinearExpr
       chip's {chip.inputs.map (chip.committedWidth ·.id)}"
     pure []
 
-/-- `call`, of a region that exists. -/
+/-- The next invocation of region `region`, which exists, with `inputs` in its chip's
+declaration order. Returns its outputs, in declaration order. Internal: a program calls a chip
+through `callTyped`, which finds its region and passes inputs of its interface's widths. Inputs
+whose number or widths are not the chip's are an error. -/
 def callRegion (region : Nat) (inputs : List LinearExpression) :
     CircuitM (List LinearExpression) := do
   let r := (← get).regions[region]!
@@ -252,21 +253,10 @@ def callRegion (region : Nat) (inputs : List LinearExpression) :
   return r.chip.outputs.map fun named =>
     LinearExpression.whole (r.chip.committedWidth named.id) (.invocation (target named.id))
 
-/-- The next invocation of region `region`, with `inputs` in its chip's declaration order.
-Returns its outputs, in declaration order. A gadget wraps it with its chip's typed interface,
-`callTyped`. A call of a region that does not exist, or whose inputs' number or widths are not
-the chip's, is an error. -/
-def call (region : Nat) (inputs : List LinearExpression) : CircuitM (List LinearExpression) :=
-  get >>= fun s =>
-    if region < s.regions.size then callRegion region inputs
-    else do
-      reject s!"a call to region {region}, which does not exist"
-      pure []
-
 /-! ## Typed calls
 
-Lean's typing of `call`: a chip's interface lists its inputs and outputs in segments of one
-width, a call passes values of those widths, and gets values back. It builds what `call` does. -/
+A chip's interface lists its inputs and outputs in segments of one width; a call passes values
+of those widths, and gets values back. -/
 
 /-- A run of a chip's inputs or outputs of one width: their committed vectors, in order. -/
 structure Segment where
@@ -302,8 +292,8 @@ def Values.of : (segments : List Segment) → (region inv : Nat) → Values segm
 def Segment.flatten (segments : List Segment) : List (Nat × Nat) :=
   segments.flatMap fun g => g.ids.toList.map (·, g.width)
 
-/-- `I` is `chip`'s interface: its inputs and outputs, with their widths, in order. A chip's
-proof checks this once, in the kernel; `callTyped` checks it at every call. -/
+/-- `I` is `chip`'s interface: its inputs and outputs, with their widths, in order. A
+`TypedChip` checks this once, in the kernel. -/
 def Interface.Of (I : Interface) (chip : Chip) : Prop :=
   chip.inputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.inputs ∧
   chip.outputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.outputs
@@ -311,19 +301,40 @@ def Interface.Of (I : Interface) (chip : Chip) : Prop :=
 instance (I : Interface) (chip : Chip) : Decidable (I.Of chip) := by
   unfold Interface.Of; infer_instance
 
-/-- An error unless `I` is `chip`'s interface. -/
-def checkInterface (region : Nat) (I : Interface) (chip : Chip) : CircuitM Unit :=
-  if I.Of chip then pure ()
-  else reject s!"a call to region {region} through an interface that is not its chip's"
+/-- A chip a program can call: the chip, its name, and its interface, with the kernel's check
+that the interface is the chip's, that the chip is well formed, and that every vector of it is at
+most 64 bits, which a copy constraint can hold. -/
+structure TypedChip where
+  name      : String
+  chip      : Chip
+  interface : Interface
+  checks    : interface.Of chip ∧ chip.WellFormed = true ∧ chip.committedWidths.all (· ≤ 64) ∧
+    chip.expressions.all (·.width ≤ 64)
 
-/-- A call of region `region` through its chip's interface `I`: the outputs are the new
-invocation's output vectors. An interface that is not the chip's is an error. -/
-def callTyped (region : Nat) (I : Interface) (inputs : Values I.inputs) :
+/-- The region of `T` in `s`, if it has one: the first with `T`'s name and chip. -/
+def CircuitBuilder.regionOf? (s : CircuitBuilder) (T : TypedChip) : Option Nat :=
+  s.regions.findIdx? fun r => r.name == T.name && r.chip == T.chip
+
+/-- The region of `T`: the one the circuit has, or a new one. -/
+def regionOf (T : TypedChip) : CircuitM Nat := modifyGet fun s =>
+  match s.regionOf? T with
+  | some region => (region, s)
+  | none => (s.regions.size, { s with regions := s.regions.push ⟨T.name, T.chip, 0, #[]⟩ })
+
+/-- `callRegion`, with inputs and outputs typed by the chip's interface `I`. Internal, as
+`callRegion` is. -/
+def callRegionTyped (region : Nat) (I : Interface) (inputs : Values I.inputs) :
     CircuitM (Values I.outputs) := do
-  let r := (← get).regions.getD region default
-  checkInterface region I r.chip
-  let _ ← call region inputs.exprs
-  return Values.of I.outputs region r.invocations
+  let invocation := ((← get).regions.getD region default).invocations
+  let _ ← callRegion region inputs.exprs
+  return Values.of I.outputs region invocation
+
+/-- A call of chip `T`: the next invocation of its region, with `inputs` for its interface's
+inputs. Returns the invocation's outputs. -/
+def callTyped (T : TypedChip) (inputs : Values T.interface.inputs) :
+    CircuitM (Values T.interface.outputs) := do
+  let region ← regionOf T
+  callRegionTyped region T.interface inputs
 
 /-- A public value of `w` bits: its position among the circuit's public values. -/
 structure PublicValue (w : Nat) where
