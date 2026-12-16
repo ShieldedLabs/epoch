@@ -259,7 +259,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
     each operation that commits a vector adds the rows that pin it to its source and no more,
     and the builder lists the rest as assertions. From any inputs, `Chip.compute` gives such an
     assignment (`Chip.computes_compute`), and a chip with no assertions holds on it; the
-    compression chip does (`compressionChip_holds_compute`). That it is the only one below each
+    compression chip does (`compressionChip_holds_compute`), and a chip with assertions where
+    they hold on it (`CompleteSpec.holds_iff`). That it is the only one below each
     vector's width is not proved: it would also need each witness source to read its operands
     no wider than its vector, which well-formedness does not check.
   - *Logs*: witness generation's environment, computed call by call from private inputs and the
