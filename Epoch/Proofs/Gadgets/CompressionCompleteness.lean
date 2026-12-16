@@ -1,5 +1,6 @@
 import Epoch.Gadgets.Blake3
 import Epoch.Proofs.Arithmetization.Completeness
+import Epoch.Proofs.Arithmetization.LogCompleteness
 
 /-!
 # The compression chip is complete
@@ -86,5 +87,30 @@ theorem compressionChip_holds_compute (inputs : Nat → Bits) :
   change compressionChip.WellFormed = true at hwf
   rw [compressionChip_eq] at hwf ⊢
   exact compressionProgram_complete.holds_compute hwf inputs
+
+/-! ## The hash gadgets call only complete chips -/
+
+/-- The compression chip, typed, holds on what it computes from any inputs. -/
+theorem compression_complete : compression.Complete := fun inputs =>
+  compressionChip_holds_compute inputs
+
+theorem compress_calls (cv : Vector (Value 32) 8) (block : Vector (Value 32) 16)
+    (blockLength flags : Value 32) (swap : Swap) :
+    CallsComplete (compress cv block blockLength flags swap) :=
+  .bind (.callTyped compression_complete _) fun _ => .pure _
+
+theorem hash_calls (key : Vector (Value 32) 8) (message : List (Value 32)) (length : Nat)
+    (swap : Swap) (h : length ≤ 1024) : CallsComplete (hash key message length swap h) := by
+  unfold hash
+  exact CallsComplete.foldlM (fun _ _ => compress_calls _ _ _ _ _) _ _
+
+theorem merkleNode_calls (key child sibling : Vector (Value 32) 8) (bit : Value 1) :
+    CallsComplete (merkleNode key child sibling bit) :=
+  .composite (hash_calls _ _ _ _ _)
+
+theorem merkleRoot_calls {n : Nat} (keys : Vector (Vector (Value 32) 8) n)
+    (leaf : Vector (Value 32) 8) (path : Vector (Vector (Value 32) 8 × Value 1) n) :
+    CallsComplete (merkleRoot keys leaf path) :=
+  .composite (CallsComplete.foldlM (fun _ _ => merkleNode_calls _ _ _ _) _ _)
 
 end Gadgets.Blake3

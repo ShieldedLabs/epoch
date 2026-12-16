@@ -45,7 +45,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
    1; at depth 0 it does not), and
    `encodePublic_rootOf` says each public input `C` accepts is the encoding of the root it
    states, by the round trip proved once for every circuit whose public values are words of
-   one width (`Circuit.encodeWords_decodeWords`). No proof evaluates a circuit, so their
+   one width (`Circuit.encodeWords_decodeWords`). `Examples.MerklePath.complete` is
+   `Reduction.Complete`, for every depth and every `C` the circuit lowers to: every leaf, position
+   and path whose Merkle root is `root` encodes to a witness that satisfies `C` on `root`'s public
+   input (see completeness, below). No proof evaluates a circuit, so their
    cost does not grow with the number of invocations. The kernel does evaluate each chip once, to
    check it is well formed and its interface is as calls bind it, so that cost grows with the
    chip's size; chips are fixed size. All of this is kernel-checked and uses only the standard
@@ -176,7 +179,12 @@ Lean, which are checked by compiled code, and which do not exist yet.
   `words_of_inputs` and `Output.word` read its named inputs and outputs as the chip's vectors.
 - **One kernel check per chip.** A chip's well-formedness, widths and interface are checked
   together, in one `decide +kernel` in its `TypedChip`, so the kernel builds the chip once
-  (`Gadgets.Blake3.compression`).
+  (`Gadgets.Blake3.compression`). Well-formedness covers what soundness and completeness rely on:
+  expressions and witness sources read only earlier positions, input and output names are
+  distinct, inputs are distinct plain vectors, and every expression and constraint reads only
+  bits below the widths of what it reads (`Chip.WidthsFit`, which finds each position's width in
+  a map keyed by binary digits, so its steps grow near the chip's size). The compression chip's
+  check takes about 18 s, most of it the width check; it took about 6 s before that check.
 - **Nothing evaluates a program.** Chips and a circuit's handles are `@[irreducible]`, each with
   an `_eq` lemma proved in its defining module. Proofs never use
   `rfl`, `show` or `decide` against them; the kernel evaluates each chip only for its
@@ -193,7 +201,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
   each value reads only what is made before it (`logErrors`); every value in a copy constraint
   fits, at most 64 bits, which also bounds each public value, its
   constant below `2 ^ width`, and each placement inside its width and inside its source, which
-  exists; and every private input lives in a call input. Only lowering checks these, so a proved
+  exists; every private input lives in a call input; and, for a circuit with no other error,
+  each copy constraint reads inside its vectors' widths (`Circuit.PlacementsFit`, which the fit
+  checks imply and completeness uses). Only lowering checks these, so a proved
   circuit must also be shown to lower, as its soundness theorem assumes and CI checks. A new
   operation states what it needs in its types where it can, and otherwise adds its rule here, with
   its test. And a specification's hypotheses should exclude only what no caller needs: `hash_spec`
@@ -221,17 +231,26 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## Outside the chain
 
-- **Witness generation** (`Arithmetization.Witness`) affects only completeness: it is not
-  proved, and soundness holds for every witness. Each chip's witness sources say how to compute
-  its committed vectors; they are not constraints.
-- **Completeness** is proved for chips, not yet for circuits. A chip built with the builder's
-  operations holds exactly when each committed vector holds what its witness source computes from
-  the vectors before it and its assertions hold (`CompleteSpec.holds_iff`): each operation that
-  commits a vector adds the rows that pin it to its source and no more, and the builder lists the
-  rest as assertions. The compression chip, which asserts nothing, holds exactly when it computes
-  (`compressionChip_holds_iff`). Such an assignment exists for any inputs: well-formedness checks
-  that each witness source reads only positions before its vector, so computing them in order, as
-  witness generation does, gives one (`Chip.computes_compute`). That it is the only one is not
-  proved, since a vector's bits above its width are free. For a circuit, the Merkle path reduction's
-  witness encoding is still a placeholder, and the test vector shows only that one witness satisfies
-  the system.
+- **Witness generation** (`Arithmetization.Witness`) computes, on machine words, the witness that
+  `Arithmetization.Encoding` defines; that the two agree is not proved. Soundness holds for every
+  witness, and completeness is proved of `Encoding`'s, which is the reduction's
+  `encodeWitness`; the check program uses `Witness.generate` and checks its result with
+  `System.check`.
+- **Completeness** is proved, in layers that mirror soundness's, each once:
+  - *Chips*: a chip built with the builder's operations holds exactly when each committed vector
+    holds what its witness source computes and its assertions hold (`CompleteSpec.holds_iff`);
+    each operation that commits a vector adds the rows that pin it to its source and no more,
+    and the builder lists the rest as assertions. From any inputs, `Chip.compute` gives such an
+    assignment (`Chip.computes_compute`), and a chip with no assertions holds on it; the
+    compression chip does (`compressionChip_holds_compute`). That it is the only one is not
+    proved.
+  - *Logs*: witness generation's environment, computed call by call from any private inputs
+    (`computedEnv`), holds a numbered log whose chips are all complete
+    (`holdsAll_computedEnv`; `CallsComplete` states it of a program and composes).
+  - *Assembly*: the replay places each call and private input so that the assignment giving each
+    invocation its call's vectors satisfies the assembled circuit (`AssemblyFacts.holds`).
+  - *Lowering*: an assignment that satisfies a circuit encodes to a witness and public input that
+    satisfy the chip system it lowers to (`Circuit.lower_complete`), for well-formed chips whose
+    vectors' columns lowering keeps apart (`Chip.columns_spec`).
+  `assemble_complete` composes them, and `Examples.MerklePath.complete` reads the Merkle path's
+  relation into it.

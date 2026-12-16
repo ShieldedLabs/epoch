@@ -2,6 +2,7 @@ import Epoch.Proofs.Arithmetization.Lowering
 import Epoch.Proofs.Arithmetization.Widths
 import Epoch.Proofs.Arithmetization.Layout
 import Epoch.Proofs.Lists
+import Epoch.Arithmetization.Encoding
 
 /-!
 # Lowering is complete
@@ -64,40 +65,6 @@ theorem gatesHold_of_eq {R : R1CS.Chip} {chip : Chip} {name : String} {ports : L
     (hR : R = chip.lower name ports) (w : Fin (2 ^ R.wordLog) → Word)
     (h : chip.Holds (chip.decode w)) : R.GatesHold w := by
   subst hR; exact lower_complete chip name ports w h
-
-/-! ## Encoding an assignment -/
-
-/-- The region and invocation of `C` whose words hold word `u`, the first if any. -/
-def ownerOf (C : ChipSystem) (u : Nat) : Option (Nat × Nat) :=
-  (List.range C.regions.size).findSome? fun r =>
-    match C.regions[r]? with
-    | some reg =>
-      if reg.wordBase ≤ u ∧ u < reg.wordEnd then some (r, (u - reg.wordBase) / reg.chip.numWords)
-      else none
-    | none => none
-
-/-- The bit an invocation's column `q` holds under assignment `a`: the bit of the committed
-vector whose columns hold it, if any. -/
-def columnValue (S : Circuit) (a : Assignment) (r inv q : Nat) : Bool :=
-  let chip := (S.regions[r]!).chip
-  ((List.range chip.committedWidths.length).findSome? fun id =>
-    if chip.column id ≤ q ∧ q < chip.column id + chip.committedWidths.getD id 0 then
-      some (a.vec ⟨r, inv, id⟩ (q - chip.column id))
-    else none).getD false
-
-/-- The witness of `C`, lowered from `S`, holding assignment `a`: each invocation vector's bits at
-its columns. -/
-def Circuit.encodeWitness (S : Circuit) (C : ChipSystem) (a : Assignment) : Witness C.wordLog :=
-  fun u => pack64 fun lane => match ownerOf C u.val with
-    | some (r, inv) => match C.regions[r]? with
-      | some reg => columnValue S a r inv ((u.val - reg.wordBase - inv * reg.chip.numWords) * 64 +
-          lane.val)
-      | none => false
-    | none => false
-
-/-- The public input of `C` holding assignment `a`'s public bits. -/
-def encodePublicBits (C : ChipSystem) (a : Assignment) : PublicInput C.publicWords :=
-  fun j => pack64 fun i => a.pubBits j i
 
 /-! ## What the encoding holds -/
 

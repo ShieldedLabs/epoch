@@ -1,5 +1,6 @@
 import Epoch.Proofs.Arithmetization.Log
 import Epoch.Proofs.Arithmetization.Widths
+import Epoch.Arithmetization.Encoding
 
 /-!
 # A log holds in the environment witness generation computes
@@ -87,41 +88,6 @@ theorem privateInputs (n w : Nat) : CallsComplete (privateInputs n w) :=
   ofFnM fun _ => privateInput w
 
 end CallsComplete
-
-/-! ## The computed environment -/
-
-/-- The bits a call with `inputs` passes for its input vector `id`, in `env`. -/
-def inputBits (env : Env) (segments : List Segment) (inputs : Values segments) : Nat → Bits :=
-  fun id => match ((Segment.flatten segments).zip inputs.terms).find? (·.1.1 == id) with
-    | some (_, t) => t.eval env
-    | none => fun _ => false
-
-mutual
-/-- `env` after entry `e`: a call's vectors are what its chip computes from what it passes. -/
-def Entry.compute (env : Env) : Entry → Env
-  | .privateInput .. => env
-  | .call T k inputs => fun
-    | .call k' id =>
-      if k' = k then T.chip.compute (inputBits env T.interface.inputs inputs) id
-      else env (.call k' id)
-    | .privateInput id => env (.privateInput id)
-  | .composite _ entries => Entry.computeAll env entries
-
-/-- `env` after `entries`, in order. -/
-def Entry.computeAll (env : Env) : List Entry → Env
-  | [] => env
-  | e :: es => Entry.computeAll (e.compute env) es
-end
-
-/-- The environment of private inputs `privates`, with no calls yet. -/
-def privatesEnv (privates : Nat → Bits) : Env
-  | .privateInput id => privates id
-  | .call .. => fun _ => false
-
-/-- The environment witness generation computes for program `program` from private inputs
-`privates`. -/
-def computedEnv {α : Type} (program : CircuitM α) (privates : Nat → Bits) : Env :=
-  Entry.computeAll (privatesEnv privates) (program {}).2.2
 
 /-! ## The computed environment holds -/
 

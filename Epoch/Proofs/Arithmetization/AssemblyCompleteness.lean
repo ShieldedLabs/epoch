@@ -823,19 +823,6 @@ structure AssemblyFacts (F : CircuitBuilder) (H : Homes) (log : List Entry) (ts 
   homed    : F.privateInputs.all (·.2.isSome) = true
   reads    : ∀ t ∈ ts, t.Reads cnt.calls cnt.privateInputs = true
 
-/-- The assignment of environment `env` to the assembled circuit `F`: each invocation vector holds
-its call's bits, except that one a private input lives in holds the private input's, and each
-public value holds its term's bits below its width. -/
-def assignmentOf (F : CircuitBuilder) (H : Homes) (env : Env) (ts : List Term) : Assignment where
-  vec v := match (List.range F.privateInputs.size).find? (fun pid => F.home? pid == some v) with
-    | some pid => env (.privateInput pid)
-    | none => match H.toList.findIdx? (· == (v.region, v.invocation)) with
-      | some k => env (.call k v.committed)
-      | none => fun _ => false
-  pubBits j := fun i => match ts[j]? with
-    | some t => decide (i < t.width) && t.eval env i
-    | none => false
-
 /-- The index of an entry of a list without repeats. -/
 theorem findIdx?_of_nodup {α : Type} [DecidableEq α] {l : List α} (hnd : l.Nodup) {k : Nat}
     (hk : k < l.length) : l.findIdx? (· == l[k]) = some k := by
@@ -1371,22 +1358,6 @@ theorem assemblyFacts_of_lower {α : Type} {program : CircuitM α} {publics : α
   · exact hpfit
 
 /-! ## Assembling is complete -/
-
-/-- The witness of a program's lowered circuit, from private inputs `privates`: the environment
-witness generation computes, as the assembled circuit's assignment, encoded. -/
-def assembledWitness {α : Type} (program : CircuitM α) (publics : α → List Term)
-    (C : R1CS.ChipSystem) (privates : Nat → Bits) : R1CS.Witness C.wordLog :=
-  (assemble program publics).encodeWitness C
-    (assignmentOf (assembled program publics).1 (assembled program publics).2
-      (computedEnv program privates) (publics (program {}).1))
-
-/-- The public input of a program's lowered circuit, from private inputs `privates`: each public
-term's bits in the environment witness generation computes. -/
-def assembledPublic {α : Type} (program : CircuitM α) (publics : α → List Term)
-    (C : R1CS.ChipSystem) (privates : Nat → Bits) : R1CS.PublicInput C.publicWords :=
-  encodePublicBits C
-    (assignmentOf (assembled program publics).1 (assembled program publics).2
-      (computedEnv program privates) (publics (program {}).1))
 
 /-- **Assembling is complete.** If the circuit a program assembles lowers to `C` and every chip
 the program calls is complete, then from any private inputs, the witness generation computes

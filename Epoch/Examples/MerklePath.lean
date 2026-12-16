@@ -1,5 +1,6 @@
 import Epoch.Gadgets.Blake3
 import Epoch.Arithmetization.Lowering
+import Epoch.Arithmetization.Encoding
 import Epoch.Spec.Transaction.Tree
 
 /-!
@@ -121,11 +122,20 @@ def extract (n : Nat) (C : ChipSystem) (pub : PublicInput C.publicWords)
       toWord 32 ((handles n).path[l].1[k].term.eval env)) }
 
 open Transaction in
-/-- The reduction from the statement to the chip system `C`. Completeness is not covered here,
-so the witness encoding is a placeholder. -/
+/-- The bits of each private input, from a witness: the leaf's words, then each layer's
+sibling's words and position bit, in the order the program takes them. -/
+def privatesOf {n : Nat} (w : PathWitness n) : Nat → Bits := fun id =>
+  if id < 8 then fun i => ((Blake3.keyWords w.leaf)[id]!).getLsbD i
+  else if (id - 8) % 9 < 8 then
+    fun i => ((Blake3.keyWords (w.sib.toList.getD ((id - 8) / 9) default))[(id - 8) % 9]!).getLsbD i
+  else fun i => decide (i = 0) && w.bits.toList.getD ((id - 8) / 9) false
+
+open Transaction in
+/-- The reduction from the statement to the chip system `C`. A witness is encoded as witness
+generation computes it from the private inputs the statement's witness gives. -/
 def reduction (n : Nat) (C : ChipSystem) : Reduction C.toSystem Digest (PathWitness n) where
   encodePublic  := encodePublic C
-  encodeWitness := fun _ _ _ => 0
+  encodeWitness := fun _ w => assembledWitness (program n) publics C (privatesOf w)
   decodeWitness := fun root W => some (extract n C (encodePublic C root) W)
 
 end Examples.MerklePath
