@@ -10,7 +10,9 @@ namespace Arithmetization
 
 /-- `R` relates the lists element by element. -/
 inductive Forall₂ {α β : Type} (R : α → β → Prop) : List α → List β → Prop
+  /-- The empty lists are related. -/
   | nil : Forall₂ R [] []
+  /-- Two lists are related if their heads are and their tails are. -/
   | cons {a : α} {b : β} {l : List α} {l' : List β} : R a b → Forall₂ R l l' →
       Forall₂ R (a :: l) (b :: l')
 

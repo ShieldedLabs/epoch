@@ -5,6 +5,7 @@ defaultTargets = ["Epoch"]
 [[lean_lib]]
 name = "Epoch"
 globs = ["Epoch.+"]
+leanOptions = { linter.missingDocs = true }
 
 # The statements `lake comparator` checks `Epoch.Theorems` against (see `comparator.json`). Not a
 # default target: it states each theorem with `sorry`.

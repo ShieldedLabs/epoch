@@ -118,10 +118,15 @@ theorem readsEarlier_of_wellFormed (s : BuildState) (h : s.finish.WellFormed = t
 /-- `t` keeps every expression, constraint and named vector of `s`, with new ones in front, and
 keeps the counters right. -/
 structure Grows (s t : BuildState) : Prop where
+  /-- `t`'s expressions are `s`'s with new ones in front. -/
   expressions : ∃ xs, t.expressions = xs ++ s.expressions
+  /-- `t`'s constraints are `s`'s with new ones in front. -/
   constraints : ∃ ys, t.constraints = ys ++ s.constraints
+  /-- `t`'s inputs are `s`'s with new ones in front. -/
   inputs      : ∃ zs, t.inputs = zs ++ s.inputs
+  /-- `t`'s outputs are `s`'s with new ones in front. -/
   outputs     : ∃ zs, t.outputs = zs ++ s.outputs
+  /-- If `s`'s counters are right, so are `t`'s. -/
   wf          : s.WF → t.WF
 
 theorem Grows.refl (s : BuildState) : Grows s s :=

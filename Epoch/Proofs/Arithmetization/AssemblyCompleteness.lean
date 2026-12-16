@@ -18,8 +18,11 @@ namespace Arithmetization
 
 /-- A call of a log: its chip, its number and what it passes. -/
 structure CallEntry where
+  /-- The chip called. -/
   T      : TypedChip
+  /-- The call's number, counting from 0 in the log. -/
   k      : Nat
+  /-- The values the call passes, in its chip's interface. -/
   inputs : Values T.interface.inputs
 
 mutual
@@ -353,17 +356,30 @@ theorem fits_of_misfits {s : CircuitBuilder} (h : s.misfits = []) :
 up to `cnt`, its public terms `ts`, and the checks lowering passed. -/
 structure AssemblyFacts (F : CircuitBuilder) (H : Homes) (log : List Entry) (ts : List Term)
     (cnt : Counters) : Prop where
+  /-- The replay's invariant holds of `F`, with calls living as `H` says. -/
   inv      : ReplayInv F H
+  /-- Every call of the log lives as `CallPlaced` says. -/
   placed   : Entry.PlacedAll F H log
+  /-- The log numbers its calls and private inputs in order, up to `cnt`. -/
   num      : Entry.numberedAll {} log = some cnt
+  /-- `H` gives a home to every call. -/
   size     : cnt.calls = H.size
+  /-- `F` has every private input of the log. -/
   privates : cnt.privateInputs = F.privateInputs.size
+  /-- `F`'s public outputs are the terms `ts`, in order, with calls placed as `H` says. -/
   outputs  : F.publicOutputs.toList = ts.zipIdx.map fun (x, j) => (j, x.map H.origin)
+  /-- `F`'s public widths are the widths of `ts`. -/
   widths   : F.publicWidths = (ts.map (·.width)).toArray
+  /-- Lowering found nothing in `F` that does not fit. -/
   misfits  : F.misfits = []
+  /-- Every private input lives in a call input. -/
   homed    : F.privateInputs.all (·.2.isSome) = true
+  /-- Each public term reads only the log's calls and private inputs. -/
   reads    : ∀ t ∈ ts, t.Reads cnt.calls cnt.privateInputs = true
+  /-- `F`'s assertions are the log's, with calls placed as `H` says. -/
   asserted : F.assertions.toList = (Entry.assertionsAll log).map (·.map H.origin)
+  /-- Every term of the log, and each public term, reads only public values that are public
+  inputs. -/
   inputs   : ∀ t ∈ Entry.termsAll log ++ ts, t.ReadsPublicInputs ts = true
 
 /-- Two private inputs do not live in one vector. -/

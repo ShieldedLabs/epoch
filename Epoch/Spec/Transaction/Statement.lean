@@ -35,7 +35,9 @@ def ofLittleEndian (bytes : List Byte) : Nat :=
 
 /-- The public input of a statement with `N` Actions. -/
 structure PublicInput (N : Nat) where
+  /-- `sighash`, the transaction digest, which spend authority signs. -/
   sighash        : Digest
+  /-- `anchor`, a root of the note commitment tree. -/
   anchor         : Digest
   /-- `vbal`, as its 64-bit two's complement: the integer is `valueBalance.toInt`. -/
   valueBalance   : BitVec 64
@@ -55,7 +57,9 @@ structure ActionWitness where
   diversifier : Vector Byte 11
   /-- `v^old`, the spent note's value. -/
   valueOld    : BitVec 64
+  /-- `ρ^old`, the spent note's `ρ`: the nullifier of the Action that created it. -/
   rhoOld      : Digest
+  /-- `rcm^old`, the spent note's commitment trapdoor. -/
   rcmOld      : Digest
   /-- `pos`, the spent note's position in the tree. -/
   position    : BitVec 32
@@ -65,12 +69,16 @@ structure ActionWitness where
   apkNew      : Digest
   /-- `v^new`, the new note's value. -/
   valueNew    : BitVec 64
+  /-- `rcm^new`, the new note's commitment trapdoor. -/
   rcmNew      : Digest
 
 /-- The private witness of a statement with `N` Actions, without the signature. -/
 structure Witness (N : Nat) where
+  /-- `ak`, the key that owns every spent note. -/
   ak      : Digest
+  /-- `nk`, the nullifier deriving key of every spent note. -/
   nk      : Digest
+  /-- The private inputs of each Action. -/
   actions : Vector ActionWitness N
 
 /-! ## Public input encoding -/

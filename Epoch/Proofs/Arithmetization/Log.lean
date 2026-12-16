@@ -491,13 +491,20 @@ order; and every private input living in an input of a call that takes it whole.
 so far lives: its invocations are the calls', in call order, each once, every region's chip is
 well formed, and every private input lives in a call input whose source is that private input. -/
 structure ReplayInv (s : CircuitBuilder) (homes : Homes) : Prop where
+  /-- Each region holds one input source per input of each invocation. -/
   wf      : s.WF
+  /-- The invocations, in call order, are where the calls live. -/
   order   : s.invocationOrder.toList = homes.toList
+  /-- Every call lives in an invocation that exists. -/
   inRange : ∀ p ∈ homes.toList, p.1 < s.regions.size ∧ p.2 < (s.regions[p.1]!).invocations
+  /-- Every invocation is where some call lives. -/
   covered : ∀ r inv, r < s.regions.size → inv < (s.regions[r]!).invocations →
     (r, inv) ∈ homes.toList
+  /-- No two calls live in one invocation. -/
   nodup   : homes.toList.Nodup
+  /-- Every region's chip is well formed. -/
   chips   : ∀ r < s.regions.size, (s.regions[r]!).chip.WellFormed = true
+  /-- Every private input lives in a call input whose source is that private input. -/
   homeOK  : ∀ id home, s.home? id = some home → home.region < s.regions.size ∧
     ∃ i, ∃ (hi : i < (s.regions[home.region]!).chip.inputs.length),
       home.committed = (s.regions[home.region]!).chip.inputs[i].id ∧

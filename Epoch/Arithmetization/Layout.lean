@@ -31,6 +31,7 @@ def placeBlocks : Nat → List Nat → List Nat
 
 /-- An AND constraint with its first row: bit `i` is at row `row + i`. -/
 structure PlacedConstraint extends AndConstraint where
+  /-- The row of the constraint's bit 0. -/
   row : Nat
 
 /-- The constraints placed in order from row `cursor`, each at the next multiple of its width. -/
@@ -92,9 +93,13 @@ def placeSpans (spans : List (Nat × Nat)) : List Nat × Nat :=
 /-- Where a circuit's regions go: each region's first column and first row, and log2 of the
 circuit's columns and rows. -/
 structure CircuitLayout where
+  /-- The first column of each region, in order. -/
   columnOffsets : List Nat
+  /-- The first row of each region, in order. -/
   rowOffsets    : List Nat
+  /-- log2 of the circuit's columns. -/
   columnBits    : Nat
+  /-- log2 of the circuit's rows. -/
   rowBits       : Nat
 
 /-- Lays out every region of `regions`. -/

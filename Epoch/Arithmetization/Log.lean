@@ -20,8 +20,11 @@ namespace Arithmetization
 A public value is one of the values the circuit makes public (`assemble`'s `publics`), by its
 position among them, so a program reads a public input as the public value it is. -/
 inductive Var where
+  /-- Committed vector `id` of call `call`. -/
   | call (call id : Nat)
+  /-- Private input `id`. -/
   | privateInput (id : Nat)
+  /-- Public value `id`. -/
   | publicValue (id : Nat)
   deriving DecidableEq, Repr, Inhabited
 
@@ -30,7 +33,9 @@ abbrev Term := Linear Var
 
 /-- A value of `w` bits. -/
 structure Value (w : Nat) where
+  /-- The value as a term over variables. -/
   term     : Term
+  /-- The term is `w` bits wide. -/
   width_eq : term.width = w
 
 /-- The constant `value`, reduced to `w` bits. -/
@@ -111,7 +116,9 @@ inductive Entry where
 
 /-- How many calls and private inputs a program has made. -/
 structure Counters where
+  /-- The number of chip calls made. -/
   calls         : Nat := 0
+  /-- The number of private inputs taken. -/
   privateInputs : Nat := 0
 
 /-- A circuit program: from the counters, its result, the counters after it, and its log. -/

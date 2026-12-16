@@ -23,24 +23,34 @@ namespace Arithmetization
 
 /-- A committed vector of one invocation of a region. -/
 structure InvocationVector where
+  /-- The region the invocation is in. -/
   region     : Nat
+  /-- The invocation within that region. -/
   invocation : Nat
+  /-- The committed vector within that invocation, by index. -/
   committed  : Nat
   deriving DecidableEq, Repr, Inhabited
 
 /-- Where the bits of an expression come from. -/
 inductive Origin where
+  /-- A committed vector of an invocation. -/
   | invocation (vector : InvocationVector)
+  /-- Public value `id`. -/
   | publicValue (id : Nat)
+  /-- Private input `id`. -/
   | privateInput (id : Nat)
   deriving DecidableEq, Repr, Inhabited
 
 /-- Bits `sourceLow` onward of `source`, `length` of them, placed at rows `destinationLow` onward
 of a copy constraint or expression. -/
 structure Placement (S : Type) where
+  /-- Where the bits come from. -/
   source         : S
+  /-- The first source bit placed. -/
   sourceLow      : Nat
+  /-- The first row the bits are placed at. -/
   destinationLow : Nat
+  /-- The number of bits placed. -/
   length         : Nat
   deriving DecidableEq, Repr
 
@@ -51,8 +61,11 @@ def Placement.whole {S : Type} (source : S) (width : Nat) : Placement S := ⟨so
 circuit program's values are over its variables (`Term`), the circuit builder's over origins
 (`LinearExpression`). -/
 structure Linear (S : Type) where
+  /-- The number of bits in the value. -/
   width    : Nat
+  /-- The placements XORed into the value. -/
   terms    : List (Placement S)
+  /-- The constant XORed into the value. -/
   constant : Nat
   deriving DecidableEq, Repr, Inhabited
 
@@ -94,8 +107,10 @@ def keyLe : List Int → List Int → Bool
 /-- One placed bit: its origin, its offset (source bit minus row) and its row. -/
 abbrev PlacedBit := Origin × Int × Nat
 
+/-- The sort key of a placed bit: its origin's key, then its offset, then its row. -/
 def PlacedBit.key (b : PlacedBit) : List Int := b.1.key ++ [b.2.1, (b.2.2 : Int)]
 
+/-- The sort key of a placement: its origin's key, then its fields in declaration order. -/
 def Placement.key (p : Placement Origin) : List Int :=
   p.source.key ++ [(p.sourceLow : Int), p.destinationLow, p.length]
 
@@ -149,19 +164,27 @@ inductive InputSource where
 /-- One chip with the sources of its invocations' inputs: input `i` of invocation `s` at
 `s * inputs + i`. -/
 structure Region where
+  /-- The region's name; it only labels the region. -/
   name         : String
+  /-- The chip each invocation in the region is an instance of. -/
   chip         : Chip
+  /-- The number of invocations in the region. -/
   invocations  : Nat
+  /-- Where each input of each invocation gets its value. -/
   inputSources : Array InputSource
   deriving Inhabited
 
 /-- The circuit built so far. -/
 structure CircuitBuilder where
+  /-- The regions, one per chip the program calls. -/
   regions         : Array Region := #[]
+  /-- The width of each public value, in order. -/
   publicWidths    : Array Nat := #[]
+  /-- Each public value's index, with the value it is. -/
   publicOutputs   : Array (Nat × LinearExpression) := #[]
   /-- Each private input's width, and the call input it lives in once a call takes it whole. -/
   privateInputs   : Array (Nat × Option InvocationVector) := #[]
+  /-- The calls, in the order the program made them, as region and invocation. -/
   invocationOrder : Array (Nat × Nat) := #[]
   /-- What the program asked that the circuit cannot mean. -/
   errors          : Array String := #[]
@@ -257,16 +280,23 @@ def Internal.publish (x : LinearExpression) : AssemblyM Unit := modify fun s =>
 /-- A copy constraint: the XOR of the committed placements is the constant XOR the public
 placements, on each of its rows. -/
 structure CopyConstraint where
+  /-- The placements of invocation vectors. -/
   committed : List (Placement InvocationVector)
+  /-- The placements of public values. -/
   publics   : List (Placement Nat)
+  /-- The constant the placements XOR to. -/
   constant  : Nat
   deriving DecidableEq, Repr
 
 /-- A finished circuit: its regions, the widths of its public values, and its copy
 constraints. -/
 structure Circuit where
+  /-- The regions, one per chip the program calls. -/
   regions         : Array Region
+  /-- The width of each public value, in order. -/
   publicWidths    : Array Nat
+  /-- The copy constraints of each call in call order, then of the public outputs, then of the
+  assertions. -/
   copyConstraints : List CopyConstraint
   /-- Whether every private input lives in a call input; lowering fails if one does not. -/
   privatesHomed   : Bool
@@ -293,7 +323,9 @@ def CircuitBuilder.resolve (s : CircuitBuilder) (e : LinearExpression) : LinearE
 
 /-- An assignment of bits to a circuit: each invocation vector's, and each public value's. -/
 structure Assignment where
+  /-- The bits of each invocation vector. -/
   vec     : InvocationVector → Bits
+  /-- The bits of each public value. -/
   pubBits : Nat → Bits
 
 /-- The bits of an origin in the circuit `s` builds, under assignment `e`: a private input's

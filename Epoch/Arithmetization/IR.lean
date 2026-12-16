@@ -36,22 +36,30 @@ inductive Op where
 
 /-- An expression with its width. -/
 structure Expression where
+  /-- The number of bits in the expression. -/
   width : Nat
+  /-- How the expression's bits are computed. -/
   op    : Op
   deriving DecidableEq, Repr
 
 /-- R1CS rows over GF(2): for each bit position `i < width`, `a[i] ∧ b[i] = c[i]`, with the
 expressions at positions `a`, `b` and `c`. -/
 structure AndConstraint where
+  /-- The position of the left expression. -/
   a     : Nat
+  /-- The position of the right expression. -/
   b     : Nat
+  /-- The position of the expression the AND of the other two must equal. -/
   c     : Nat
+  /-- The number of bit positions constrained, the width of all three expressions. -/
   width : Nat
   deriving DecidableEq, Repr
 
 /-- A committed vector with a name. -/
 structure NamedVector where
+  /-- The name the chip's interface knows the vector by. -/
   name : String
+  /-- Which of the chip's committed vectors it is, by index. -/
   id   : Nat
   deriving DecidableEq, Repr
 
@@ -79,11 +87,17 @@ inductive WitnessSource where
 /-- The constraints of one invocation, with its named inputs and outputs, and how witness
 generation computes each committed vector. -/
 structure Chip where
+  /-- The width of each committed vector, by index. -/
   committedWidths : List Nat
+  /-- The chip's expressions, which positions index. -/
   expressions     : List Expression
+  /-- The AND constraints one invocation must satisfy. -/
   andConstraints  : List AndConstraint
+  /-- The vectors a call supplies, by name. -/
   inputs          : List NamedVector
+  /-- The vectors a call reads back, by name. -/
   outputs         : List NamedVector
+  /-- How witness generation computes each committed vector, by index. -/
   witnessSources  : List WitnessSource
   deriving DecidableEq, Repr, Inhabited
 
@@ -137,7 +151,9 @@ def sourcesReadEarlierFrom (sources : List WitnessSource) : Nat → List Express
 insert takes as many steps as the key has digits, so the kernel checks a chip's widths in steps
 near its size. -/
 inductive NatMap where
+  /-- The map with no keys. -/
   | empty
+  /-- The map with `value` at key 0, and the `one` and `two` branches below it. -/
   | node (value : Option Nat) (one two : NatMap)
   deriving Inhabited
 

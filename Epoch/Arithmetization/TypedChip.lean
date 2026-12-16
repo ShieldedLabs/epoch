@@ -20,14 +20,19 @@ passes values of those widths, and gets values back. -/
 
 /-- A run of a chip's inputs or outputs of one width: their committed vectors, in order. -/
 structure Segment where
+  /-- The width of every vector in the segment. -/
   width : Nat
+  /-- The number of vectors in the segment. -/
   count : Nat
+  /-- The committed vectors of the segment, in order. -/
   ids   : Vector Nat count
   deriving DecidableEq
 
 /-- A chip's interface: its inputs and its outputs, in declaration order, in segments. -/
 structure Interface where
+  /-- The chip's inputs, in declaration order. -/
   inputs  : List Segment
+  /-- The chip's outputs, in declaration order. -/
   outputs : List Segment
   deriving DecidableEq
 
@@ -48,9 +53,14 @@ instance (I : Interface) (chip : Chip) : Decidable (I.Of chip) := by
 that the interface is the chip's, that the chip is well formed, and that every vector of it is at
 most 64 bits, which a copy constraint can hold. -/
 structure TypedChip where
+  /-- The chip's name, which labels its region. -/
   name      : String
+  /-- The chip a call invokes. -/
   chip      : Chip
+  /-- The chip's inputs and outputs, in segments. -/
   interface : Interface
+  /-- The kernel's check that the interface is the chip's, that the chip is well formed, and that
+  its vectors are at most 64 bits. -/
   checks    : interface.Of chip ∧ chip.WellFormed = true ∧
     chip.committedWidths.all (· ≤ 64) ∧ chip.expressions.all (·.width ≤ 64)
 

@@ -19,23 +19,33 @@ namespace Arithmetization
 /-- A vector of the chip being built, `w` bits wide: an expression position. Its width is part
 of its type, so programs and their proofs never carry width facts. -/
 structure Vec (w : Nat) where
+  /-- The position of the vector's expression. -/
   expr : Nat
   deriving DecidableEq, Repr, Inhabited
 
 /-- The chip built so far, each list last element first, with the lengths of the
 expression and committed lists. -/
 structure BuildState where
+  /-- The chip's expressions, last first. -/
   expressions    : List Expression := []
+  /-- The number of expressions. -/
   numExpressions : Nat := 0
+  /-- The width of each committed vector, last first. -/
   committed      : List Nat := []
+  /-- The number of committed vectors. -/
   numCommitted   : Nat := 0
+  /-- The AND constraints, assertions included, last first. -/
   constraints    : List AndConstraint := []
+  /-- The named inputs, last first. -/
   inputs         : List NamedVector := []
+  /-- The named outputs, last first. -/
   outputs        : List NamedVector := []
+  /-- Each committed vector's witness source, last first. -/
   sources        : List WitnessSource := []
   /-- The constraints that are assertions, last first. The chip does not record them. -/
   assertions     : List AndConstraint := []
 
+/-- A chip builder program: it extends the build state. -/
 abbrev BuilderM := StateM BuildState
 
 /-- The chip a finished build state describes. -/
@@ -53,6 +63,7 @@ def build (program : BuilderM Unit) : Chip :=
 
 namespace Builder
 
+/-- A new expression, `width` bits wide, whose bits `op` computes. -/
 def addExpression (op : Op) (width : Nat) : BuilderM (Vec width) :=
   modifyGet fun s =>
     (⟨s.numExpressions⟩,
@@ -71,6 +82,7 @@ def addCommitted (width : Nat) (source : WitnessSource) : BuilderM (Vec width) :
 def pushConstraint {w : Nat} (a b c : Vec w) : BuilderM Unit :=
   modify fun s => { s with constraints := ⟨a.expr, b.expr, c.expr, w⟩ :: s.constraints }
 
+/-- A new committed vector of `width` bits, which the call supplies as the input named `name`. -/
 def input (name : String) (width : Nat) : BuilderM (Vec width) := do
   let vector ← addCommitted width .input
   modify fun s => { s with inputs := ⟨name, (s.numCommitted - 1)⟩ :: s.inputs }
@@ -80,17 +92,21 @@ def input (name : String) (width : Nat) : BuilderM (Vec width) := do
 def inputs (name : String) (n width : Nat) : BuilderM (Vector (Vec width) n) :=
   Vector.ofFnM fun i : Fin n => input (name ++ "_" ++ toString i.val) width
 
+/-- The constant `value`, `width` bits wide. -/
 def constant (width value : Nat) : BuilderM (Vec width) := addExpression (.constant value) width
 
 section
 
 variable {w : Nat}
 
+/-- The bitwise XOR of `a` and `b`. -/
 def xor (a b : Vec w) : BuilderM (Vec w) := addExpression (.xor a.expr b.expr) w
 
+/-- `a` rotated right by `amount` bits. -/
 def rotateRight (a : Vec w) (amount : Nat) : BuilderM (Vec w) :=
   addExpression (.rotateRight a.expr amount) w
 
+/-- `a` shifted left by `amount` bits, with zeros shifted in. -/
 def shiftLeft (a : Vec w) (amount : Nat) : BuilderM (Vec w) :=
   addExpression (.shiftLeft a.expr amount) w
 
@@ -102,6 +118,8 @@ def slice (a : Vec w) (low width : Nat) : BuilderM (Vec width) :=
 def broadcast (bit : Vec 1) (width : Nat) : BuilderM (Vec width) :=
   addExpression (.broadcast bit.expr) width
 
+/-- The bitwise AND of `x` and `y`: a new committed vector, with the AND constraint that defines
+it. -/
 def and (x y : Vec w) : BuilderM (Vec w) := do
   let product ← addCommitted w (.and x.expr y.expr)
   pushConstraint x y product

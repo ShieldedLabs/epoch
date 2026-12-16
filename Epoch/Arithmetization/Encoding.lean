@@ -74,8 +74,11 @@ the definition, uncomputed, holds them.
 /-- A vector's bits with those below `width` and 64 computed once, as a word, and the rest read
 from `rest`. The bits a program reads are below its values' widths, so only its word is read. -/
 structure Memo where
+  /-- The width below which `word` holds the vector's bits. -/
   width : Nat
+  /-- The vector's bits below `width` and 64, computed once. -/
   word  : BitVec 64
+  /-- The vector's bits, read wherever `word` does not hold them. -/
   rest  : Bits
 
 /-- Bits `f`, their low 64 computed. -/
