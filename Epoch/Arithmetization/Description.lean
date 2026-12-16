@@ -21,9 +21,10 @@ A description means its expansion: the flat list of copy constraints its root's 
 constraints, which it checks, so a description means what the circuit means
 (`expand_of_describe`), and everything proved about the circuit holds of it. Runs of one
 composite that differ in shape, as when a private input lives in one run's call but reaches the
-next by a copy constraint, get one definition per shape. `describe` also requires composites not
-to call each other in a cycle and the root to span the circuit; soundness does not rest on these,
-since a description that broke them would not expand to the circuit.
+next by a copy constraint, get one definition per shape, and so do runs of one name nested in
+each other. `describe` also requires the root, the last run to end, to span the circuit, so a
+circuit with no composite, or whose root adds no copy constraints, has no description; soundness
+does not rest on this, since a description that broke it would not expand to the circuit.
 -/
 
 namespace Arithmetization
@@ -63,19 +64,19 @@ structure DefinitionCall where
   deriving DecidableEq, Repr
 
 /-- One step of a run's copy constraints: those of one chip invocation or public output of the
-run's own, or those of call `index` of the run. -/
+run's own, or those of definition call `index` of the run. -/
 inductive Step where
   | own (constraints : List DefinitionConstraint)
-  | call (index : Nat)
+  | definitionCall (index : Nat)
   deriving DecidableEq, Repr
 
-/-- A composite chip's copy constraints: the calls its body makes of other composites, the
-constraints of its chip calls in call order, and those of its public outputs in order. -/
+/-- A composite chip's copy constraints: the calls its body makes of other composites'
+definitions, then the steps of its chip calls in call order and of its public outputs in order. -/
 structure Definition where
   name        : String
   calls       : Array DefinitionCall
-  callSteps   : List Step
-  outputSteps : List Step
+  chipCallSteps     : List Step
+  publicOutputSteps : List Step
   deriving DecidableEq, Repr, Inhabited
 
 /-- A circuit's copy constraints: its composites' definitions, the root's definition, and the
@@ -127,9 +128,9 @@ def Description.expandRun (D : Description) :
         (steps : List Step) : Option (List CopyConstraint) :=
       List.flatten <$> steps.mapM fun
         | .own constraints => constraints.mapM (·.instantiate bases args)
-        | .call index => part <$> runs[index]?
-    pure (← expandSteps (·.1) definition.callSteps,
-      ← expandSteps (·.2) definition.outputSteps)
+        | .definitionCall index => part <$> runs[index]?
+    pure (← expandSteps (·.1) definition.chipCallSteps,
+      ← expandSteps (·.2) definition.publicOutputSteps)
 
 /-- The copy constraints `D` describes: those of the root's run, from the circuit's start, in the
 order a circuit's are (`CircuitBuilder.finish`): from chip calls, then from public outputs. -/
@@ -139,9 +140,9 @@ def Description.expand (D : Description) : Option (List CopyConstraint) := do
 
 /-! ## Describing a circuit
 
-One composite at a time, its callees' first: each run of it is described with every constant
-written in place; runs of one shape share a definition, in which the constants that differ
-between them become arguments. -/
+Innermost runs first: each run is described with every constant written in place, after its
+callees; runs of one name and shape share a definition, in which the constants that differ between
+them become arguments. -/
 
 /-- The invocations of `region` by extent `e`, zero for a region added after it. -/
 def Extent.invocations (e : Extent) (region : Nat) : Nat := e.regionInvocations.getD region 0
@@ -192,9 +193,9 @@ structure DescribedRun where
   definition : Nat
   arguments  : Array Argument
 
-/-- The steps of run `scope` over positions `[low, high)`: at a position in a callee's run, call
-`index` of that callee where its run starts and nothing after; elsewhere, `own` with the
-position's constraints. `span` gives a run's positions. -/
+/-- The steps of run `scope` over positions `[low, high)`: at a position in a callee's run,
+definition call `index` of that callee where its run starts and nothing after; elsewhere, `own`
+with the position's constraints. `span` gives a run's positions. -/
 def runSteps (scope : Scope) (callees : List DescribedRun) (span : Scope → Nat × Nat)
     (low high : Nat) (constraints : Nat → List CopyConstraint) :
     StateM (Array Argument) (List Step) :=
@@ -202,7 +203,8 @@ def runSteps (scope : Scope) (callees : List DescribedRun) (span : Scope → Nat
     let position := low + k
     match callees.zipIdx.find? fun (c, _) =>
         (span c.scope).1 ≤ position ∧ position < (span c.scope).2 with
-    | some (c, index) => pure (if (span c.scope).1 = position then some (.call index) else none)
+    | some (c, index) =>
+      pure (if (span c.scope).1 = position then some (.definitionCall index) else none)
     | none => some <$> .own <$> (constraints position).mapM (abstractConstraint scope)
 
 /-- Run `scope` of circuit `s`, whose direct callees `callees` are described: its definition with
@@ -216,18 +218,18 @@ def describeRun (s : CircuitBuilder) (scope : Scope) (callees : List DescribedRu
       pure { definition := c.definition, arguments
              offsets := Array.ofFn fun r : Fin regionCount =>
                c.scope.before.invocations r - scope.before.invocations r : DefinitionCall }
-    let callSteps ← runSteps scope callees (fun r => (r.before.calls, r.after.calls))
+    let chipCallSteps ← runSteps scope callees (fun r => (r.before.calls, r.after.calls))
       scope.before.calls scope.after.calls fun position =>
         match s.invocationOrder[position]? with
         | some (region, invocation) => s.callConstraints region invocation
         | none => []
-    let outputSteps ← runSteps scope callees
+    let publicOutputSteps ← runSteps scope callees
       (fun r => (r.before.publicOutputs, r.after.publicOutputs))
       scope.before.publicOutputs scope.after.publicOutputs fun position =>
         match s.publicOutputs[position]? with
         | some (id, e) => [s.equate e (.publicValue id) e.width]
         | none => []
-    pure { name := scope.name, calls := calls.toArray, callSteps, outputSteps }
+    pure { name := scope.name, calls := calls.toArray, chipCallSteps, publicOutputSteps }
   run.run #[]
 
 /-- `r` with its constant, if it is one, replaced by `f` of it. -/
@@ -242,11 +244,11 @@ def Definition.mapConstants {m : Type → Type} [Monad m] (f : Nat → m Referen
   let step : Step → m Step
     | .own constraints => Step.own <$> constraints.mapM fun c => do
       pure { c with constant := ← c.constant.mapConstant f }
-    | .call index => pure (.call index)
+    | .definitionCall index => pure (.definitionCall index)
   let calls ← d.calls.mapM fun c => do
     pure { c with arguments := ← c.arguments.mapM (·.mapConstant f) }
-  pure { d with calls, callSteps := ← d.callSteps.mapM step,
-                   outputSteps := ← d.outputSteps.mapM step }
+  pure { d with calls, chipCallSteps := ← d.chipCallSteps.mapM step,
+                   publicOutputSteps := ← d.publicOutputSteps.mapM step }
 
 /-- The constants written in `d`, in order, and `d` with each of them zero. -/
 def Definition.constants (d : Definition) : Definition × Array Nat :=
@@ -263,35 +265,43 @@ def Definition.parameterize (d : Definition) (args : Array Argument) (varies : N
       else (.constant value, (position + 1, args))).run (0, args)
   (d', args')
 
-/-- The position in `scopes` of the run that directly calls run `j`: the first later run that
-`j` lies within. -/
-def callerOf (scopes : Array Scope) (j : Nat) : Option Nat :=
-  match scopes[j]? with
-  | some scope => ((scopes.toList.drop (j + 1)).findIdx? (scope.within ·)).map (· + j + 1)
-  | none => none
+/-- The direct callees of each run, by position: runs end in post-order, so a run's direct
+callees are the runs before it, within it, and not yet claimed by a run in between. -/
+def directCallees (scopes : Array Scope) : Array (List Nat) := Id.run do
+  let mut callees : Array (List Nat) := #[]
+  let mut unclaimed : List Nat := []
+  for scope in scopes do
+    let mine := unclaimed.takeWhile fun j => scopes[j]!.within scope
+    unclaimed := callees.size :: unclaimed.drop mine.length
+    callees := callees.push mine.reverse
+  callees
+
+/-- The height of each run: zero with no callees, else one more than its highest callee's. -/
+def heights (callees : Array (List Nat)) : Array Nat :=
+  callees.foldl (fun heights cs =>
+    heights.push ((cs.map fun j => heights[j]! + 1).foldl max 0)) #[]
 
 /-- The description of circuit `s` from its runs, before checking its expansion. -/
 def describeRuns (s : CircuitBuilder) : Except String Description := do
   -- Runs that add no copy constraints describe nothing; the rest nest.
   let scopes := s.scopes.filter (!·.isEmpty)
-  let callers := (List.range scopes.size).map (callerOf scopes)
-  -- Each composite in the order its first run ends, so its callees' come first.
-  let names := scopes.toList.foldl (fun names scope =>
-    if names.contains scope.name then names else names ++ [scope.name]) []
+  let callees := directCallees scopes
+  let height := heights callees
   let mut definitions : Array Definition := #[]
   let mut described : Array (Option DescribedRun) := Array.replicate scopes.size none
-  for name in names do
-    let runs := (List.range scopes.size).filter fun i => scopes[i]!.name == name
+  -- Lowest runs first, so a run's callees are described before it.
+  for level in List.range ((height.foldl max 0) + 1) do
+    let runs := (List.range scopes.size).filter fun i => height[i]! == level
     -- Each run with its constants in place.
     let mut written : List (Nat × Definition × Array Argument) := []
     for i in runs do
-      let callees ← ((List.range scopes.size).filter (callers[·]! == some i)).mapM fun j =>
-        match described[j]! with
+      let described' ← callees[i]!.mapM fun j => match described[j]! with
         | some c => pure c
-        | none => throw s!"composite chips {name} and {scopes[j]!.name} call each other"
-      written := written ++ [(i, describeRun s scopes[i]! callees)]
-    -- Runs of one shape, with every constant zero, share a definition; within it, a constant
-    -- becomes an argument where it differs between the runs.
+        | none => throw "internal: a run's callee was not described before it"
+      written := written ++ [(i, describeRun s scopes[i]! described')]
+    -- Runs of one name and shape, with every constant zero, share a definition; within it, a
+    -- constant becomes an argument where it differs between the runs. A shape names its
+    -- callees' definitions, so runs of one shape have one height.
     let shaped := written.map fun (i, d, args) => (i, d, args, d.constants)
     let shapes := shaped.foldl (fun shapes (_, _, _, shape, _) =>
       if shapes.contains shape then shapes else shapes ++ [shape]) []

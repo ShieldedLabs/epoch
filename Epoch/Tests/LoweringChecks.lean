@@ -99,16 +99,16 @@ def rawRegion (chip : Chip) : CircuitM Nat := modifyGet fun s =>
 -- Past the types, lowering still checks a call's inputs, in number and width.
 #guard breaksOne (do
   let r ← rawRegion idChip
-  let _ ← callRegion r [(Value.constant 8 3).expr, (Value.constant 8 3).expr])
+  let _ ← Internal.callRegion r [(Value.constant 8 3).expr, (Value.constant 8 3).expr])
 #guard breaksOne (do
   let r ← rawRegion idChip
-  let _ ← callRegion r [(Value.constant 16 0).expr])
+  let _ ← Internal.callRegion r [(Value.constant 16 0).expr])
 
 -- Past the types, every chip vector is at most 64 bits: a 128-bit private input, passed whole,
 -- lives in one.
 #guard breaksOne (do
   let r ← rawRegion wideChip
   let x ← privateInput 128
-  let _ ← callRegion r [x.expr])
+  let _ ← Internal.callRegion r [x.expr])
 
 end Arithmetization.Tests

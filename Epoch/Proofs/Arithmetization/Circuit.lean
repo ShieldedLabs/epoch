@@ -522,8 +522,8 @@ theorem regionOf_spec (pre : CircuitBuilder → Prop) (T : TypedChip) :
   split
   next region hfind =>
     obtain ⟨hlt, hp, -⟩ := Array.findIdx?_eq_some_iff_getElem.mp hfind
-    simp only [Bool.and_eq_true, beq_iff_eq] at hp
-    exact ⟨hs, CircuitBuilder.Grows.refl s, ⟨⟨hlt, by simp only; rw [getElem!_pos s.regions region hlt]; exact hp.2⟩,
+    simp only [beq_iff_eq] at hp
+    exact ⟨hs, CircuitBuilder.Grows.refl s, ⟨⟨hlt, by simp only; rw [getElem!_pos s.regions region hlt]; exact hp⟩,
       rfl, rfl⟩, fun _ _ _ _ => trivial⟩
   next =>
     refine ⟨fun r hr => ?_, ⟨by simp, fun r hr => ?_, List.prefix_refl _,
@@ -739,7 +739,7 @@ theorem run_bindInputs (target : Nat → InvocationVector) :
       exact srcs k (by simpa using hk₁) (by simpa using hk₂)
 
 theorem run_callRegion (region : Nat) (inputs : List LinearExpression) (s : CircuitBuilder) :
-    (callRegion region inputs).run s =
+    (Internal.callRegion region inputs).run s =
       let r := s.regions[region]!
       let q := (bindInputs region r.invocations r.chip inputs).run s
       (r.chip.outputs.map fun named =>
@@ -767,7 +767,7 @@ theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
     (hlen : inputs.length = chip.inputs.length)
     (hw : ∀ k (h₁ : k < chip.inputs.length) (h₂ : k < inputs.length),
       inputs[k].width = chip.committedWidth chip.inputs[k].id) :
-    CircuitSpec pre (callRegion region inputs)
+    CircuitSpec pre (Internal.callRegion region inputs)
       (fun s outs t => t.publicWidths = s.publicWidths ∧
         t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size ∧
         outs = chip.outputs.map (fun o => LinearExpression.whole (chip.committedWidth o.id)
@@ -949,7 +949,7 @@ theorem run_get (s : CircuitBuilder) : (get : CircuitM CircuitBuilder).run s = (
 theorem callRegionTyped_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
     (I : Interface) (hI : I.Of chip) (inputs : Values I.inputs)
     (hpre : ∀ s, pre s → s.HasRegion region chip) :
-    CircuitSpec pre (callRegionTyped region I inputs)
+    CircuitSpec pre (Internal.callRegionTyped region I inputs)
       (fun s _ t => t.publicWidths = s.publicWidths ∧
         t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size)
       (fun outs F e => ∃ inv, outs = Values.of I.outputs region inv ∧
@@ -971,11 +971,8 @@ theorem callRegionTyped_spec (pre : CircuitBuilder → Prop) (region : Nat) (chi
       Option.map_some, Option.some.injEq] at this
     exact this
   refine Logic.Spec.intro fun s wf hp => ?_
-  have hget : s.regions.getD region default = s.regions[region]! := by
-    rw [getElem!_pos s.regions region (hpre s hp).1]; simp [Array.getD, (hpre s hp).1]
-  show circuitLogic.Post s _ [] _ ((callRegion region inputs.exprs >>= fun _ =>
-      pure (Values.of I.outputs region (s.regions.getD region default).invocations)).run s)
-  rw [hget]
+  show circuitLogic.Post s _ [] _ ((Internal.callRegion region inputs.exprs >>= fun _ =>
+      pure (Values.of I.outputs region (s.regions[region]!).invocations)).run s)
   refine Logic.step hcall wf hp fun outs t wf _ ⟨hP, hS, hR, houts⟩ => ?_
   refine Logic.done wf ⟨hP, hS, hR⟩ fun F e _ _ ⟨inv, houts', hholds, hinputs⟩ => ?_
   refine ⟨inv, values_of_eq ?_, hholds, inputsAre_of_flatten F e region inv inputs

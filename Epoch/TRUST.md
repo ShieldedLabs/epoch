@@ -160,9 +160,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
   constraints differ beyond their invocations, outside values and constants (as when a private input
   lives in one run's call and reaches the next by a copy constraint) get a definition each, and a
   constant that differs between runs of one definition becomes an argument of its calls. A name only
-  groups runs, so a wrong one costs definitions, never soundness; a composite with parameters puts
-  them in its name (`merkle root 32`) to keep its runs apart. Composites return values, and only the
-  root publishes, so every chip keeps its frame's public widths.
+  groups runs, so a wrong one costs definitions, never soundness, and a composite with parameters
+  needs none in its name: runs that differ in shape get definitions of their own. Composites
+  return values, and only the root publishes, so every chip keeps its frame's public widths.
 - **Gadgets share one frame.** A gadget's specification asks of the circuit a `Frame`: the public
   values have widths `P`. Its calls find their own regions, so gadgets of different chips compose
   with no conversion. The circuit builder's operations are stated the same way: `privateInputs_spec`
@@ -187,10 +187,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
   builder's operations cannot write what no circuit means where a type can say so: a call's region
   exists and its inputs and interface are its chip's (`TypedChip`, `callTyped`), every chip vector
   is at most 64 bits (`TypedChip`), and a hash is at most one chunk (`hash`'s length bound). A
-  program that writes the builder's state directly, or calls `callRegion`, is outside them, and
-  lowering checks the first two again, since a `Circuit` is data. What the types do not rule out,
-  lowering rejects (`Circuit.errors`), with a test in `Epoch/Tests/LoweringChecks.lean`: every value
-  in a copy constraint fits, at most 64 bits, which also bounds each public value, its constant
+  program that writes the builder's state directly, or calls `Internal.callRegion`, is outside
+  them, and lowering checks the first two again, since a `Circuit` is data. What the types do not
+  rule out, lowering rejects (`Circuit.errors`), with a test in `Epoch/Tests/LoweringChecks.lean`:
+  every value in a copy constraint fits, at most 64 bits, which also bounds each public value, its constant
   below `2 ^ width`, and each placement inside its width and inside its source, which exists; and
   every private input lives in a call input. Only lowering checks these, so a proved circuit must
   also be shown to lower, as its soundness theorem assumes and CI checks. A new operation states

@@ -253,6 +253,8 @@ def bindInputs (region invocation : Nat) (chip : Chip) (inputs : List LinearExpr
       chip's {chip.inputs.map (chip.committedWidth ·.id)}"
     pure []
 
+namespace Internal
+
 /-- The next invocation of region `region`, which exists, with `inputs` in its chip's
 declaration order. Returns its outputs, in declaration order. Internal: a program calls a chip
 through `callTyped`, which finds its region and passes inputs of its interface's widths. Inputs
@@ -269,6 +271,8 @@ def callRegion (region : Nat) (inputs : List LinearExpression) :
     invocationOrder := s.invocationOrder.push (region, invocation) }
   return r.chip.outputs.map fun named =>
     LinearExpression.whole (r.chip.committedWidth named.id) (.invocation (target named.id))
+
+end Internal
 
 /-! ## Typed calls
 
@@ -328,9 +332,10 @@ structure TypedChip where
   checks    : interface.Of chip ∧ chip.WellFormed = true ∧
     chip.committedWidths.all (· ≤ 64) ∧ chip.expressions.all (·.width ≤ 64)
 
-/-- The region of `T` in `s`, if it has one: the first with `T`'s name and chip. -/
+/-- The region of `T` in `s`, if it has one: the first with `T`'s chip. `T`'s name only labels
+the region, so two typed chips of one chip share it. -/
 def CircuitBuilder.regionOf? (s : CircuitBuilder) (T : TypedChip) : Option Nat :=
-  s.regions.findIdx? fun r => r.name == T.name && r.chip == T.chip
+  s.regions.findIdx? fun r => r.chip == T.chip
 
 /-- The region of `T`: the one the circuit has, or a new one. -/
 def regionOf (T : TypedChip) : CircuitM Nat := modifyGet fun s =>
@@ -338,20 +343,24 @@ def regionOf (T : TypedChip) : CircuitM Nat := modifyGet fun s =>
   | some region => (region, s)
   | none => (s.regions.size, { s with regions := s.regions.push ⟨T.name, T.chip, 0, #[]⟩ })
 
+namespace Internal
+
 /-- `callRegion`, with inputs and outputs typed by the chip's interface `I`. Internal, as
-`callRegion` is. -/
+`callRegion` is; a missing region reads as the default, as there. -/
 def callRegionTyped (region : Nat) (I : Interface) (inputs : Values I.inputs) :
     CircuitM (Values I.outputs) := do
-  let invocation := ((← get).regions.getD region default).invocations
+  let invocation := ((← get).regions[region]!).invocations
   let _ ← callRegion region inputs.exprs
   return Values.of I.outputs region invocation
+
+end Internal
 
 /-- A call of chip `T`: the next invocation of its region, with `inputs` for its interface's
 inputs. Returns the invocation's outputs. -/
 def callTyped (T : TypedChip) (inputs : Values T.interface.inputs) :
     CircuitM (Values T.interface.outputs) := do
   let region ← regionOf T
-  callRegionTyped region T.interface inputs
+  Internal.callRegionTyped region T.interface inputs
 
 /-! ## Composite chips
 

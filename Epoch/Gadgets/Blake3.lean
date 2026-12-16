@@ -262,12 +262,13 @@ def merkleNode (key child sibling : Vector (Value 32) 8) (bit : Value 1) :
     CircuitM (Vector (Value 32) 8) :=
   composite "merkle node" <| hash key (child.toList ++ sibling.toList) 64 (.wide bit)
 
-/-- The root of a 32-byte Merkle tree of depth `n` above `leaf`, a composite chip of `n` nodes: `path` lists, from the leaf up,
-each layer's sibling and position bit, and layer `l` hashes under `keys[l]`. -/
+/-- The root of a 32-byte Merkle tree of depth `n` above `leaf`, a composite chip of `n` nodes:
+`path` lists, from the leaf up, each layer's sibling and position bit, and layer `l` hashes under
+`keys[l]`. -/
 def merkleRoot {n : Nat} (keys : Vector (Vector (Value 32) 8) n)
     (leaf : Vector (Value 32) 8) (path : Vector (Vector (Value 32) 8 × Value 1) n) :
     CircuitM (Vector (Value 32) 8) :=
-  composite s!"merkle root {n}" <| (keys.toList.zip path.toList).foldlM
+  composite "merkle root" <| (keys.toList.zip path.toList).foldlM
     (fun node layer => merkleNode layer.1 node layer.2.1 layer.2.2) leaf
 
 end Gadgets.Blake3
