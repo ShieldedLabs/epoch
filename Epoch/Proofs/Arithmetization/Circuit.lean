@@ -12,11 +12,11 @@ placements makes, bit by bit, and so that the copy constraints `finish` writes s
 builder meant: each call input fed by an expression equals the expression, and each public
 output equals its value, with every private input read where it lives.
 
-It then gives circuit programs specifications in the program logic of
+It then gives assembly's internal operations, which replay a program's log
+(`Epoch/Arithmetization/Log.lean`), their specifications in the program logic of
 `Epoch/Proofs/Arithmetization/Program.lean`, which chip programs share (`AssemblySpec` is its
-instance), and each operation its specification. `callTyped_spec` is a call through its chip's
-interface: a chip's proof checks the interface once, in the kernel, and every call to it then
-gets, segment by segment, that its input vectors are the values passed, and its outputs.
+instance). `assemble_sound` (`Epoch/Proofs/Arithmetization/Log.lean`) composes them; circuit
+programs themselves are specified with `Spec`, over their logs.
 -/
 
 namespace Arithmetization

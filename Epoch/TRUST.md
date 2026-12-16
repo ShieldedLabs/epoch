@@ -114,20 +114,23 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **Pieces of the transaction, not the transaction.** The Merkle path system is a slice for
   testing the method, not literally part of the transaction circuit. The transaction requires
   the root to equal the anchor only when the value is nonzero, which needs a conditional check
-  built from gates. Placing the Merkle path inside a larger circuit is covered: its
-  specification holds in every circuit its program grows into (`Logic.Spec`). What is
-  missing is the transaction's program and its other chips.
+  built from gates. Placing the Merkle path inside a larger circuit is covered: a program's
+  specification holds in every environment its log holds in (`Spec`), and a larger program's
+  log contains its log. What is missing is the transaction's program and its other chips.
 - **The public input layout.** The Merkle path system takes the root's 32 bytes as their eight
   little-endian 32-bit words, each in the low half of a 64-bit public word. This is the slice's
   own layout, defined from the root's bytes, not the specification's encoding of the
   transaction's public input. The system pins the high halves to zero, so each root has one
   public input. The transaction's public input mixes widths, so it needs a round trip like
   `Circuit.encodeWords_decodeWords` for values of several widths.
-- **Circuit operations the transaction needs.** The circuit builder has only what the
-  Merkle path uses: private inputs, calls and public outputs. The transaction also needs public
-  inputs, the XOR of values, slices and concatenations of values, and assertions that a value is
-  zero or that two are equal; each needs its operation, its place in `finish` and the lowering,
-  and its specification. Its chips (value checks, and the control, lane and link chips of spend
+- **Circuit operations the transaction needs.** A log has only what the Merkle path uses:
+  private inputs, calls and composite runs, with the program's result made public. The
+  transaction also needs public inputs, the XOR of values, slices and concatenations of values,
+  and assertions that a value is zero or that two are equal. Each needs its form in the log (an
+  `Entry`, or a `Term` for an operation on values), its cases in `Entry.Holds`,
+  `Entry.numbered`, `Entry.replay` and `Entry.compute`, and its cases in `assemble_sound` and
+  `assemble_complete`, which walk the replay separately; one description of what the replay
+  builds, serving both, would halve that. Its chips (value checks, and the control, lane and link chips of spend
   authority) need further chip operations, such as a slice of a vector and an equality that
   holds only where a mask is set.
 - **Hashes of bytes.** `hash_spec` says a hash of up to one chunk, the empty message included,

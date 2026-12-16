@@ -199,6 +199,10 @@ def assembled {α : Type} (program : CircuitM α) (publics : α → List Term) :
   let q := (replayProgram r.2.2 (publics r.1)).run {}
   (q.2, q.1)
 
+/-- The bits of each variable in circuit `F` under assignment `a`, with calls placed as `H`
+says. -/
+def envOf (F : CircuitBuilder) (a : Assignment) (H : Homes) : Env := fun v => F.val a (H.origin v)
+
 /-- What is wrong with program `program`'s log, beside what the circuit finds: a call or
 private input out of order, a value read before it is made, and a public value wider than 64
 bits or read before it is made. -/
@@ -222,7 +226,7 @@ def assemble {α : Type} (program : CircuitM α) (publics : α → List Term) : 
 
 /-- The bits of each variable, in the circuit `program` assembles, under assignment `e`. -/
 def assembledVal {α : Type} (program : CircuitM α) (publics : α → List Term) (e : Assignment) :
-    Var → Bits :=
-  fun v => (assembled program publics).1.val e ((assembled program publics).2.origin v)
+    Env :=
+  envOf (assembled program publics).1 e (assembled program publics).2
 
 end Arithmetization

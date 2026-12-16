@@ -194,9 +194,6 @@ theorem wordsOf_outputs (env : Env) (k w n : Nat) (ids : Fin n → Nat) :
 every entry hold, in the environment that reads each variable where the replay placed it
 (`assemble_sound`). This is proved once, for every program. -/
 
-/-- The bits of each variable in circuit `F` under assignment `a`, with calls placed as `H`
-says. -/
-def envOf (F : CircuitBuilder) (a : Assignment) (H : Homes) : Env := fun v => F.val a (H.origin v)
 
 theorem termsAt_rename {S T : Type} (val : T → Bits) (f : S → T) (ps : List (Placement S))
     (row : Nat) :

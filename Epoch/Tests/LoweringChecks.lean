@@ -92,6 +92,13 @@ def callIdAfterPrivate (input : Term) : CircuitM Unit := do
 -- (`logErrors`, and the placement's source does not fit either).
 #guard !lowers (callIdAfterPrivate (Value.whole 8 (.privateInput 7)).term)
 
+-- A value reads only calls made before it: here a call's input reads its own output, and then
+-- a later call's. Each lowers but for the log's error alone.
+#guard breaksOne (do let _ ← callTyped idTyped (#v[Value.whole 8 (.call 0 1)], ()))
+#guard breaksOne (do
+  let _ ← callTyped idTyped (#v[Value.whole 8 (.call 1 1)], ())
+  let _ ← callTyped idTyped (#v[Value.constant 8 3], ()))
+
 -- Every private input lives in a call input: here one lives nowhere (`Circuit.privatesHomed`).
 #guard !lowers (do let _ ← privateInput 8)
 
