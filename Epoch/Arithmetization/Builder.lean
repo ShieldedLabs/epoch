@@ -138,8 +138,9 @@ def clearTopBit (v : Vec w) : BuilderM (Vec w) := do
   let shifted ← shiftLeft v 1
   rotateRight shifted 1
 
-/-- The rows saying `sum = x + y` modulo `2 ^ width`; returns `x ^ y` and `y ^ sum`. -/
-def pushAdditionRows (x y sum : Vec w) : BuilderM (Vec w × Vec w) := do
+/-- The sides of the rows saying `sum = x + y` modulo `2 ^ width`, `xY ∧ bSide = cSide`:
+returns `xY = x ^ y`, `y ^ sum`, `bSide` and `cSide`. -/
+def additionSides (x y sum : Vec w) : BuilderM (Vec w × Vec w × Vec w × Vec w) := do
   let xY ← xor x y
   let carry ← xor xY sum
   let ySum ← xor y sum
@@ -147,6 +148,11 @@ def pushAdditionRows (x y sum : Vec w) : BuilderM (Vec w × Vec w) := do
   let next ← rotateRight carry 1
   let xBelowTop ← clearTopBit x
   let cSide ← xor next xBelowTop
+  return (xY, ySum, bSide, cSide)
+
+/-- The rows saying `sum = x + y` modulo `2 ^ width`; returns `x ^ y` and `y ^ sum`. -/
+def pushAdditionRows (x y sum : Vec w) : BuilderM (Vec w × Vec w) := do
+  let (xY, ySum, bSide, cSide) ← additionSides x y sum
   pushConstraint xY bSide cSide
   return (xY, ySum)
 
@@ -174,13 +180,7 @@ def assertEqualWhere (guard : Vec 1) (x y : Vec w) : BuilderM Unit := do
 `pushAdditionRows`, with the top row saying the carry into position 0 is `carryIn`. Returns
 `x ^ y` and `y ^ sum`. -/
 def pushCarryAdditionRows (x y sum : Vec w) (carryIn : Vec 1) : BuilderM (Vec w × Vec w) := do
-  let xY ← xor x y
-  let carry ← xor xY sum
-  let ySum ← xor y sum
-  let bSide ← clearTopBit ySum
-  let next ← rotateRight carry 1
-  let xBelowTop ← clearTopBit x
-  let cSide ← xor next xBelowTop
+  let (xY, ySum, bSide, cSide) ← additionSides x y sum
   let spread ← broadcast carryIn w
   let atTop ← shiftLeft spread (w - 1)
   let cSideCarry ← xor cSide atTop

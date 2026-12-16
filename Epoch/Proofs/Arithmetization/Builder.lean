@@ -753,7 +753,8 @@ theorem pushCarryAdditionRows_spec {w : Nat} (x y sum : Vec w) (carryIn : Vec 1)
         F.val v r.1.expr = (fun i => F.val v x.expr i ^^ F.val v y.expr i) ∧
         F.val v r.2.expr = (fun i => F.val v y.expr i ^^ F.val v sum.expr i)) := by
   refine Logic.Spec.intro fun s wf _ => ?_
-  unfold pushCarryAdditionRows
+  unfold pushCarryAdditionRows additionSides
+  simp only [bind_assoc, pure_bind]
   refine ChipSpec.step (xor_spec x y) wf fun xY s wf => ?_
   refine ChipSpec.step (xor_spec xY sum) wf fun carry s wf => ?_
   refine ChipSpec.step (xor_spec y sum) wf fun ySum s wf => ?_
