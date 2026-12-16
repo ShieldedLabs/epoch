@@ -102,4 +102,10 @@ def merkleRoot {n : Nat} (keys : Vector (Vector (Value 32) 8) n)
   composite "merkle root" <| (keys.toList.zip path.toList).foldlM
     (fun node layer => merkleNode layer.1 node layer.2.1 layer.2.2) leaf
 
+/-- The private inputs of one layer of a Merkle path: its sibling, then its position bit. -/
+def layerInputs : CircuitM (Vector (Value 32) 8 × Value 1) := do
+  let sibling ← privateInputs 8 32
+  let bit ← privateInput 1
+  return (sibling, bit)
+
 end Gadgets.Blake3

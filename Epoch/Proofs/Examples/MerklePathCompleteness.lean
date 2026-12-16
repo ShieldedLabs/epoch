@@ -45,12 +45,9 @@ theorem layerInputs_run (c : Counters) :
         Linear.whole 32 (.privateInput (c.privateInputs + k))) ∧
       (layerInputs c).1.2.term = Linear.whole 1 (.privateInput (c.privateInputs + 8)) := by
   obtain ⟨h1c, h1k⟩ := privateInputs_run 32 8 c
-  obtain ⟨h2c, h2k⟩ := privateInputs_run 1 1 (privateInputs 8 32 c).2.1
   simp only [layerInputs, run_bind, run_pure]
-  refine ⟨by rw [h2c, h1c], fun k hk => h1k k hk, ?_⟩
-  have := h2k 0 (by decide)
-  rw [h1c] at this ⊢
-  simpa using this
+  exact ⟨by simp [privateInput, h1c], fun k hk => h1k k hk,
+    by simp [privateInput, h1c, Value.whole]⟩
 
 /-- The layers' private inputs from counters `c`: layer `l` from `c.privateInputs + 9 l`. -/
 theorem layers_run : ∀ (n : Nat) (c : Counters),
@@ -97,7 +94,7 @@ theorem handles_terms (n : Nat) :
 
 theorem layerInputs_calls : CallsComplete layerInputs :=
   .bind (CallsComplete.privateInputs _ _) fun _ =>
-    .bind (CallsComplete.privateInputs _ _) fun _ => .pure _
+    .bind (CallsComplete.privateInput _) fun _ => .pure _
 
 theorem program_calls (n : Nat) : CallsComplete (program n) := by
   unfold program

@@ -43,12 +43,6 @@ structure ActionInputs where
   valueNew    : Value 64
   rcmNew      : Vector (Value 32) 8
 
-/-- The private inputs of one layer of a Merkle path: its sibling, then its position bit. -/
-def layerInputs : CircuitM (Vector (Value 32) 8 × Value 1) := do
-  let sibling ← privateInputs 8 32
-  let bit ← privateInput 1
-  return (sibling, bit)
-
 /-- The private inputs of one Action, in order. -/
 def actionInputs : CircuitM ActionInputs := do
   let diversifier ← privateInputs 3 32
