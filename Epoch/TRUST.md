@@ -16,17 +16,21 @@ Lean, which are checked by compiled code, and which do not exist yet.
 2. **Circuit to specification (proved).** The circuit is a program in Lean, and the
    `ChipSystem` `C` it lowers to, as defined in `Epoch/R1CS.lean`. The proof has three layers,
    each proved once and reused:
-   - **Lowering** (`Epoch/Proofs/Arithmetization`). Chip and circuit programs share one
-     program logic (`Program.lean`: `Logic.Spec`, proved by walking a program one step per
-     line). Chip vectors and circuit values carry their width in their type, so programs
-     and proofs never state the widths of vectors or values. `Circuit.lower_sound`
-     holds for every circuit: if `C` is satisfied, every invocation's chip constraints hold on
-     its vectors, every copy constraint holds, and each public word's bits above its value's
-     width are zero (`Circuit.publicInput_canonical`). `lower_sound` does the same for every
-     chip, and the specifications of the circuit builder's operations say what the copy
-     constraints mean: through a chip's interface (`callTyped_spec`), each call's input
-     vectors equal the values passed, one segment of the interface at a time, and its outputs
-     are the invocation's; and each public output is its value.
+   - **Lowering** (`Epoch/Proofs/Arithmetization`). A circuit program writes a log
+     (`Log.lean`): each private input, each chip call with the values passed, and each composite
+     chip's run. Its values are terms over variables, a call's vectors and the private inputs,
+     so a value means the same however the program continues, and the log means that every
+     entry holds in an environment of the variables' bits. `assemble` replays the log through
+     the circuit builder, which places each call in its chip's region and each private input
+     in the first call input that takes it whole, and makes public the values the program
+     returns. `assemble_sound` holds for every program: if the circuit it assembles lowers to
+     `C` and `C` is satisfied, the log holds in the environment the witness gives, and each
+     public word is its value's. Under it, `Circuit.lower_sound` holds for every circuit: if
+     `C` is satisfied, every invocation's chip constraints hold on its vectors, every copy
+     constraint holds, and each public word's bits above its value's width are zero
+     (`Circuit.publicInput_canonical`); `lower_sound` does the same for every chip. Chip vectors
+     and circuit values carry their width in their type, so programs and proofs never state
+     the widths of vectors or values.
    - **Gadgets** (`Epoch/Proofs/Gadgets`). The chip builder produces each chip's IR from its
      program, and the chip's proof is about that program; a `TypedChip` holds the kernel's check,
      once per chip, that it is well formed, that its vectors are at most 64 bits, and that its
@@ -136,61 +140,58 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## Conventions for extending it
 
-- **A proof walks its program.** `Logic.Spec.intro`, then one `Logic.step` (`ChipSpec.step` for
-  a chip) per part of the program that has a specification, then `Logic.done` or `Logic.last`. The
-  end receives every step's fact in program order (`intro_facts` names them, beta-reduced), so
-  adding a line to a program adds one step and one name to its proof. Loops use `Logic.foldlM`
-  and `Logic.ofFnM`, whose invariant `I i` holds before step `i`, so a loop can add to the
-  circuit as it goes: a per-Action loop that publishes 16 words takes
-  `I i = Frame (P ++ replicate (16 * i) 32)`. A program ending `let x ← m; pure x` is
-  elaborated as `m`, so its proof ends with `Logic.last` on `m`.
+- **A circuit proof composes specifications, with no state.** A circuit program's specification
+  is `Spec prog φ`: in every environment its log holds in, `φ` holds of its result. Each step
+  of a program is `Spec.seq`, whose continuation may assume the step's specification; loops use
+  `Spec.foldlM` and `Spec.ofFnM`, and a program that only adds private inputs says nothing
+  (`Spec.true`). A call's specification (`callTyped_spec`) gives its outputs as a call's vectors,
+  on which the chip's constraints hold and whose inputs equal the values passed, one segment of
+  the interface at a time; it reads each segment with `wordsOf_of_inputs`, `wordOf_of_input` or
+  `bit_of_input`, its outputs with `wordsOf_outputs`, and applies the chip's theorem. Chip
+  programs are proved the same way in the chip logic (`Program.lean`: `Logic.Spec`, one
+  `ChipSpec.step` per part, then `ChipSpec.done` or `ChipSpec.last`, with `intro_facts`).
 - **Widths are types.** Chip vectors are `Vec w` and circuit values are `Value w`; programs
   and proofs never state their widths.
 - **A chip is called by its `TypedChip`.** Each chip states its `Interface` in segments of one
   width, and its `TypedChip` checks it once with `decide +kernel`. A gadget calls it with
-  `callTyped`, which finds the chip's region or adds it, passing values typed by the segments and
-  getting typed outputs back, so a call's region exists and its inputs' number and widths hold by
-  construction; no program names a region. Its call's specification reads each segment with
-  `wordsOf_of_inputs`, `wordOf_of_input` or `bit_of_input`, and its outputs with `wordsOf_outputs`,
-  and applies the chip's theorem.
-- **A gadget that calls chips is a composite chip.** It runs its body under `composite name`, which
-  records the calls and public outputs the body made, so the circuit can be described one composite
-  at a time; its specification is its body's (`composite_spec`). A circuit's program is its root
-  composite. The description gives a definition per name and shape: runs of one name whose copy
-  constraints differ beyond their invocations, outside values and constants (as when a private input
-  lives in one run's call and reaches the next by a copy constraint) get a definition each, and a
-  constant that differs between runs of one definition becomes an argument of its calls. A name only
-  groups runs, so a wrong one costs definitions, never soundness, and a composite with parameters
-  needs none in its name: runs that differ in shape get definitions of their own. Composites
-  return values, and only the root publishes, so every chip keeps its frame's public widths.
-- **Gadgets share one frame.** A gadget's specification asks of the circuit a `Frame`: the public
-  values have widths `P`. Its calls find their own regions, so gadgets of different chips compose
-  with no conversion. The circuit builder's operations are stated the same way: `privateInputs_spec`
-  keeps the frame, and `publicOutput_spec` extends `P` by its values' widths, so a circuit's proof
-  chains them like gadgets.
-- **Public values are typed.** `publicOutput` returns a `PublicValue w` per value, and its
-  specification says their words are the values' (`publicWordsOf`), so a circuit states its
-  public values as words, not as bits at positions.
+  `callTyped`, passing values typed by the segments and getting typed outputs back, so a call's
+  inputs' number and widths hold by construction; assembly places the call in the chip's region,
+  so no program names a region.
+- **A gadget that calls chips is a composite chip.** It runs its body under `composite name`, a
+  node of the log, so the circuit can be described one composite at a time; its specification is
+  its body's (`composite_spec`). The circuit is one root composite, `circuit`: the program's log,
+  then its public values. The description gives a definition per name and shape: runs of one name
+  whose copy constraints differ beyond their invocations, outside values and constants (as when a
+  private input lives in one run's call and reaches the next by a copy constraint) get a
+  definition each, and a constant that differs between runs of one definition becomes an argument
+  of its calls. A name only groups runs, so a wrong one costs definitions, never soundness, and a
+  composite with parameters needs none in its name: runs that differ in shape get definitions of
+  their own.
+- **The program returns its public values.** `assemble program publics` makes public, in order,
+  the terms `publics` gives of the program's result, so a program states its public values as
+  values, and `assemble_sound` gives each public word as its value's word. No gadget publishes,
+  so no specification tracks public positions.
 - **A chip's theorem comes from its program's.** `ChipSpec.holds` gives a well-formed chip's
   program specification whenever its constraints hold, and `Input.word`, `Input.bit`,
   `words_of_inputs` and `Output.word` read its named inputs and outputs as the chip's vectors.
 - **One kernel check per chip.** A chip's well-formedness, widths and interface are checked
   together, in one `decide +kernel` in its `TypedChip`, so the kernel builds the chip once
   (`Gadgets.Blake3.compression`).
-- **Nothing evaluates a program.** Chips, a circuit's built state and its handles are
-  `@[irreducible]`, each with an `_eq` lemma proved in its defining module. Proofs never use
+- **Nothing evaluates a program.** Chips and a circuit's handles are `@[irreducible]`, each with
+  an `_eq` lemma proved in its defining module. Proofs never use
   `rfl`, `show` or `decide` against them; the kernel evaluates each chip only for its
   well-formedness and interface checks. The kernel ignores `@[irreducible]`, so a proof must
   not leave it to decide that two forms of a chip's vector name are equal: the interface readers
   give each name exactly as the chip's theorem states it (`ids k`, not `(Vector.ofFn ids)[k]`).
 - **Rule out by construction what can be; lowering checks the rest.** Programs built with the
-  builder's operations cannot write what no circuit means where a type can say so: a call's region
-  exists and its inputs and interface are its chip's (`TypedChip`, `callTyped`), every chip vector
-  is at most 64 bits (`TypedChip`), and a hash is at most one chunk (`hash`'s length bound). A
-  program that writes the builder's state directly, or calls `Internal.callRegion`, is outside
-  them, and lowering checks the first two again, since a `Circuit` is data. What the types do not
-  rule out, lowering rejects (`Circuit.errors`), with a test in `Epoch/Tests/LoweringChecks.lean`:
-  every value in a copy constraint fits, at most 64 bits, which also bounds each public value, its
+  log's operations cannot write what no circuit means where a type can say so: a call's inputs
+  and interface are its chip's (`TypedChip`, `callTyped`), every chip vector is at most 64 bits
+  (`TypedChip`), and a hash is at most one chunk (`hash`'s length bound); assembly places every
+  call in a region that exists. Lowering checks these again, since a `Circuit` is data. What the
+  types do not rule out, lowering rejects (`Circuit.errors`), with a test in
+  `Epoch/Tests/LoweringChecks.lean`: the log numbers its calls and private inputs as they come and
+  each value reads only what is made before it (`logErrors`); every value in a copy constraint
+  fits, at most 64 bits, which also bounds each public value, its
   constant below `2 ^ width`, and each placement inside its width and inside its source, which
   exists; and every private input lives in a call input. Only lowering checks these, so a proved
   circuit must also be shown to lower, as its soundness theorem assumes and CI checks. A new

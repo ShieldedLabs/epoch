@@ -21,25 +21,25 @@ open Blake3 Blake3.Vectors
 def lengths : List Nat := [0, 1, 63, 64, 65]
 
 /-- Words as constants. -/
-def constants (words : List Word) : List (Log.Value 32) :=
-  words.map fun w => Log.Value.constant 32 w.toNat
+def constants (words : List Word) : List (Value 32) :=
+  words.map fun w => Value.constant 32 w.toNat
 
 /-- The circuit: each length's hash, under the test key. -/
-def hashes : Log.CircuitM (List (Vector (Log.Value 32) 8)) :=
-  let key := (keyWords Vectors.key).map fun w => Log.Value.constant 32 w.toNat
+def hashes : CircuitM (List (Vector (Value 32) 8)) :=
+  let key := (keyWords Vectors.key).map fun w => Value.constant 32 w.toNat
   lengths.attach.mapM fun ⟨len, h⟩ =>
     Gadgets.Blake3.hash key (constants (wordsOfBytes (input len))) len .none
       (by simp [lengths] at h; omega)
 
 /-- The digests' words, made public in order. -/
-def digestWords (digests : List (Vector (Log.Value 32) 8)) : List Log.Term :=
+def digestWords (digests : List (Vector (Value 32) 8)) : List Term :=
   digests.flatMap fun d => d.toList.map (·.term)
 
 /-- The digests the circuit's generated witness makes public, if it satisfies the lowered
 system. -/
 def gadgetDigests : Except String (List (Vector Byte 32)) := do
-  let built := (Log.assembled hashes digestWords).1
-  let some C := (Log.assemble hashes digestWords).lower | throw "the circuit does not lower"
+  let built := (assembled hashes digestWords).1
+  let some C := (assemble hashes digestWords).lower | throw "the circuit does not lower"
   let (words, publics) ← Witness.generate built C fun _ => none
   let W : R1CS.Witness C.wordLog := fun i => BitVec.ofNat 64 (words[i.val]!).toNat
   unless C.toSystem.check (Check.publicInput C publics) W do

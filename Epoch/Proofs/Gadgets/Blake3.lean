@@ -15,10 +15,7 @@ builder program has a `ChipSpec`, proved by walking the part step by step.
 
 namespace Gadgets.Blake3
 
-open Arithmetization hiding Value Values CircuitM callTyped composite privateInput privateInputs
-  wordOf wordsOf wordOf_constant eval_constant eval_whole wordsOf_of_inputs wordOf_of_input
-  bit_of_input wordsOf_outputs InputsAre callTyped_spec composite_spec inputsAre_of_flatten
-open Arithmetization.Builder Arithmetization.Log
+open Arithmetization Arithmetization.Builder
 
 /-- The words of a state of 16 vectors. -/
 def words (F : BuildState) (v : Nat → Bits) (st : Vector (Vec 32) 16) : Vector (BitVec 32) 16 :=
@@ -418,7 +415,7 @@ theorem compress_spec (cv : Vector (Value 32) 8)
   refine Spec.seq (callTyped_spec compression _) fun outs => Spec.pure
     fun env ⟨k, houts, hholds, hcv, hblock, hbl, hfl, hwide, hnarrow, _⟩ => ?_
   rw [houts]
-  dsimp only [compression, compressionInterface, Log.Values.of]
+  dsimp only [compression, compressionInterface, Values.of]
   rw [wordsOf_outputs, wordsOf_of_inputs hcv, wordsOf_of_inputs hblock, wordOf_of_input hbl,
     wordOf_of_input hfl, bit_of_input hwide, bit_of_input hnarrow]
   exact compression_sound (fun id => env (.call k id)) hholds

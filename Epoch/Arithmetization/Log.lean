@@ -14,7 +14,7 @@ the circuit builder, which places each call in its chip's region and each privat
 first call input that takes it whole, and publishes the values the program returns as public.
 -/
 
-namespace Arithmetization.Log
+namespace Arithmetization
 
 /-- A variable: committed vector `id` of call `call`, or private input `id`. -/
 inductive Var where
@@ -153,7 +153,7 @@ def Entry.numberedAll (c : Counters) : List Entry → Option Counters
 end
 
 /-- The call of `T`, with `inputs`, placed in its region. Returns its region and invocation. -/
-def replayCall (T : TypedChip) (inputs : List LinearExpression) : Arithmetization.CircuitM
+def replayCall (T : TypedChip) (inputs : List LinearExpression) : AssemblyM
     (Nat × Nat) := do
   let region ← regionOf T
   let invocation := ((← get).regions.getD region default).invocations
@@ -163,32 +163,32 @@ def replayCall (T : TypedChip) (inputs : List LinearExpression) : Arithmetizatio
 mutual
 /-- `e`'s calls and private inputs, made in the circuit builder, after calls placed as `homes`
 says. Returns where every call so far lives. -/
-def Entry.replay (homes : Homes) : Entry → Arithmetization.CircuitM Homes
+def Entry.replay (homes : Homes) : Entry → AssemblyM Homes
   | .privateInput _ width => do
-    let _ ← Arithmetization.privateInput width
+    let _ ← Internal.privateInput width
     pure homes
   | .call T _ inputs => do
     let home ← replayCall T (inputs.terms.map (·.rename homes.origin))
     pure (homes.push home)
-  | .composite name entries => Arithmetization.composite name (Entry.replayAll homes entries)
+  | .composite name entries => Internal.composite name (Entry.replayAll homes entries)
 
 /-- `Entry.replay`, over a list. -/
-def Entry.replayAll (homes : Homes) : List Entry → Arithmetization.CircuitM Homes
+def Entry.replayAll (homes : Homes) : List Entry → AssemblyM Homes
   | [] => pure homes
   | e :: es => e.replay homes >>= fun homes => Entry.replayAll homes es
 end
 
 /-- Makes each of `publics` public, in order, with calls placed as `homes` says. -/
-def publishAll (homes : Homes) : List Term → Arithmetization.CircuitM Unit
+def publishAll (homes : Homes) : List Term → AssemblyM Unit
   | [] => pure ()
   | t :: ts => do
-    let _ ← publishOne (⟨t.rename homes.origin, rfl⟩ : Arithmetization.Value t.width)
+    Internal.publish (t.rename homes.origin)
     publishAll homes ts
 
 /-- The log replayed, then the public values made public, as the circuit's root composite chip.
 Returns where each call lives. -/
-def replayProgram (log : List Entry) (publics : List Term) : Arithmetization.CircuitM Homes :=
-  Arithmetization.composite "circuit" <|
+def replayProgram (log : List Entry) (publics : List Term) : AssemblyM Homes :=
+  Internal.composite "circuit" <|
     Entry.replayAll #[] log >>= fun homes => publishAll homes publics >>= fun _ => pure homes
 
 /-- The circuit builder's circuit for program `program`, whose public values are `publics` of
@@ -220,4 +220,4 @@ def assembledVal {α : Type} (program : CircuitM α) (publics : α → List Term
     Var → Bits :=
   fun v => (assembled program publics).1.val e ((assembled program publics).2.origin v)
 
-end Arithmetization.Log
+end Arithmetization

@@ -40,12 +40,16 @@ def merkleDescription : Except String (List String × List Nat × Bool) := do
 /-- A call of `idChip` on the constant 3. -/
 def callIdOnThree : CircuitM Unit := do let _ ← callTyped idTyped (#v[Value.constant 8 3], ())
 
+/-- The circuit `program` assembles, with no public values, as the builder holds it. -/
+def builtOf (program : CircuitM Unit) : CircuitBuilder := (assembled program fun _ => []).1
+
 -- Runs of one name nested in each other: `x` within `x`.
-#guard (describe ((composite "x" do callIdOnThree; composite "x" callIdOnThree).run {}).2) matches .ok _
+#guard (describe (builtOf do callIdOnThree; composite "x" (composite "x" callIdOnThree))) matches
+  .ok _
 
 -- A composite whose first run calls no `y`, and whose later run does.
-#guard (describe ((composite "root" do
+#guard (describe (builtOf do
   composite "x" callIdOnThree
-  composite "x" (composite "y" callIdOnThree)).run {}).2) matches .ok _
+  composite "x" (composite "y" callIdOnThree))) matches .ok _
 
 end Arithmetization.Tests

@@ -1,27 +1,22 @@
 import Epoch.Arithmetization.IR
 
 /-!
-# Circuit builder
+# Circuit assembly
 
-A circuit is calls to regions, each region one chip stamped into invocations, and values are
-GF(2)-linear expressions over the regions' committed vectors, the public values and the private
-inputs. Each call input becomes one copy constraint, the input vector XOR its expression, except
-the first input to take a private input whole: the private input lives there, with no
-constraint. `finish` turns the calls and public outputs into copy constraints, with every
-private input read where it lives.
+What lowering reads of a circuit, and how `assemble` (`Epoch/Arithmetization/Log.lean`) builds
+it from a program's log. A circuit is calls to regions, each region one chip stamped into
+invocations, and its values are GF(2)-linear expressions over the regions' committed vectors,
+the public values and the private inputs. Each call input becomes one copy constraint, the input
+vector XOR its expression, except the first input to take a private input whole: the private
+input lives there, with no constraint. `finish` turns the calls and public outputs into copy
+constraints, with every private input read where it lives, and finds what no circuit can mean: a
+value placed outside its source or its width, or a private input no call takes. A circuit with
+an error does not lower (`Circuit.lower`). Lowering also checks what assembly ensures, since a
+`Circuit` is data.
 
-A program calls a chip only through a `TypedChip`: the chip, its interface, and the kernel's
-check that the interface is the chip's and that every vector is at most 64 bits. The call finds
-the chip's region, or adds it, so a call's region exists and its inputs are its chip's, in number
-and width, by construction. What a program can still ask for that no circuit means, a value placed
-outside its source or its width, or a private input no call takes, `finish` finds; a circuit with
-an error does not lower (`Circuit.lower`). Lowering also checks what the builder ensures, since a
-`Circuit` is data. This holds for programs built with the builder's operations; a program that
-writes the builder's state directly, or calls `callRegion`, is outside it. The specifications
-require what the types ensure; the fits only lowering checks, so a proved circuit is also shown to
-lower, as its soundness theorem assumes.
-
-A call takes its inputs in the chip's declaration order and returns its outputs in that order.
+The operations here are internal: a program writes a log (`Arithmetization.Log`), and assembly
+replays it through them. A call takes its inputs in the chip's declaration order and returns its
+outputs in that order.
 -/
 
 namespace Arithmetization
@@ -62,30 +57,6 @@ structure LinearExpression where
 /-- All `width` bits of `origin`. -/
 def LinearExpression.whole (width : Nat) (origin : Origin) : LinearExpression :=
   ⟨width, [Placement.whole origin width], 0⟩
-
-/-- A value of the circuit, of `w` bits: a linear expression, with its width as the value's
-type, so programs and their proofs need no width facts. -/
-structure Value (w : Nat) where
-  expr     : LinearExpression
-  width_eq : expr.width = w
-
-/-- The constant `value`, reduced to `w` bits. -/
-def Value.constant (w value : Nat) : Value w := ⟨⟨w, [], value % 2 ^ w⟩, rfl⟩
-
-/-- All `w` bits of `origin`. -/
-def Value.whole (w : Nat) (origin : Origin) : Value w := ⟨.whole w origin, rfl⟩
-
-instance (w : Nat) : Inhabited (Value w) := ⟨Value.constant w 0⟩
-
--- The equations of `Value.constant` and `Value.whole`, generated here so that every module that
--- unfolds them shares one copy.
-theorem Value.constant_expr (w value : Nat) :
-    (Value.constant w value).expr = ⟨w, [], value % 2 ^ w⟩ := by
-  simp only [Value.constant]
-
-theorem Value.whole_expr (w : Nat) (origin : Origin) :
-    (Value.whole w origin).expr = .whole w origin := by
-  simp only [Value.whole]
 
 /-- The private input this expression is, if it is exactly one, whole. -/
 def LinearExpression.asWholePrivate (e : LinearExpression) : Option Nat :=
@@ -206,17 +177,14 @@ structure CircuitBuilder where
   /-- Each composite chip's run, as it returned: nothing the circuit means reads them. -/
   scopes          : Array Scope := #[]
 
-abbrev CircuitM := StateM CircuitBuilder
+/-- Assembling a circuit: the circuit builder's state. -/
+abbrev AssemblyM := StateM CircuitBuilder
 
-/-- A private input of `width` bits. -/
-def privateInput (width : Nat) : CircuitM (Value width) :=
+/-- A private input of `width` bits. Returns it, whole. -/
+def Internal.privateInput (width : Nat) : AssemblyM LinearExpression :=
   modifyGet fun s =>
-    (Value.whole width (.privateInput s.privateInputs.size),
+    (.whole width (.privateInput s.privateInputs.size),
      { s with privateInputs := s.privateInputs.push (width, none) })
-
-/-- `n` private inputs of `width` bits. -/
-def privateInputs (n width : Nat) : CircuitM (Vector (Value width) n) :=
-  Vector.ofFnM fun _ => privateInput width
 
 /-- Where one input of a call gets its value: the private input it is, if it is one whole that
 lives nowhere yet, which then lives in `target`; else the expression. -/
@@ -234,18 +202,18 @@ def CircuitBuilder.bindInput (s : CircuitBuilder) (target : InvocationVector)
   | none => (.expression value, s)
 
 /-- Records `message` as an error: the circuit will not lower. -/
-def reject (message : String) : CircuitM Unit :=
+def reject (message : String) : AssemblyM Unit :=
   modify fun s => { s with errors := s.errors.push message }
 
 /-- Binds one input of a call: see `CircuitBuilder.bindInput`. -/
-def bindInput (target : InvocationVector) (value : LinearExpression) : CircuitM InputSource :=
+def bindInput (target : InvocationVector) (value : LinearExpression) : AssemblyM InputSource :=
   modifyGet fun s => s.bindInput target value
 
 /-- Binds the inputs of invocation `invocation` of region `region`, of chip `chip`, to
 `inputs`, in the chip's declaration order; an error, binding none, unless their widths are the
 chip's inputs' widths, one for one. -/
 def bindInputs (region invocation : Nat) (chip : Chip) (inputs : List LinearExpression) :
-    CircuitM (List InputSource) :=
+    AssemblyM (List InputSource) :=
   if inputs.map (·.width) = chip.inputs.map (chip.committedWidth ·.id) then
     (chip.inputs.zip inputs).mapM fun p => bindInput ⟨region, invocation, p.1.id⟩ p.2
   else do
@@ -256,11 +224,10 @@ def bindInputs (region invocation : Nat) (chip : Chip) (inputs : List LinearExpr
 namespace Internal
 
 /-- The next invocation of region `region`, which exists, with `inputs` in its chip's
-declaration order. Returns its outputs, in declaration order. Internal: a program calls a chip
-through `callTyped`, which finds its region and passes inputs of its interface's widths. Inputs
-whose number or widths are not the chip's are an error. -/
+declaration order. Returns its outputs, in declaration order. Inputs whose number or widths are
+not the chip's are an error. -/
 def callRegion (region : Nat) (inputs : List LinearExpression) :
-    CircuitM (List LinearExpression) := do
+    AssemblyM (List LinearExpression) := do
   let r := (← get).regions[region]!
   let invocation := r.invocations
   let target := fun committed => InvocationVector.mk region invocation committed
@@ -274,10 +241,10 @@ def callRegion (region : Nat) (inputs : List LinearExpression) :
 
 end Internal
 
-/-! ## Typed calls
+/-! ## Typed chips
 
-A chip's interface lists its inputs and outputs in segments of one width; a call passes values
-of those widths, and gets values back. -/
+A chip's interface lists its inputs and outputs in segments of one width; a program's call
+passes values of those widths, and gets values back. -/
 
 /-- A run of a chip's inputs or outputs of one width: their committed vectors, in order. -/
 structure Segment where
@@ -291,23 +258,6 @@ structure Interface where
   inputs  : List Segment
   outputs : List Segment
   deriving DecidableEq
-
-/-- Values for segments: for each, one value of its width per committed vector. -/
-def Values : List Segment → Type
-  | [] => Unit
-  | g :: gs => Vector (Value g.width) g.count × Values gs
-
-/-- The values' expressions, in order. -/
-def Values.exprs : {segments : List Segment} → Values segments → List LinearExpression
-  | [], () => []
-  | _ :: _, (xs, rest) => xs.toList.map (·.expr) ++ rest.exprs
-
-/-- The vectors of segments in invocation `inv` of region `region`, as values. -/
-def Values.of : (segments : List Segment) → (region inv : Nat) → Values segments
-  | [], _, _ => ()
-  | g :: gs, region, inv =>
-    (Vector.ofFn fun k => Value.whole g.width (.invocation ⟨region, inv, g.ids[k]⟩),
-      Values.of gs region inv)
 
 /-- The pairs of committed vector and width that segments list, in order. -/
 def Segment.flatten (segments : List Segment) : List (Nat × Nat) :=
@@ -338,61 +288,32 @@ def CircuitBuilder.regionOf? (s : CircuitBuilder) (T : TypedChip) : Option Nat :
   s.regions.findIdx? fun r => r.chip == T.chip
 
 /-- The region of `T`: the one the circuit has, or a new one. -/
-def regionOf (T : TypedChip) : CircuitM Nat := modifyGet fun s =>
+def regionOf (T : TypedChip) : AssemblyM Nat := modifyGet fun s =>
   match s.regionOf? T with
   | some region => (region, s)
   | none => (s.regions.size, { s with regions := s.regions.push ⟨T.name, T.chip, 0, #[]⟩ })
 
-namespace Internal
-
-/-- `callRegion`, with inputs and outputs typed by the chip's interface `I`. Internal, as
-`callRegion` is; a missing region reads as the default, as there. -/
-def callRegionTyped (region : Nat) (I : Interface) (inputs : Values I.inputs) :
-    CircuitM (Values I.outputs) := do
-  let invocation := ((← get).regions[region]!).invocations
-  let _ ← callRegion region inputs.exprs
-  return Values.of I.outputs region invocation
-
-end Internal
-
-/-- A call of chip `T`: the next invocation of its region, with `inputs` for its interface's
-inputs. Returns the invocation's outputs. -/
-def callTyped (T : TypedChip) (inputs : Values T.interface.inputs) :
-    CircuitM (Values T.interface.outputs) := do
-  let region ← regionOf T
-  Internal.callRegionTyped region T.interface inputs
-
 /-! ## Composite chips
 
-A composite chip is a program that calls chips, under its name: `composite name body` runs `body`
-and records the calls and public outputs it made (`Scope`), so the circuit can be described one
-composite at a time, in the order the composites return. A composite is called like any program,
-and its specification is its body's (`composite_spec`). The description groups runs by name and
-then by shape, so a name only groups: runs that differ get definitions of their own. -/
+A composite chip's run in the log is replayed under its name: `Internal.composite name body` runs
+`body` and records the calls and public outputs it made (`Scope`), so the circuit can be
+described one composite at a time, in the order the composites return. The description groups
+runs by name and then by shape, so a name only groups: runs that differ get definitions of their
+own. -/
 
 /-- How far `s` has been built. -/
 def CircuitBuilder.extent (s : CircuitBuilder) : Extent :=
   ⟨s.invocationOrder.size, s.publicOutputs.size, s.regions.map (·.invocations)⟩
 
 /-- Runs `body` as the composite chip `name`. -/
-def composite {α : Type} (name : String) (body : CircuitM α) : CircuitM α := fun s =>
+def Internal.composite {α : Type} (name : String) (body : AssemblyM α) : AssemblyM α := fun s =>
   let r := body.run s
   (r.1, { r.2 with scopes := r.2.scopes.push ⟨name, s.extent, r.2.extent⟩ })
 
-/-- A public value of `w` bits: its position among the circuit's public values. -/
-structure PublicValue (w : Nat) where
-  id : Nat
-
-/-- Makes one value public. Returns its public value, the next. -/
-def publishOne {w : Nat} (value : Value w) : CircuitM (PublicValue w) := modifyGet fun s =>
-  (⟨s.publicWidths.size⟩,
-   { s with publicWidths := s.publicWidths.push w
-            publicOutputs := s.publicOutputs.push (s.publicWidths.size, value.expr) })
-
-/-- Makes each value public, in order. Returns their public values. -/
-def publicOutput {w n : Nat} (values : Vector (Value w) n) :
-    CircuitM (Vector (PublicValue w) n) :=
-  Vector.ofFnM fun k => publishOne values[k]
+/-- Makes `x` the next public value. -/
+def Internal.publish (x : LinearExpression) : AssemblyM Unit := modify fun s =>
+  { s with publicWidths := s.publicWidths.push x.width
+           publicOutputs := s.publicOutputs.push (s.publicWidths.size, x) }
 
 /-! ## Finishing -/
 

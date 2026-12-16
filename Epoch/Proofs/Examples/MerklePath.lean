@@ -20,10 +20,7 @@ The proof composes the program's specification from those of its operations and 
 namespace Examples.MerklePath
 
 open R1CS (ChipSystem PublicInput)
-open Arithmetization hiding Value Values CircuitM callTyped composite privateInput privateInputs
-  wordOf wordsOf wordOf_constant eval_constant eval_whole wordsOf_of_inputs wordOf_of_input
-  bit_of_input wordsOf_outputs InputsAre callTyped_spec composite_spec inputsAre_of_flatten
-open Arithmetization.Log Gadgets.Blake3 Transaction
+open Arithmetization Gadgets.Blake3 Transaction
 
 theorem testBit_posOf : ∀ (bs : List Bool) (l : Nat) (h : l < bs.length),
     (posOf bs).testBit l = bs[l] := by
@@ -65,7 +62,7 @@ theorem program_builds (n : Nat) :
 theorem publics_widths {n : Nat} (h : Handles n) :
     (publics h).map (·.width) = List.replicate 8 32 :=
   List.ext_getElem (by simp [publics]) fun i _ _ => by
-    rw [List.getElem_replicate]; simp [publics, Log.Value.width_eq]
+    rw [List.getElem_replicate]; simp [publics, Value.width_eq]
 
 theorem publicWords_eq (n : Nat) {C : ChipSystem} (hC : (circuit n).lower = some C) :
     C.publicWords = 8 :=

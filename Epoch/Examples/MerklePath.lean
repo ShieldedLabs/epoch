@@ -24,8 +24,7 @@ the program returns, each private input where it lives.
 namespace Examples.MerklePath
 
 open R1CS (ChipSystem PublicInput Reduction Witness)
-open Arithmetization hiding Value Values CircuitM callTyped composite privateInput privateInputs
-open Arithmetization.Log Gadgets.Blake3
+open Arithmetization Gadgets.Blake3
 
 /-! ## The circuit program
 
@@ -35,7 +34,7 @@ position bit as private inputs, and the root by `merkleRoot`, which the circuit 
 open Transaction in
 /-- The key of layer `l`, as constants: the words of the domain key of `node.l`. -/
 def nodeKey (l : Nat) : Vector (Value 32) 8 :=
-  (Blake3.keyWords (domainKey (nodeDomain l))).map fun word => Log.Value.constant 32 word.toNat
+  (Blake3.keyWords (domainKey (nodeDomain l))).map fun word => Value.constant 32 word.toNat
 
 /-- The private inputs of one layer: its sibling, then its position bit. -/
 def layerInputs : CircuitM (Vector (Value 32) 8 × Value 1) := do
