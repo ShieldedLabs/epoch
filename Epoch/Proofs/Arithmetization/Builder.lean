@@ -82,7 +82,7 @@ theorem readsEarlier_of_wellFormed (s : BuildState) (h : s.finish.WellFormed = t
         rwa [show j + 1 + k = j + (k + 1) from by omega] at this
   intro j e hat
   simp only [Chip.WellFormed, BuildState.finish, Bool.and_eq_true] at h
-  simpa using reads _ 0 h.1.1 j e hat
+  simpa using reads _ 0 h.1.1.1 j e hat
 
 /-- `t` keeps every expression, constraint and named vector of `s`, with new ones in front, and
 keeps the counters right. -/
@@ -528,7 +528,7 @@ theorem BuildState.Input.val_eq {w : Nat} {s : BuildState} {v : Nat → Bits} {n
     s.val v x.expr = v (s.finish.input name) := by
   obtain ⟨id, hmem, hval⟩ := h
   simp only [Chip.WellFormed, Bool.and_eq_true] at hwf
-  rw [hval, Chip.input, NamedVector.lookup_of_mem (of_decide_eq_true hwf.1.2)
+  rw [hval, Chip.input, NamedVector.lookup_of_mem (of_decide_eq_true hwf.1.1.2)
     (by simpa [BuildState.finish] using hmem)]
 
 /-- In a well-formed finished state, output `name` is the chip's output of that name. -/
@@ -537,7 +537,7 @@ theorem BuildState.Output.val_eq {w : Nat} {s : BuildState} {v : Nat → Bits} {
     ∀ i < w, v (s.finish.output name) i = s.val v x.expr i := by
   obtain ⟨id, hmem, hval⟩ := h
   simp only [Chip.WellFormed, Bool.and_eq_true] at hwf
-  rw [Chip.output, NamedVector.lookup_of_mem (of_decide_eq_true hwf.2)
+  rw [Chip.output, NamedVector.lookup_of_mem (of_decide_eq_true hwf.1.2)
     (by simpa [BuildState.finish] using hmem)]
   exact hval
 
