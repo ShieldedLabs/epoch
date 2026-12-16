@@ -246,13 +246,13 @@ Lean, which are checked by compiled code, and which do not exist yet.
 ## Outside the chain
 
 - **Witness generation** is the reduction's `encodeWitness`, `assembledWitness`
-  (`Arithmetization.Encoding`), which completeness is proved of, from bits for the private inputs.
-  Read as a program it computes a value again at each bit read, so the check programs compute it
-  as `assembledAssignment` and `assembledWords`, with each value computed once (a vector's bits
-  below its width as a word, a chip's expressions and a log's calls in order, where each private
-  input and call lives read from maps, and each witness word assembled as a number);
-  `assembledWords_eq` proves the two equal. That the compiled program computes what the
-  definition says is Lean's compiler's, as for the rest of the check.
+  (`Arithmetization.Encoding`), which completeness is proved of, from bits for the private inputs
+  and for the public values calls read. Read as a program it computes a value again at each bit
+  read, so the check programs compute it as `assembledAssignment` and `assembledWords`, with each
+  value computed once (a vector's bits below its width as a word, a chip's expressions and a log's
+  calls in order, where each private input and call lives read from maps, and each witness word
+  assembled as a number); `assembledWords_eq` proves the two equal. That the compiled program
+  computes what the definition says is Lean's compiler's, as for the rest of the check.
 - **Completeness** is proved, in layers that mirror soundness's, each once:
   - *Chips*: a chip built with the builder's operations holds exactly when each committed vector
     holds what its witness source computes and its assertions hold (`CompleteSpec.holds_iff`);

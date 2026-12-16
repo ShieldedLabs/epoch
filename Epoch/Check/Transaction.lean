@@ -99,8 +99,9 @@ def transaction (N : Nat) (x : PublicInput N) (w : Witness N) : Out Unit := do
   let publicValueBits : Nat → Bits := fun id => (publicMap.getD id 0).testBit
   let program := Circuits.Transaction.program N
   let terms := Circuits.Transaction.publics
-  let words := assembledWords program terms C privateInputBits publicValueBits
-  let values := assembledPublicWords program terms C privateInputBits publicValueBits
+  let a := assembledAssignment program terms privateInputBits publicValueBits
+  let words := assembledWords program terms C a
+  let values := assembledPublicWords C a
   let pub : R1CS.PublicInput C.publicWords := Circuits.Transaction.encodePublic C x
   if (List.finRange C.publicWords).any fun j => publicInput C values j != pub j then
     fail "the computed public input is not the encoding of the vector's public input"

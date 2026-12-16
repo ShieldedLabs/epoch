@@ -392,7 +392,11 @@ theorem Memo.bits_of (f : Bits) : (Memo.of f).bits = f := by
 theorem WitnessSource.getLsbD_word (val : Nat → Bits) (w : Nat) (input : Bits)
     (source : WitnessSource) {i : Nat} (h : i < 64) (hw : i < w) :
     (source.word val w input).getLsbD i = source.compute val w input i := by
-  cases source <;> simp [WitnessSource.word, WitnessSource.compute, h, hw]
+  cases source with
+  | carryOut x y c width =>
+    simp only [WitnessSource.word, WitnessSource.compute]
+    split <;> rename_i ht <;> simp [ht]
+  | _ => simp [WitnessSource.word, WitnessSource.compute, h, hw]
 
 /-- A table whose entries hold `f`: looking it up is `f`. -/
 theorem Memo.lookup_eq {table : Array Memo} {f : Nat → Bits} {default : Bits} {i : Nat}

@@ -66,8 +66,9 @@ Read as programs, the definitions above recompute a value each time one of its b
 witness is computed instead with each value computed once: a vector's bits below its width, and
 below 64, as a word (`Memo`), a chip's expressions in order (`Chip.computeTable`), and a log's
 calls in order (`Entry.computeCalls`). The environment they give is `computedEnv`
-(`callsEnv_computeCallsAll`). A word holds only the bits below its value's width; the bits above
-are the definition's, computed only if an operation reads past a value's width.
+(`callsEnv_computeCallsAll`). A word holds only the bits below its value's width, since bits above
+it are read from further up an operand (a slice of the operand's top reads past 64), where only
+the definition, uncomputed, holds them.
 -/
 
 /-- A vector's bits with those below `width` and 64 computed once, as a word, and the rest read
@@ -89,6 +90,11 @@ vector of width `w`, a sum computed once rather than once per bit. -/
 def WitnessSource.word (val : Nat → Bits) (w : Nat) (input : Bits) : WitnessSource → BitVec 64
   | .sum x y mask => ((toWord w (val x) + toWord w (val y)) ^^^
       ((mask.map fun m => toWord w (val m)).getD 0)).setWidth 64
+  | .sumWithCarry x y c =>
+    (toWord w (val x) + toWord w (val y) + BitVec.ofNat w (val c 0).toNat).setWidth 64
+  | .carryOut x y c width =>
+    if ((toWord width (val x)).toNat + (toWord width (val y)).toNat +
+      (val c 0).toNat).testBit width then 1 else 0
   | source => toWord 64 fun i => decide (i < w) && source.compute val w input i
 
 /-- Entry `i` of `table`, or `default` past its end. -/
