@@ -149,7 +149,7 @@ abbrev wordsOf {w n : Nat} (env : Env) (v : Vector (Value w) n) : Vector (BitVec
 
 theorem eval_constant (env : Env) (w n row : Nat) :
     (Value.constant w n).term.eval env row = (decide (row < w) && n.testBit row) := by
-  simp [Term.eval, Value.constant, Nat.testBit_mod_two_pow]
+  simp [Linear.eval, Value.constant, Nat.testBit_mod_two_pow]
 
 theorem wordOf_constant (env : Env) (w n : Nat) :
     wordOf env (Value.constant w n) = BitVec.ofNat w n := by
@@ -159,7 +159,7 @@ theorem wordOf_constant (env : Env) (w n : Nat) :
 
 theorem Value.eval_whole (env : Env) (w : Nat) (v : Var) {row : Nat} (h : row < w) :
     (Value.whole w v).term.eval env row = env v row := by
-  simp [Term.eval, Value.whole, Term.whole, bitAt_whole, h]
+  simp [Linear.eval, Value.whole, Linear.whole, bitAt_whole, h]
 
 /-- Input vectors `ids k` equal to values `xs`: their words are the vectors'. -/
 theorem wordsOf_of_inputs {env : Env} {k w n : Nat} {ids : Fin n → Nat} {xs : Vector (Value w) n}
@@ -218,9 +218,10 @@ theorem termsAt_congr {S : Type} {val val' : S → Bits} {ps : List (Placement S
     exact h p hp _ (by omega)
   · simp [hw]
 
-theorem eval_rename (val : Origin → Bits) (f : Var → Origin) (t : Term) (row : Nat) :
-    (t.rename f).eval val row = t.eval (fun v => val (f v)) row := by
-  simp only [LinearExpression.eval, Term.rename, Term.eval, termsAt_rename]
+/-- A value with its sources read through `f`, evaluated, is the value read through `f`. -/
+theorem eval_rename {S T : Type} (val : T → Bits) (f : S → T) (t : Linear S) (row : Nat) :
+    (t.map f).eval val row = t.eval (fun v => val (f v)) row := by
+  simp only [Linear.eval, Linear.map, termsAt_rename]
 
 /-- Homes that extend `homes` place every call `homes` places as it does. -/
 theorem origin_of_prefix {homes H : Homes} (h : homes.toList <+: H.toList) {k id : Nat}
@@ -235,9 +236,9 @@ theorem origin_of_prefix {homes H : Homes} (h : homes.toList <+: H.toList) {k id
 theorem eval_of_prefix (F : CircuitBuilder) (a : Assignment) {homes H : Homes}
     (h : homes.toList <+: H.toList) {t : Term} {privates : Nat}
     (hr : t.Reads homes.size privates = true) (row : Nat) :
-    (t.rename homes.origin).eval (F.val a) row = t.eval (envOf F a H) row := by
+    (t.map homes.origin).eval (F.val a) row = t.eval (envOf F a H) row := by
   rw [eval_rename]
-  simp only [Term.eval]
+  simp only [Linear.eval]
   congr 1
   refine termsAt_congr (fun p hp b _ => congrFun ?_ b) row
   have := List.all_eq_true.mp hr p hp
@@ -306,8 +307,8 @@ theorem input_term_width (T : TypedChip) (inputs : Values T.interface.inputs) {i
 /-- A term that reads only calls `homes` places is renamed alike by homes that extend it. -/
 theorem rename_of_prefix {homes H : Homes} (h : homes.toList <+: H.toList) {t : Term}
     {privates : Nat} (hr : t.Reads homes.size privates = true) :
-    t.rename H.origin = t.rename homes.origin := by
-  simp only [Term.rename]
+    t.map H.origin = t.map homes.origin := by
+  simp only [Linear.map]
   congr 1
   refine List.map_congr_left fun p hp => ?_
   have := List.all_eq_true.mp hr p hp
@@ -398,7 +399,7 @@ def CallPlaced (t : CircuitBuilder) (H : Homes) (T : TypedChip) (k : Nat)
     r < t.regions.size ∧ (t.regions[r]!).chip = T.chip ∧
     ∀ i (h₁ : i < T.chip.inputs.length) (h₂ : i < inputs.terms.length), ∃ src,
       (t.regions[r]!).inputSources[inv * T.chip.inputs.length + i]? = some src ∧
-      SourceOf t ⟨r, inv, T.chip.inputs[i].id⟩ (inputs.terms[i].rename H'.origin) src
+      SourceOf t ⟨r, inv, T.chip.inputs[i].id⟩ (inputs.terms[i].map H'.origin) src
 
 theorem CallPlaced.grow {t F : CircuitBuilder} {H H₂ : Homes} {T : TypedChip} {k : Nat}
     {inputs : Values T.interface.inputs} (h : CallPlaced t H T k inputs) (hG : t.Grows F)
@@ -568,7 +569,7 @@ theorem replay_spec : ∀ (entry : Entry) (homes : Homes) (c c' : Counters),
     refine Logic.Spec.intro fun s wf ⟨hc, hp, hinv⟩ => ?_
     simp only [Entry.replay]
     have hlen := terms_length T inputs
-    have hcall := replayCall_spec homes T (inputs.terms.map (·.rename homes.origin))
+    have hcall := replayCall_spec homes T (inputs.terms.map (·.map homes.origin))
       (by rw [List.length_map, hlen]) fun i h₁ _ => by
         rw [List.getElem_map]; exact input_term_width T inputs h₁
     refine Logic.step hcall wf hinv fun home t wf _ ⟨hinv', hpo, hP, hS, hr, hchip, hsrc⟩ => ?_
@@ -656,18 +657,18 @@ theorem publishAll_spec (homes : Homes) :
       AssemblySpec (·.publicWidths.size = n) (publishAll homes ts)
         (fun s _ t => t.publicWidths = s.publicWidths ++ (ts.map (·.width)).toArray ∧
           t.publicOutputs.toList = s.publicOutputs.toList ++
-            ts.zipIdx.map (fun (x, j) => (n + j, x.rename homes.origin)) ∧
+            ts.zipIdx.map (fun (x, j) => (n + j, x.map homes.origin)) ∧
           t.regions = s.regions ∧ t.invocationOrder = s.invocationOrder ∧
           t.privateInputs = s.privateInputs)
         (fun _ F a => ∀ j (h : j < ts.length), toWord ts[j].width (a.pubBits (n + j)) =
-          toWord ts[j].width (F.eval a (ts[j].rename homes.origin)))
+          toWord ts[j].width (F.eval a (ts[j].map homes.origin)))
   | [], n, _ => by
     refine Logic.Spec.intro fun s wf _ => ?_
     exact Logic.done wf ⟨by simp, by simp, rfl, rfl, rfl⟩ fun _ _ _ _ j h => absurd h (by simp)
   | t :: ts, n, hw => by
     refine Logic.Spec.intro fun s wf hn => ?_
     simp only [publishAll]
-    refine Logic.step (Internal.publish_spec n (t.rename homes.origin) (hw t (by simp))) wf hn
+    refine Logic.step (Internal.publish_spec n (t.map homes.origin) (hw t (by simp))) wf hn
       fun _ u wf _ ⟨hpw, hpo, hr, hio, hpi⟩ => ?_
     refine Logic.last (publishAll_spec homes ts (n + 1) fun t' h => hw t' (by simp [h])) wf
       (by rw [hpw, Array.size_push, hn]) fun _ v wf _ ⟨hpw', hpo', hr', hio', hpi'⟩ =>
@@ -729,13 +730,13 @@ theorem replayProgram_spec (log : List Entry) (ts : List Term) {c : Counters}
     (hnum : Entry.numberedAll {} log = some c) (hw : ∀ t ∈ ts, t.width ≤ 64) :
     AssemblySpec (· = {}) (replayProgram log ts)
       (fun _ homes t => t.publicWidths = (ts.map (·.width)).toArray ∧
-        t.publicOutputs.toList = ts.zipIdx.map (fun (x, j) => (j, x.rename homes.origin)) ∧
+        t.publicOutputs.toList = ts.zipIdx.map (fun (x, j) => (j, x.map homes.origin)) ∧
         c.calls = homes.size ∧ c.privateInputs = t.privateInputs.size ∧ ReplayInv t homes ∧
         Entry.PlacedAll t homes log)
       (fun homes F a => (∀ H : Homes, homes.toList <+: H.toList →
           Entry.HoldsAll (envOf F a H) log) ∧
         ∀ j (h : j < ts.length), toWord ts[j].width (a.pubBits j) =
-          toWord ts[j].width (F.eval a (ts[j].rename homes.origin))) := by
+          toWord ts[j].width (F.eval a (ts[j].map homes.origin))) := by
   unfold replayProgram
   refine Logic.Spec.intro fun s wf hs => ?_
   subst hs

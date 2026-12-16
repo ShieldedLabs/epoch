@@ -312,7 +312,7 @@ theorem equate_holds (s : CircuitBuilder) (e : Assignment) (x : LinearExpression
     hrow] at hsplit
   simp only [copyConstraint, CircuitBuilder.resolve, hw, decide_true, Bool.true_and,
     Bool.xor_false, Bool.xor_assoc, Bool.xor_self] at hsplit
-  simp only [LinearExpression.eval, ← hsplit]
+  simp only [Linear.eval, ← hsplit]
   cases termsAt (s.val e) x.terms row <;> simp
 
 /-! ## What `finish` says -/
@@ -648,7 +648,7 @@ theorem run_callRegion (region : Nat) (inputs : List LinearExpression) (s : Circ
       let r := s.regions[region]!
       let q := (bindInputs region r.invocations r.chip inputs).run s
       (r.chip.outputs.map fun named =>
-          LinearExpression.whole (r.chip.committedWidth named.id)
+          Linear.whole (r.chip.committedWidth named.id)
             (.invocation ⟨region, r.invocations, named.id⟩),
         { q.2 with
           regions := q.2.regions.modify region fun r' =>
@@ -794,7 +794,7 @@ theorem call_spec (s : CircuitBuilder) (region : Nat) (chip : Chip) (inputs : Li
             (by rw [Array.getElem?_toList]; exact hidx), hexp]
       · -- A private input living here: its value is this input's.
         rw [hwhole]
-        simp only [CircuitBuilder.eval, LinearExpression.eval, LinearExpression.whole,
+        simp only [CircuitBuilder.eval, Linear.eval, Linear.whole,
           termsAt_cons, termsAt_nil, bitAt_whole, Nat.zero_testBit, Bool.xor_false]
         have hrw : row < inputs[k].width := by rw [hw k h₁ h₂]; exact hrow
         simp only [hrw, decide_true, Bool.true_and, CircuitBuilder.val, hhome]

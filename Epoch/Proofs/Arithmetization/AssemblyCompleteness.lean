@@ -194,7 +194,7 @@ theorem eval_zero_of_fits {s : CircuitBuilder} {x : LinearExpression} (hfit : s.
     have := (hterms p hp).1
     simp only [Placement.bitAt, show ¬ (p.destinationLow ≤ row ∧ row < p.destinationLow + p.length)
       by omega, decide_false, Bool.false_and]
-  simp [LinearExpression.eval, hc, ht]
+  simp [Linear.eval, hc, ht]
 
 /-- A circuit with no misfits: every input expression and public output fits. -/
 theorem fits_of_misfits {s : CircuitBuilder} (h : s.misfits = []) :
@@ -230,7 +230,7 @@ structure AssemblyFacts (F : CircuitBuilder) (H : Homes) (log : List Entry) (ts 
   num      : Entry.numberedAll {} log = some cnt
   size     : cnt.calls = H.size
   privates : cnt.privateInputs = F.privateInputs.size
-  outputs  : F.publicOutputs.toList = ts.zipIdx.map fun (x, j) => (j, x.rename H.origin)
+  outputs  : F.publicOutputs.toList = ts.zipIdx.map fun (x, j) => (j, x.map H.origin)
   widths   : F.publicWidths = (ts.map (·.width)).toArray
   misfits  : F.misfits = []
   homed    : F.privateInputs.all (·.2.isSome) = true
@@ -306,10 +306,10 @@ theorem flatten_of_inputsAre (env : Env) (k : Nat) :
 
 /-- A term renamed to all of private input `pid` is all of it. -/
 theorem eval_of_rename_whole (H : Homes) {t : Term} {w pid : Nat}
-    (h : t.rename H.origin = LinearExpression.whole w (.privateInput pid)) (env : Env) {row : Nat}
+    (h : t.map H.origin = Linear.whole w (.privateInput pid)) (env : Env) {row : Nat}
     (hrow : row < w) : t.eval env row = env (.privateInput pid) row := by
   obtain ⟨tw, terms, tc⟩ := t
-  simp only [Term.rename, LinearExpression.whole, LinearExpression.mk.injEq] at h
+  simp only [Linear.map, Linear.whole, Linear.mk.injEq] at h
   obtain ⟨-, hterms, hconst⟩ := h
   subst hconst
   match terms, hterms with
@@ -323,7 +323,7 @@ theorem eval_of_rename_whole (H : Homes) {t : Term} {w pid : Nat}
       | call k id => simp [Homes.origin] at hsrc
       | privateInput id => simp [Homes.origin] at hsrc; rw [hsrc]
     subst this
-    simp [Term.eval, termsAt, xorList, Placement.bitAt, hrow]
+    simp [Linear.eval, termsAt, xorList, Placement.bitAt, hrow]
   | [], hp => simp at hp
   | _ :: _ :: _, hp => simp at hp
 
@@ -407,7 +407,7 @@ theorem AssemblyFacts.home_bits {env : Env} (hlog : Entry.HoldsAll env log) {pid
     rw [hci] at hi ⊢
     rw [hfl i hi]
     refine eval_of_rename_whole H hwhole env ?_
-    simp only [Term.rename] at hwhole ⊢
+    simp only [Linear.map] at hwhole ⊢
     rw [input_term_width ce.T ce.inputs hi']; exact hi
 
 /-- An invocation's vector in the assignment is its call's, below its width. -/
@@ -429,15 +429,15 @@ origins, a term that fits and reads what exists has, under the assignment of `en
 `env`. -/
 theorem AssemblyFacts.eval_renamed {env : Env} (hlog : Entry.HoldsAll env log) {t : Term}
     (hreads : t.Reads cnt.calls cnt.privateInputs = true)
-    (hfit : F.Fits (t.rename H.origin) = true) (row : Nat) :
-    (t.rename H.origin).eval (F.val (assignmentOf F H env ts)) row = t.eval env row := by
+    (hfit : F.Fits (t.map H.origin) = true) (row : Nat) :
+    (t.map H.origin).eval (F.val (assignmentOf F H env ts)) row = t.eval env row := by
   rw [Arithmetization.eval_rename]
-  simp only [Term.eval]
+  simp only [Linear.eval]
   congr 1
   refine termsAt_congr (fun p hp => ?_) row
   simp only [CircuitBuilder.Fits, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hfit
   have hpfit := (hfit.2 { p with source := H.origin p.source } (by
-    simp only [Term.rename]; exact List.mem_map.mpr ⟨p, hp, rfl⟩)).2
+    simp only [Linear.map]; exact List.mem_map.mpr ⟨p, hp, rfl⟩)).2
   dsimp only at hpfit
   have hr := List.all_eq_true.mp hreads p hp
   intro b hb
@@ -526,7 +526,7 @@ theorem AssemblyFacts.holds {env : Env} (hlog : Entry.HoldsAll env log) :
           rw [← Array.getElem?_toList] at hsrc
           exact List.mem_of_getElem? hsrc)
         refine holds_equate F _ _ _ _ (fun row hrow => eval_zero_of_fits hfit _ (by
-          simp only [Term.rename]; rw [hwidth]; exact hrow)) fun row hrow => ?_
+          simp only [Linear.map]; rw [hwidth]; exact hrow)) fun row hrow => ?_
         have hkc : ce.k ≤ cnt.calls := by
           have := hf.size; simp at hk; omega
         have hreads' := Term.Reads.mono (hreads _ (List.getElem_mem
@@ -574,7 +574,7 @@ theorem AssemblyFacts.holds {env : Env} (hlog : Entry.HoldsAll env log) :
         fun row hrow => ?_
       rw [hf.eval_renamed hlog (hf.reads t ht) hfit row]
       simp only [groundVal, assignmentOf, hj]
-      simp only [Term.rename] at hrow
+      simp only [Linear.map] at hrow
       simp [hrow]
 
 end Facts

@@ -23,7 +23,7 @@ open Arithmetization Gadgets.Blake3 Transaction
 theorem privateInputs_run (w : Nat) : ∀ (n : Nat) (c : Counters),
     (privateInputs n w c).2.1 = { c with privateInputs := c.privateInputs + n } ∧
       ∀ k (hk : k < n), ((privateInputs n w c).1[k]).term =
-        Term.whole w (.privateInput (c.privateInputs + k))
+        Linear.whole w (.privateInput (c.privateInputs + k))
   | 0, c => by
     simp only [privateInputs, Vector.ofFnM_zero, run_pure, Nat.add_zero]
     exact ⟨trivial, fun k hk => absurd hk (by omega)⟩
@@ -42,8 +42,8 @@ theorem privateInputs_run (w : Nat) : ∀ (n : Nat) (c : Counters),
 theorem layerInputs_run (c : Counters) :
     (layerInputs c).2.1 = { c with privateInputs := c.privateInputs + 9 } ∧
       (∀ k (hk : k < 8), ((layerInputs c).1.1[k]).term =
-        Term.whole 32 (.privateInput (c.privateInputs + k))) ∧
-      (layerInputs c).1.2.term = Term.whole 1 (.privateInput (c.privateInputs + 8)) := by
+        Linear.whole 32 (.privateInput (c.privateInputs + k))) ∧
+      (layerInputs c).1.2.term = Linear.whole 1 (.privateInput (c.privateInputs + 8)) := by
   obtain ⟨h1c, h1k⟩ := privateInputs_run 32 8 c
   obtain ⟨h2c, h2k⟩ := privateInputs_run 1 1 (privateInputs 8 32 c).2.1
   simp only [layerInputs, run_bind, run_pure]
@@ -58,9 +58,9 @@ theorem layers_run : ∀ (n : Nat) (c : Counters),
         { c with privateInputs := c.privateInputs + 9 * n } ∧
       ∀ l (hl : l < n),
         (∀ k (hk : k < 8), (((Vector.ofFnM (fun _ : Fin n => layerInputs) c).1[l]).1[k]).term =
-          Term.whole 32 (.privateInput (c.privateInputs + 9 * l + k))) ∧
+          Linear.whole 32 (.privateInput (c.privateInputs + 9 * l + k))) ∧
         ((Vector.ofFnM (fun _ : Fin n => layerInputs) c).1[l]).2.term =
-          Term.whole 1 (.privateInput (c.privateInputs + 9 * l + 8))
+          Linear.whole 1 (.privateInput (c.privateInputs + 9 * l + 8))
   | 0, c => by
     simp only [Vector.ofFnM_zero, run_pure, Nat.mul_zero, Nat.add_zero]
     exact ⟨trivial, fun l hl => absurd hl (by omega)⟩
@@ -79,11 +79,11 @@ theorem layers_run : ∀ (n : Nat) (c : Counters),
 /-- Where the handles are: the leaf's words are private inputs 0 to 7, and layer `l`'s sibling's
 words and bit are private inputs `8 + 9 l` onward. -/
 theorem handles_terms (n : Nat) :
-    (∀ k (hk : k < 8), (handles n).leaf[k].term = Term.whole 32 (.privateInput k)) ∧
+    (∀ k (hk : k < 8), (handles n).leaf[k].term = Linear.whole 32 (.privateInput k)) ∧
       ∀ l (hl : l < n),
         (∀ k (hk : k < 8), ((handles n).path[l]).1[k].term =
-          Term.whole 32 (.privateInput (8 + 9 * l + k))) ∧
-        ((handles n).path[l]).2.term = Term.whole 1 (.privateInput (8 + 9 * l + 8)) := by
+          Linear.whole 32 (.privateInput (8 + 9 * l + k))) ∧
+        ((handles n).path[l]).2.term = Linear.whole 1 (.privateInput (8 + 9 * l + 8)) := by
   rw [handles_eq]
   obtain ⟨hc, hk⟩ := privateInputs_run 32 8 {}
   obtain ⟨-, hl⟩ := layers_run n (privateInputs 8 32 {}).2.1
@@ -128,7 +128,7 @@ theorem complete (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C) :
     computedEnv_privateInput hnum (privatesOf w)
   obtain ⟨hleaf, hpath⟩ := handles_terms n
   have hword : ∀ (id : Nat) (x : BitVec 32), privatesOf w id = (fun i => x.getLsbD i) →
-      ∀ (v : Value 32), v.term = Term.whole 32 (.privateInput id) → wordOf env v = x := by
+      ∀ (v : Value 32), v.term = Linear.whole 32 (.privateInput id) → wordOf env v = x := by
     intro id x hx v hv
     apply BitVec.eq_of_getLsbD_eq; intro i hi
     simp only [wordOf, getLsbD_toWord, hi, decide_true, Bool.true_and, hv]

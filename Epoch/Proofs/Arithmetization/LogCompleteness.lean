@@ -130,10 +130,10 @@ end CallsComplete
 /-! ## The computed environment holds -/
 
 /-- Two environments that agree on what a term reads give it the same bits. -/
-theorem Term.eval_congr {env env' : Env} {t : Term}
+theorem Linear.eval_congr {env env' : Env} {t : Term}
     (h : ∀ p ∈ t.terms, env p.source = env' p.source) : t.eval env = t.eval env' := by
   funext row
-  simp only [Term.eval, termsAt_congr (val := env) (val' := env')
+  simp only [Linear.eval, termsAt_congr (val := env) (val' := env')
     fun p hp b _ => congrFun (h p hp) b]
 
 mutual
@@ -216,7 +216,7 @@ theorem eval_agree {T : TypedChip} {env envF : Env} {c : Counters}
     (hcalls : ∀ k' id, k' < c.calls → envF (.call k' id) = env (.call k' id))
     (hprivates : ∀ id, envF (.privateInput id) = env (.privateInput id)) :
     t.eval envF = t.eval env := by
-  refine Term.eval_congr fun p hp => ?_
+  refine Linear.eval_congr fun p hp => ?_
   have := List.all_eq_true.mp (List.all_eq_true.mp hreads t ht) p hp
   cases hsrc : p.source with
   | call k' id =>

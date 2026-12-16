@@ -22,15 +22,8 @@ inductive Var where
   | privateInput (id : Nat)
   deriving DecidableEq, Repr, Inhabited
 
-/-- A value of up to 64 bits: the XOR of its placements of variables, and its constant. -/
-structure Term where
-  width    : Nat
-  terms    : List (Placement Var)
-  constant : Nat
-  deriving DecidableEq, Repr, Inhabited
-
-/-- All `width` bits of variable `v`. -/
-def Term.whole (width : Nat) (v : Var) : Term := ⟨width, [Placement.whole v width], 0⟩
+/-- A value of up to 64 bits over variables. -/
+abbrev Term := Linear Var
 
 /-- A value of `w` bits. -/
 structure Value (w : Nat) where
@@ -63,10 +56,6 @@ def Values.of : (segments : List Segment) → (call : Nat) → Values segments
 
 /-- An environment: the bits of each variable. -/
 abbrev Env := Var → Bits
-
-/-- The bits of term `t` in environment `env`. -/
-def Term.eval (env : Env) (t : Term) : Bits :=
-  fun row => termsAt env t.terms row ^^ t.constant.testBit row
 
 /-- An entry of a log. -/
 inductive Entry where
@@ -113,10 +102,6 @@ def composite {α : Type} (name : String) (body : CircuitM α) : CircuitM α := 
   (r.1, r.2.1, [.composite name r.2.2])
 
 /-! ## Assembling a circuit -/
-
-/-- `t`, with each variable read through `f`. -/
-def Term.rename (f : Var → Origin) (t : Term) : LinearExpression :=
-  ⟨t.width, t.terms.map fun p => { p with source := f p.source }, t.constant⟩
 
 /-- Where each call so far lives: its region and invocation. -/
 abbrev Homes := Array (Nat × Nat)
@@ -168,7 +153,7 @@ def Entry.replay (homes : Homes) : Entry → AssemblyM Homes
     let _ ← Internal.privateInput width
     pure homes
   | .call T _ inputs => do
-    let home ← replayCall T (inputs.terms.map (·.rename homes.origin))
+    let home ← replayCall T (inputs.terms.map (·.map homes.origin))
     pure (homes.push home)
   | .composite _ entries => Entry.replayAll homes entries
 
@@ -182,7 +167,7 @@ end
 def publishAll (homes : Homes) : List Term → AssemblyM Unit
   | [] => pure ()
   | t :: ts => do
-    Internal.publish (t.rename homes.origin)
+    Internal.publish (t.map homes.origin)
     publishAll homes ts
 
 /-- The log replayed, then the public values made public. Returns where each call lives. -/

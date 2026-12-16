@@ -47,16 +47,25 @@ structure Placement (S : Type) where
 /-- All `width` bits of `source`, at rows 0 onward. -/
 def Placement.whole {S : Type} (source : S) (width : Nat) : Placement S := ⟨source, 0, 0, width⟩
 
-/-- A value of up to 64 bits: the XOR of its placements and its constant. -/
-structure LinearExpression where
+/-- A value of up to 64 bits over sources `S`: the XOR of its placements and its constant. A
+circuit program's values are over its variables (`Term`), the circuit builder's over origins
+(`LinearExpression`). -/
+structure Linear (S : Type) where
   width    : Nat
-  terms    : List (Placement Origin)
+  terms    : List (Placement S)
   constant : Nat
   deriving DecidableEq, Repr, Inhabited
 
-/-- All `width` bits of `origin`. -/
-def LinearExpression.whole (width : Nat) (origin : Origin) : LinearExpression :=
-  ⟨width, [Placement.whole origin width], 0⟩
+/-- All `width` bits of `source`. -/
+def Linear.whole {S : Type} (width : Nat) (source : S) : Linear S :=
+  ⟨width, [Placement.whole source width], 0⟩
+
+/-- `e`, with each source read through `f`. -/
+def Linear.map {S T : Type} (f : S → T) (e : Linear S) : Linear T :=
+  ⟨e.width, e.terms.map fun p => { p with source := f p.source }, e.constant⟩
+
+/-- A value of the circuit builder: over origins. -/
+abbrev LinearExpression := Linear Origin
 
 /-- The private input this expression is, if it is exactly one, whole. -/
 def LinearExpression.asWholePrivate (e : LinearExpression) : Option Nat :=
@@ -220,7 +229,7 @@ def callRegion (region : Nat) (inputs : List LinearExpression) :
       { r with inputSources := r.inputSources ++ sources.toArray, invocations := invocation + 1 }
     invocationOrder := s.invocationOrder.push (region, invocation) }
   return r.chip.outputs.map fun named =>
-    LinearExpression.whole (r.chip.committedWidth named.id) (.invocation (target named.id))
+    Linear.whole (r.chip.committedWidth named.id) (.invocation (target named.id))
 
 end Internal
 
@@ -353,8 +362,8 @@ def Placement.bitAt {S : Type} (val : S → Bits) (p : Placement S) (row : Nat) 
 def termsAt {S : Type} (val : S → Bits) (terms : List (Placement S)) (row : Nat) : Bool :=
   xorList (terms.map fun p => p.bitAt val row)
 
-/-- The bits of a linear expression. -/
-def LinearExpression.eval (val : Origin → Bits) (e : LinearExpression) : Bits :=
+/-- The bits of a value, with `val` the bits of its sources. -/
+def Linear.eval {S : Type} (val : S → Bits) (e : Linear S) : Bits :=
   fun row => termsAt val e.terms row ^^ e.constant.testBit row
 
 /-- The value of `x` in the circuit `F` finishes as, under assignment `e`. -/
