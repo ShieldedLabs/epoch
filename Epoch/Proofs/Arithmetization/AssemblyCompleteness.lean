@@ -235,7 +235,6 @@ structure AssemblyFacts (F : CircuitBuilder) (H : Homes) (log : List Entry) (ts 
   misfits  : F.misfits = []
   homed    : F.privateInputs.all (·.2.isSome) = true
   reads    : ∀ t ∈ ts, t.Reads cnt.calls cnt.privateInputs = true
-  words    : ∀ t ∈ ts, t.width ≤ 64
 
 /-- Two private inputs do not live in one vector. -/
 theorem home_inj {F : CircuitBuilder} {H : Homes} (hinv : ReplayInv F H) {p q : Nat}
@@ -582,12 +581,14 @@ end Facts
 
 /-! ## The assembled circuit, from lowering -/
 
-/-- What the circuit builder holds after a program is assembled, if its circuit lowers. -/
+/-- What the circuit builder holds after a program is assembled, if its circuit lowers; and its
+public terms are at most 64 bits. -/
 theorem assemblyFacts_of_lower {α : Type} {program : CircuitM α} {publics : α → List Term}
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C) :
     ∃ cnt, AssemblyFacts (assembled program publics).1 (assembled program publics).2
       (program {}).2.2 (publics (program {}).1) cnt ∧
-      (assembled program publics).1.finish.PlacementsFit = true := by
+      (assembled program publics).1.finish.PlacementsFit = true ∧
+      ∀ t ∈ publics (program {}).1, t.width ≤ 64 := by
   obtain ⟨cnt, hnum, hpub⟩ := log_of_lower hC
   obtain ⟨-, -, ⟨hpw, hpo, hsize, hpriv, hinv, hpl⟩, -⟩ :=
     replayProgram_spec _ _ hnum (fun t ht => (hpub t ht).1) {} (fun _ h => absurd h (by simp)) rfl
@@ -603,7 +604,7 @@ theorem assemblyFacts_of_lower {α : Type} {program : CircuitM α} {publics : α
     cases (assembled program publics).1.finish.PlacementsFit <;> simp
   simp only [CircuitBuilder.finish, List.append_eq_nil_iff] at hown
   exact ⟨cnt, ⟨hinv, hpl, hnum, hsize, hpriv, hpo, hpw, hown.2, privatesHomed_of_lower hC,
-    fun t ht => (hpub t ht).2, fun t ht => (hpub t ht).1⟩, hpfit⟩
+    fun t ht => (hpub t ht).2⟩, hpfit, fun t ht => (hpub t ht).1⟩
 
 /-! ## Assembling is complete -/
 
@@ -618,7 +619,7 @@ theorem assemble_complete {α : Type} (program : CircuitM α) (publics : α → 
     (hcalls : Entry.CallsHoldAll (computedEnv program privates) (program {}).2.2) :
     C.Satisfies (assembledPublic program publics C privates)
       (assembledWitness program publics C privates) := by
-  obtain ⟨cnt, hf, hpfit⟩ := assemblyFacts_of_lower hC
+  obtain ⟨cnt, hf, hpfit, hw⟩ := assemblyFacts_of_lower hC
   have hlog := holdsAll_computedEnv hf.num privates hcalls
   have hholds := hf.holds hlog
   -- The assembled circuit is the builder's, finished, with more errors that lowering ruled out.
@@ -641,7 +642,7 @@ theorem assemble_complete {α : Type} (program : CircuitM α) (publics : α → 
     have : (assemble program publics).publicWidths[j] = (publics (program {}).1)[j].width := by
       simp only [hpw, List.getElem_toArray, List.getElem_map]
     rw [this]
-    exact hf.words _ (List.getElem_mem _)
+    exact hw _ (List.getElem_mem _)
   · rw [hwidths, hf.widths] at hi
     simp only [assignmentOf]
     cases ht : (publics (program {}).1)[j]? with

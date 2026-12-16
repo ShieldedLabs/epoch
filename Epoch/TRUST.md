@@ -128,10 +128,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
   needs public inputs, the XOR of values, slices and concatenations of values, and assertions that a
   value is zero or that two are equal. Each needs its form in the log (an `Entry`, or a `Term` for
   an operation on values), its cases in `Entry.Holds`, `Entry.numbered`, `Entry.replay` and
-  `Entry.compute`, and its cases in `assemble_sound` and `assemble_complete`, which walk the replay
-  separately; one description of what the replay builds, serving both, would halve that. Its chips
-  (value checks, and the control, lane and link chips of spend authority) need further chip
-  operations, such as a slice of a vector and an equality that holds only where a mask is set.
+  `Entry.compute`, and its case in `replay_spec`, the one walk of the replay, which says what the
+  replay builds as well as what the log means, for `assemble_sound` and `assemble_complete` both.
+  Its chips (value checks, and the control, lane and link chips of spend authority) need further
+  chip operations, such as a slice of a vector and an equality that holds only where a mask is
+  set.
 - **Hashes of bytes.** `hash_spec` says a hash of up to one chunk, the empty message included,
   is BLAKE3's `hashWords` of the message's words, and `keyedHash` of bytes is `hashWords` of
   their little-endian words, the last zero-padded. `hashWords`, like the circuit, reads each

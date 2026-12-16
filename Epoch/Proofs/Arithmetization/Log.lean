@@ -442,13 +442,6 @@ end
 
 /-! ## Replaying a log -/
 
-theorem run_replayCall (T : TypedChip) (inputs : List LinearExpression) (s : CircuitBuilder) :
-    (replayCall T inputs).run s =
-      ((Internal.callRegion ((regionOf T).run s).1 inputs >>= fun _ =>
-        pure (((regionOf T).run s).1,
-          ((((regionOf T).run s).2.regions.getD ((regionOf T).run s).1 default).invocations))).run
-          ((regionOf T).run s).2) := rfl
-
 /-- **A replayed call**, after calls living as `homes` says: its home is the next invocation of
 its chip's region, whose inputs' sources are what it passes, and the replay's invariant holds
 with it added. The chip's constraints hold on that invocation, whose input vectors equal
