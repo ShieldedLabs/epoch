@@ -1,4 +1,4 @@
-import Epoch.Arithmetization.IR
+import Epoch.Arithmetization.TypedChip
 
 /-!
 # Circuit assembly
@@ -155,9 +155,6 @@ structure Region where
   inputSources : Array InputSource
   deriving Inhabited
 
-/-- The width of committed vector `id` of `chip`. -/
-def Chip.committedWidth (chip : Chip) (id : Nat) : Nat := chip.committedWidths.getD id 0
-
 /-- The circuit built so far. -/
 structure CircuitBuilder where
   regions         : Array Region := #[]
@@ -232,47 +229,6 @@ def callRegion (region : Nat) (inputs : List LinearExpression) :
     Linear.whole (r.chip.committedWidth named.id) (.invocation (target named.id))
 
 end Internal
-
-/-! ## Typed chips
-
-A chip's interface lists its inputs and outputs in segments of one width; a program's call
-passes values of those widths, and gets values back. -/
-
-/-- A run of a chip's inputs or outputs of one width: their committed vectors, in order. -/
-structure Segment where
-  width : Nat
-  count : Nat
-  ids   : Vector Nat count
-  deriving DecidableEq
-
-/-- A chip's interface: its inputs and its outputs, in declaration order, in segments. -/
-structure Interface where
-  inputs  : List Segment
-  outputs : List Segment
-  deriving DecidableEq
-
-/-- The pairs of committed vector and width that segments list, in order. -/
-def Segment.flatten (segments : List Segment) : List (Nat × Nat) :=
-  segments.flatMap fun g => g.ids.toList.map (·, g.width)
-
-/-- `I` is `chip`'s interface: its inputs and outputs, with their widths, in order. A
-`TypedChip` checks this once, in the kernel. -/
-def Interface.Of (I : Interface) (chip : Chip) : Prop :=
-  chip.inputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.inputs ∧
-  chip.outputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.outputs
-
-instance (I : Interface) (chip : Chip) : Decidable (I.Of chip) := by
-  unfold Interface.Of; infer_instance
-
-/-- A chip a program can call: the chip, its name, and its interface, with the kernel's check
-that the interface is the chip's, that the chip is well formed, and that every vector of it is at
-most 64 bits, which a copy constraint can hold. -/
-structure TypedChip where
-  name      : String
-  chip      : Chip
-  interface : Interface
-  checks    : interface.Of chip ∧ chip.WellFormed = true ∧
-    chip.committedWidths.all (· ≤ 64) ∧ chip.expressions.all (·.width ≤ 64)
 
 /-- The region of `T` in `s`, if it has one: the first with `T`'s chip. `T`'s name only labels
 the region, so two typed chips of one chip share it. -/
