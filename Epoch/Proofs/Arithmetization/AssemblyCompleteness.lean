@@ -616,34 +616,6 @@ theorem Term.Reads.mono {t : Term} {a b a' b' : Nat} (h : t.Reads a b = true) (h
   | call k id => rw [hs] at this; simp only [decide_eq_true_eq] at this ⊢; omega
   | privateInput id => rw [hs] at this; simp only [decide_eq_true_eq] at this ⊢; omega
 
-theorem numbered_privates_le' : ∀ (e : Entry), (∀ (c c' : Counters), e.numbered c = some c' →
-    c.privateInputs ≤ c'.privateInputs) := by
-  intro e
-  induction e using Entry.rec (motive_2 := fun es => ∀ c c', Entry.numberedAll c es = some c' →
-    c.privateInputs ≤ c'.privateInputs) with
-  | privateInput id w =>
-    intro c c' h
-    simp only [Entry.numbered] at h
-    split at h
-    · next hid => cases h; simp; omega
-    · cases h
-  | call T k inputs =>
-    intro c c' h
-    simp only [Entry.numbered] at h
-    split at h
-    · cases h; exact Nat.le_refl _
-    · cases h
-  | composite name es ih => exact ih
-  | nil => rename_i h; cases h; exact Nat.le_refl _
-  | cons e es ihe ihes =>
-    rename_i c c' h
-    simp only [Entry.numberedAll] at h
-    cases he : e.numbered c with
-    | none => simp [he] at h
-    | some c₁ =>
-      simp only [he, Option.bind_some] at h
-      exact Nat.le_trans (ihe c c₁ he) (ihes c₁ c' h)
-
 mutual
 /-- Numbering from `c` to `c'` numbers every call between, once each, reading earlier ones. -/
 theorem numbered_calls : ∀ (e : Entry) (c c' : Counters), e.numbered c = some c' →
@@ -687,7 +659,6 @@ theorem numberedAll_calls : ∀ (es : List Entry) (c c' : Counters),
     simp only [Option.bind_some] at h
     obtain ⟨a₁, b₁⟩ := numbered_calls e c c₁ h₁
     obtain ⟨a₂, b₂⟩ := numberedAll_calls es c₁ c' h
-    have hle := numberedAll_calls_le es c₁ c' h
     refine ⟨fun k h1 h2 => ?_, fun ce hce => ?_⟩
     · rcases Nat.lt_or_ge k c₁.calls with hlt | hge
       · obtain ⟨ce, hce, hk⟩ := a₁ k h1 hlt
@@ -697,10 +668,10 @@ theorem numberedAll_calls : ∀ (es : List Entry) (c c' : Counters),
     · simp only [Entry.callsAll, List.mem_append] at hce
       rcases hce with hce | hce
       · obtain ⟨⟨hk, hr⟩, hge⟩ := b₁ ce hce
-        have hp := numbered_privates_le' (.composite "" es) c₁ c' h
-        exact ⟨⟨by omega, fun t ht => Term.Reads.mono (hr t ht) (Nat.le_refl _) hp⟩, hge⟩
+        have hle := numberedAll_le es c₁ c' h
+        exact ⟨⟨by omega, fun t ht => Term.Reads.mono (hr t ht) (Nat.le_refl _) hle.2⟩, hge⟩
       · obtain ⟨hn, hge⟩ := b₂ ce hce
-        exact ⟨hn, by have := numbered_calls_le e c c₁ h₁; omega⟩
+        exact ⟨hn, by have := (numbered_le e c c₁ h₁).1; omega⟩
 end
 
 /-! ## Copy constraints that hold -/
@@ -823,16 +794,6 @@ structure AssemblyFacts (F : CircuitBuilder) (H : Homes) (log : List Entry) (ts 
   homed    : F.privateInputs.all (·.2.isSome) = true
   reads    : ∀ t ∈ ts, t.Reads cnt.calls cnt.privateInputs = true
 
-/-- The index of an entry of a list without repeats. -/
-theorem findIdx?_of_nodup {α : Type} [DecidableEq α] {l : List α} (hnd : l.Nodup) {k : Nat}
-    (hk : k < l.length) : l.findIdx? (· == l[k]) = some k := by
-  rw [List.findIdx?_eq_some_iff_getElem]
-  refine ⟨hk, by simp, fun j hj => ?_⟩
-  simp only [beq_iff_eq]
-  intro he
-  have := (hnd.getElem_inj (hi := Nat.lt_trans hj hk) (hj := hk)).mp he
-  omega
-
 /-- Two private inputs do not live in one vector. -/
 theorem home_inj {F : CircuitBuilder} {H : Homes} (hinv : ReplayInv F H) {p q : Nat}
     {home : InvocationVector} (hp : F.home? p = some home) (hq : F.home? q = some home) :
@@ -886,12 +847,6 @@ theorem assignmentOf_call {F : CircuitBuilder} {H : Homes} (hinv : ReplayInv F H
   dsimp only
   rw [show ((H.toList[k].1, H.toList[k].2) : Nat × Nat) = H.toList[k] from rfl,
     findIdx?_of_nodup hinv.nodup hk]
-
-theorem Forall₂.append {α β : Type} {R : α → β → Prop} :
-    ∀ {l₁ : List α} {l₂ : List β} {m₁ : List α} {m₂ : List β}, Forall₂ R l₁ l₂ →
-      Forall₂ R m₁ m₂ → Forall₂ R (l₁ ++ m₁) (l₂ ++ m₂)
-  | _, _, _, _, .nil, h => h
-  | _, _, _, _, .cons hab rest, h => .cons hab (Forall₂.append rest h)
 
 /-- Inputs related segment by segment are related one by one, flattened. -/
 theorem flatten_of_inputsAre (env : Env) (k : Nat) :
@@ -961,19 +916,6 @@ theorem originWidth_invocation {F : CircuitBuilder} {v : InvocationVector} {w : 
     split at h
     · simp [List.getD_eq_getElem?_getD, h]
     · cases h
-
-/-- Two valuations that agree on the bits each placement reads give the same terms. -/
-theorem termsAt_congr' {S : Type} {val val' : S → Bits} {ps : List (Placement S)}
-    (h : ∀ p ∈ ps, ∀ b < p.sourceLow + p.length, val p.source b = val' p.source b)
-    (row : Nat) : termsAt val ps row = termsAt val' ps row := by
-  simp only [termsAt]
-  congr 1
-  refine List.map_congr_left fun p hp => ?_
-  simp only [Placement.bitAt]
-  by_cases hw : p.destinationLow ≤ row ∧ row < p.destinationLow + p.length
-  · simp only [hw]
-    exact h p hp _ (by omega)
-  · simp [hw]
 
 section Facts
 
@@ -1058,7 +1000,7 @@ theorem AssemblyFacts.eval_renamed {env : Env} (hlog : Entry.HoldsAll env log) {
   rw [Arithmetization.eval_rename]
   simp only [Term.eval]
   congr 1
-  refine termsAt_congr' (fun p hp => ?_) row
+  refine termsAt_congr (fun p hp => ?_) row
   simp only [CircuitBuilder.Fits, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hfit
   have hpfit := (hfit.2 { p with source := H.origin p.source } (by
     simp only [Term.rename]; exact List.mem_map.mpr ⟨p, hp, rfl⟩)).2

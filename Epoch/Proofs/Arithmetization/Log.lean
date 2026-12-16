@@ -201,12 +201,18 @@ theorem termsAt_rename {S T : Type} (val : T → Bits) (f : S → T) (ps : List 
       termsAt (fun s => val (f s)) ps row := by
   simp only [termsAt, List.map_map]; rfl
 
+/-- Two valuations that agree on the bits each placement reads give the same terms. -/
 theorem termsAt_congr {S : Type} {val val' : S → Bits} {ps : List (Placement S)}
-    (h : ∀ p ∈ ps, val p.source = val' p.source) (row : Nat) :
-    termsAt val ps row = termsAt val' ps row := by
+    (h : ∀ p ∈ ps, ∀ b < p.sourceLow + p.length, val p.source b = val' p.source b)
+    (row : Nat) : termsAt val ps row = termsAt val' ps row := by
   simp only [termsAt]
   congr 1
-  exact List.map_congr_left fun p hp => by simp only [Placement.bitAt, h p hp]
+  refine List.map_congr_left fun p hp => ?_
+  simp only [Placement.bitAt]
+  by_cases hw : p.destinationLow ≤ row ∧ row < p.destinationLow + p.length
+  · simp only [hw]
+    exact h p hp _ (by omega)
+  · simp [hw]
 
 theorem eval_rename (val : Origin → Bits) (f : Var → Origin) (t : Term) (row : Nat) :
     (t.rename f).eval val row = t.eval (fun v => val (f v)) row := by
@@ -229,7 +235,7 @@ theorem eval_of_prefix (F : CircuitBuilder) (a : Assignment) {homes H : Homes}
   rw [eval_rename]
   simp only [Term.eval]
   congr 1
-  refine termsAt_congr (fun p hp => ?_) row
+  refine termsAt_congr (fun p hp b _ => congrFun ?_ b) row
   have := List.all_eq_true.mp hr p hp
   simp only [envOf]
   cases hs : p.source with

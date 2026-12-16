@@ -33,6 +33,13 @@ namespace Arithmetization
   | nil => simp
   | cons b bs ih => simp [ih]
 
+/-- The XOR of bits all false. -/
+theorem xorList_eq_false : ∀ (l : List Bool), (∀ b ∈ l, b = false) → xorList l = false
+  | [], _ => rfl
+  | b :: bs, h => by
+    simp only [xorList, h b List.mem_cons_self,
+      xorList_eq_false bs fun x hx => h x (List.mem_cons_of_mem _ hx), Bool.xor_self]
+
 /-- The XOR of `f` over `l`, folded from `init`. -/
 theorem foldl_xor_eq_xorList {α : Type} (f : α → Bool) :
     ∀ (l : List α) (init : Bool),

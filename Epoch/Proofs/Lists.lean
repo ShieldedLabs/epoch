@@ -2,8 +2,8 @@
 # List facts
 
 Facts about lists the proofs use that Lean's core library does not have: lists related element
-by element (`Forall₂`), what a successful `mapM` in `Option` gives, and reading through a
-prefix.
+by element (`Forall₂`), what a successful `mapM` in `Option` gives, finding an entry among
+distinct ones, and reading through a prefix.
 -/
 
 namespace Arithmetization
@@ -69,6 +69,77 @@ theorem exists_of_forall₂_mem {α β : Type} {R : α → β → Prop} :
     · exact ⟨_, List.mem_cons_self, hab⟩
     · obtain ⟨b, hb, hr⟩ := exists_of_forall₂_mem rest h
       exact ⟨b, List.mem_cons_of_mem _ hb, hr⟩
+
+/-- Lists related element by element, appended. -/
+theorem Forall₂.append {α β : Type} {R : α → β → Prop} :
+    ∀ {l₁ : List α} {l₂ : List β} {m₁ : List α} {m₂ : List β}, Forall₂ R l₁ l₂ →
+      Forall₂ R m₁ m₂ → Forall₂ R (l₁ ++ m₁) (l₂ ++ m₂)
+  | _, _, _, _, .nil, h => h
+  | _, _, _, _, .cons hab rest, h => .cons hab (Forall₂.append rest h)
+
+/-- Lists related element by element, with a fact of every left element. -/
+theorem forall₂_and_mem {α β : Type} {R : α → β → Prop} {Q : α → Prop} :
+    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → (∀ a ∈ l, Q a) →
+      Forall₂ (fun a b => R a b ∧ Q a) l l'
+  | _, _, .nil, _ => .nil
+  | _, _, .cons hab rest, h =>
+    .cons ⟨hab, h _ List.mem_cons_self⟩
+      (forall₂_and_mem rest fun a ha => h a (List.mem_cons_of_mem _ ha))
+
+/-- `exists_of_forall₂_mem`, from the right. -/
+theorem exists_of_forall₂_mem_right {α β : Type} {R : α → β → Prop} :
+    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → ∀ {b}, b ∈ l' → ∃ a ∈ l, R a b
+  | _, _, .nil, _, h => by simp at h
+  | _, _, .cons hab rest, b, h => by
+    rcases List.mem_cons.mp h with rfl | h
+    · exact ⟨_, List.mem_cons_self, hab⟩
+    · obtain ⟨a, ha, hr⟩ := exists_of_forall₂_mem_right rest h
+      exact ⟨a, List.mem_cons_of_mem _ ha, hr⟩
+
+/-- The index of an entry of a list without repeats. -/
+theorem findIdx?_of_nodup {α : Type} [DecidableEq α] {l : List α} (hnd : l.Nodup) {k : Nat}
+    (hk : k < l.length) : l.findIdx? (· == l[k]) = some k := by
+  rw [List.findIdx?_eq_some_iff_getElem]
+  refine ⟨hk, by simp, fun j hj => ?_⟩
+  simp only [beq_iff_eq]
+  intro he
+  have := (hnd.getElem_inj (hi := Nat.lt_trans hj hk) (hj := hk)).mp he
+  omega
+
+/-- The entry of a list whose key `f` is that of entry `i`, the keys being distinct. -/
+theorem find?_of_nodup {α β : Type} [BEq β] [LawfulBEq β] (f : α → β) :
+    ∀ (l : List α), (l.map f).Nodup → ∀ (i : Nat) (h : i < l.length),
+      l.find? (f · == f l[i]) = some l[i]
+  | [], _, _, h => absurd h (by simp)
+  | x :: xs, hnd, i, h => by
+    simp only [List.map_cons, List.nodup_cons] at hnd
+    cases i with
+    | zero => simp
+    | succ i =>
+      have hne : ¬ (f x == f (x :: xs)[i + 1]) = true := by
+        simp only [List.getElem_cons_succ, beq_iff_eq]
+        intro he
+        exact hnd.1 (he ▸ List.mem_map.mpr ⟨_, List.getElem_mem _, rfl⟩)
+      have ih := find?_of_nodup f xs hnd.2 i (by simpa using h)
+      simp only [List.getElem_cons_succ] at hne ih ⊢
+      simp only [List.find?_cons, Bool.not_eq_true] at hne ⊢
+      rw [hne]; exact ih
+
+/-- The first of a range that `f` finds something at. -/
+theorem findSome?_range_of {β : Type} {f : Nat → Option β} {n k : Nat} {x : β} (hk : k < n)
+    (hx : f k = some x) (hnone : ∀ j < k, f j = none) : (List.range n).findSome? f = some x := by
+  induction n with
+  | zero => omega
+  | succ n ih =>
+    rw [List.range_succ, List.findSome?_append]
+    by_cases hkn : k < n
+    · rw [ih hkn]; rfl
+    · have : k = n := by omega
+      subst this
+      have : (List.range k).findSome? f = none := by
+        rw [List.findSome?_eq_none_iff]
+        intro j hj; exact hnone j (List.mem_range.mp hj)
+      rw [this]; simp [hx]
 
 theorem map_eq_of_forall₂ {α β γ : Type} {R : α → β → Prop} {f : α → γ} {g : β → γ}
     (hfg : ∀ a b, R a b → f a = g b) :

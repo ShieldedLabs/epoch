@@ -85,17 +85,17 @@ theorem bind {x : BuilderM α} {f : α → BuilderM β} (hx : CompleteSpec A x)
 /-- A vector of programs, run in order. -/
 theorem ofFnM {n : Nat} {f : Fin n → BuilderM α} (h : ∀ i, CompleteSpec A (f i)) :
     CompleteSpec A (Vector.ofFnM f) :=
-  Logic.mono (Logic.ofFnM (L := chipLogic) (fun _ => BuildState.CompleteWhen A) h)
-    (fun _ h => h) (fun _ _ _ _ _ h => h) (fun _ _ _ _ _ _ _ _ => trivial)
+  Logic.mono (Logic.ofFnM (L := chipLogic) (BuildState.CompleteWhen A) h)
+    (fun _ h => h) (fun _ _ _ h => h) (fun _ _ _ _ => trivial)
 
 /-- A program run over a list. -/
 theorem foldlM {f : β → γ → BuilderM β} (h : ∀ acc x, CompleteSpec A (f acc x)) :
     ∀ (xs : List γ) (init : β), CompleteSpec A (xs.foldlM f init) := fun xs init =>
-  Logic.mono (Logic.foldlM (L := chipLogic) (fun _ => BuildState.CompleteWhen A) xs
+  Logic.mono (Logic.foldlM (L := chipLogic) (BuildState.CompleteWhen A) xs
       (fun _ _ _ => ()) (fun _ _ _ _ => ())
-      (fun acc i _ => Logic.mono (h acc xs[i]) (fun _ h => h) (fun _ _ _ _ _ h => h)
-        (fun _ _ _ _ _ _ _ _ => rfl)) init)
-    (fun _ h => h) (fun _ _ _ _ _ h => h) (fun _ _ _ _ _ _ _ _ => trivial)
+      (fun acc i _ => Logic.mono (h acc xs[i]) (fun _ h => h) (fun _ _ _ h => h)
+        (fun _ _ _ _ => rfl)) init)
+    (fun _ h => h) (fun _ _ _ h => h) (fun _ _ _ _ => trivial)
 
 end CompleteSpec
 
@@ -133,16 +133,6 @@ theorem completeWhen_of_same {s t : BuildState} (hs : s.CompleteWhen A) (hG : Gr
     t.CompleteWhen A :=
   completeWhen_of_parts hs hG (by rw [hc, hsrc]; exact hs.1.1) [] [] hcs has (fun _ => rfl)
     (fun _ _ => True) (fun _ _ => by rw [hc, hsrc]; simp) (fun _ _ _ _ => by simp)
-
-/-! ## Words and bits -/
-
-theorem toWord_eq_iff {w : Nat} (f : Bits) (b : BitVec w) :
-    toWord w f = b ↔ ∀ i < w, f i = b.getLsbD i := by
-  constructor
-  · intro h i hi
-    have := congrArg (·.getLsbD i) h
-    simpa [getLsbD_toWord, hi] using this
-  · exact toWord_of_bits
 
 /-! ## Operations -/
 
@@ -523,7 +513,7 @@ theorem WitnessSource.holds_compute (val : Nat → Bits) (w : Nat) (input : Bits
     ∀ source : WitnessSource, source.Holds val w (source.compute val w input)
   | .input => trivial
   | .and _ _ => fun _ _ => rfl
-  | .sum _ _ _ => toWord_of_bits fun _ _ => rfl
+  | .sum _ _ _ => (toWord_eq_iff _ _).mpr fun _ _ => rfl
   | .expression _ => fun _ _ => rfl
 
 theorem WitnessSource.compute_congr {j : Nat} {source : WitnessSource}

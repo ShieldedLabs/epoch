@@ -68,22 +68,6 @@ theorem gatesHold_of_eq {R : R1CS.Chip} {chip : Chip} {name : String} {ports : L
 
 /-! ## What the encoding holds -/
 
-/-- The first of a range that `f` finds something at. -/
-theorem findSome?_range_of {β : Type} {f : Nat → Option β} {n k : Nat} {x : β} (hk : k < n)
-    (hx : f k = some x) (hnone : ∀ j < k, f j = none) : (List.range n).findSome? f = some x := by
-  induction n with
-  | zero => omega
-  | succ n ih =>
-    rw [List.range_succ, List.findSome?_append]
-    by_cases hkn : k < n
-    · rw [ih hkn]; rfl
-    · have : k = n := by omega
-      subst this
-      have : (List.range k).findSome? f = none := by
-        rw [List.findSome?_eq_none_iff]
-        intro j hj; exact hnone j (List.mem_range.mp hj)
-      rw [this]; simp [hx]
-
 theorem publicBits_encode (S : Circuit) {C : ChipSystem} (a : Assignment)
     (hsize : C.publicWords = S.publicWidths.size)
     (hpw : ∀ j (h : j < S.publicWidths.size), S.publicWidths[j] ≤ 64)
@@ -211,29 +195,6 @@ theorem vectorBits_encode (S : Circuit) {C : ChipSystem} (hC : S.lower = some C)
   simp only [Region.sliceWitness]
   rw [encodeWitness_at S a l hv hr' hinv' hcw _ rfl]
   exact columnValue_at S a hid hi
-
-theorem forall₂_and_mem {α β : Type} {R : α → β → Prop} {Q : α → Prop} :
-    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → (∀ a ∈ l, Q a) →
-      Forall₂ (fun a b => R a b ∧ Q a) l l'
-  | _, _, .nil, _ => .nil
-  | _, _, .cons hab rest, h =>
-    .cons ⟨hab, h _ List.mem_cons_self⟩
-      (forall₂_and_mem rest fun a ha => h a (List.mem_cons_of_mem _ ha))
-
-theorem xorList_eq_false : ∀ (l : List Bool), (∀ b ∈ l, b = false) → xorList l = false
-  | [], _ => rfl
-  | b :: bs, h => by
-    simp only [xorList, h b List.mem_cons_self,
-      xorList_eq_false bs fun x hx => h x (List.mem_cons_of_mem _ hx), Bool.xor_self]
-
-theorem exists_of_forall₂_mem_right {α β : Type} {R : α → β → Prop} :
-    ∀ {l : List α} {l' : List β}, Forall₂ R l l' → ∀ {b}, b ∈ l' → ∃ a ∈ l, R a b
-  | _, _, .nil, _, h => by simp at h
-  | _, _, .cons hab rest, b, h => by
-    rcases List.mem_cons.mp h with rfl | h
-    · exact ⟨_, List.mem_cons_self, hab⟩
-    · obtain ⟨a, ha, hr⟩ := exists_of_forall₂_mem_right rest h
-      exact ⟨a, List.mem_cons_of_mem _ ha, hr⟩
 
 /-- **Lowering a circuit is complete.** An assignment under which every invocation's chip
 holds, every copy constraint holds, and each public value's bits above its width are zero is

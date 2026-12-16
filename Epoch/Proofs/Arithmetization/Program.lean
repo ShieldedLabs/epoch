@@ -111,43 +111,37 @@ theorem last {pre : σ → Prop} {x : StateM σ α} {Rx : σ → α → σ → P
 /-- Ask less of the start, and say less of the run. -/
 theorem mono {pre pre' : σ → Prop} {prog : StateM σ α} {R R' : σ → α → σ → Prop}
     {φ φ' : α → σ → ε → Prop} (h : L.Spec pre prog R φ) (hpre : ∀ s, pre' s → pre s)
-    (hR : ∀ s r t, pre' s → L.Grows s t → R s r t → R' s r t)
-    (hφ : ∀ s r F e, pre' s → R s r (prog.run s).2 → r = (prog.run s).1 → φ r F e → φ' r F e) :
+    (hR : ∀ s r t, R s r t → R' s r t) (hφ : ∀ r F e, φ r F e → φ' r F e) :
     L.Spec pre' prog R' φ' := fun s hs hp =>
   let ⟨w, g, rel, sem⟩ := h s hs (hpre s hp)
-  ⟨w, g, hR _ _ _ hp g rel, fun F e hG hH => hφ s _ F e hp rel rfl (sem F e hG hH)⟩
+  ⟨w, g, hR _ _ _ rel, fun F e hG hH => hφ _ F e (sem F e hG hH)⟩
 
-/-- A program run over a list, from an initial result, with invariant `I i` of the state before
-step `i`: if step `i` moves the meaning `μ` of its result by `next`, from `I i` to `I (i + 1)`,
-the run moves it by `next` over the list, from `I 0` to `I xs.length`. The invariant depends on
-the step, so a loop can add to the circuit as it goes, such as public values; a loop that
-keeps the state's shape passes `fun _ => I`. -/
-theorem foldlM {f : β → γ → StateM σ β} (I : Nat → σ → Prop) (xs : List γ) (μ : β → σ → ε → δ)
+/-- A program run over a list, from an initial result, keeping invariant `I` of the state: if
+each step moves the meaning `μ` of its result by `next`, the run moves it by `next` over the
+list. -/
+theorem foldlM {f : β → γ → StateM σ β} (I : σ → Prop) (xs : List γ) (μ : β → σ → ε → δ)
     (next : σ → ε → δ → γ → δ)
-    (h : ∀ acc i (hi : i < xs.length), L.Spec (I i) (f acc xs[i]) (fun _ _ t => I (i + 1) t)
+    (h : ∀ acc i (hi : i < xs.length), L.Spec I (f acc xs[i]) (fun _ _ t => I t)
       (fun r F e => μ r F e = next F e (μ acc F e) xs[i])) :
-    ∀ init, L.Spec (I 0) (xs.foldlM f init) (fun _ _ t => I xs.length t)
+    ∀ init, L.Spec I (xs.foldlM f init) (fun _ _ t => I t)
       (fun r F e => μ r F e = xs.foldl (next F e) (μ init F e)) := by
-  induction xs generalizing I with
+  induction xs with
   | nil => exact fun init => Spec.intro fun s wf hI => done wf hI fun _ _ _ _ => rfl
   | cons x xs ih =>
     intro init
     refine Spec.intro fun s wf hI => ?_
     rw [List.foldlM_cons]
     refine Logic.step (h init 0 (by simp)) wf hI fun acc t wf _ hI => ?_
-    refine Logic.last (ih (fun i => I (i + 1))
-      (fun acc i hi => h acc (i + 1) (by simpa using hi)) acc) wf hI
+    refine Logic.last (ih (fun acc i hi => h acc (i + 1) (by simpa using hi)) acc) wf hI
       fun r t wf _ hI => ⟨hI, fun F e _ _ e₁ e₂ => ?_⟩
     rw [e₂, e₁, List.foldl_cons]
     rfl
 
-/-- A vector of programs, run in order, each with its own specification, with invariant `I i`
-of the state before program `i`: from `I 0` to `I n`. As in `foldlM`, a program that keeps the
-state's shape passes `fun _ => I`. -/
-theorem ofFnM {n : Nat} {f : Fin n → StateM σ α} (I : Nat → σ → Prop)
-    {φ : Fin n → α → σ → ε → Prop}
-    (h : ∀ i : Fin n, L.Spec (I i) (f i) (fun _ _ t => I (i + 1) t) (φ i)) :
-    L.Spec (I 0) (Vector.ofFnM f) (fun _ _ t => I n t) (fun r F e => ∀ i, φ i r[i] F e) := by
+/-- A vector of programs, run in order, each with its own specification, keeping invariant `I`
+of the state. -/
+theorem ofFnM {n : Nat} {f : Fin n → StateM σ α} (I : σ → Prop) {φ : Fin n → α → σ → ε → Prop}
+    (h : ∀ i : Fin n, L.Spec I (f i) (fun _ _ t => I t) (φ i)) :
+    L.Spec I (Vector.ofFnM f) (fun _ _ t => I t) (fun r F e => ∀ i, φ i r[i] F e) := by
   induction n with
   | zero =>
     refine Spec.intro fun s wf hI => ?_

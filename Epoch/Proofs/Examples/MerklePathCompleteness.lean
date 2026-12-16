@@ -107,11 +107,6 @@ theorem program_calls (n : Nat) : CallsComplete (program n) := by
 
 /-! ## Completeness -/
 
-/-- The bits of a whole private input's term are the private input's. -/
-theorem eval_whole_private (env : Env) (w id : Nat) {row : Nat} (h : row < w) :
-    (Term.whole w (.privateInput id)).eval env row = env (.privateInput id) row := by
-  simp [Term.whole, Term.eval, termsAt, xorList, Placement.whole, Placement.bitAt, h]
-
 /-- **Completeness of the Merkle path, at every depth.** For every chip system `C` the circuit
 lowers to, every leaf, position and path whose Merkle root is `root` is encoded as a witness that
 satisfies `C` on the public input of `root`. -/
@@ -129,15 +124,15 @@ theorem complete (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C) :
   -- The environment witness generation computes: its private inputs are the witness's.
   let env := computedEnv (program n) (privatesOf w)
   have hlog := holdsAll_computedEnv hnum (privatesOf w) hcalls
-  have hpriv : ∀ id, env (.privateInput id) = privatesOf w id := fun id =>
-    (computeAll_frame _ {} c _ hnum _ fun _ _ hv => by cases hv).trans rfl
+  have hpriv : ∀ id, env (.privateInput id) = privatesOf w id :=
+    computedEnv_privateInput hnum (privatesOf w)
   obtain ⟨hleaf, hpath⟩ := handles_terms n
   have hword : ∀ (id : Nat) (x : BitVec 32), privatesOf w id = (fun i => x.getLsbD i) →
       ∀ (v : Value 32), v.term = Term.whole 32 (.privateInput id) → wordOf env v = x := by
     intro id x hx v hv
     apply BitVec.eq_of_getLsbD_eq; intro i hi
-    simp only [wordOf, getLsbD_toWord, hi, decide_true, Bool.true_and, hv,
-      eval_whole_private env 32 id hi, hpriv, hx]
+    simp only [wordOf, getLsbD_toWord, hi, decide_true, Bool.true_and, hv]
+    exact (Value.eval_whole env 32 _ hi).trans (by rw [hpriv, hx])
   -- The leaf's and siblings' words, and the position bits, are the witness's.
   have hleafw : wordsOf env (handles n).leaf = Blake3.keyWords w.leaf := by
     apply Vector.ext; intro k hk
@@ -155,7 +150,9 @@ theorem complete (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C) :
     simp [privatesOf, h1, h2, h3, hk, List.getD_eq_getElem?_getD, hl]
   have hbits : ∀ l (hl : l < n), (handles n).path[l].2.term.eval env 0 = w.bits[l] := by
     intro l hl
-    rw [(hpath l hl).2, eval_whole_private env 1 _ (by decide), hpriv]
+    rw [(hpath l hl).2]
+    refine (Value.eval_whole env 1 _ (by decide)).trans ?_
+    rw [hpriv]
     have h1 : ¬ (8 + 9 * l + 8 < 8) := by omega
     have h2 : (8 + 9 * l + 8 - 8) % 9 = 8 := by omega
     have h3 : (8 + 9 * l + 8 - 8) / 9 = l := by omega

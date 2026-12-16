@@ -238,7 +238,7 @@ theorem ofRun {prog : BuilderM α} {φ : α → BuildState → (Nat → Bits) �
 /-- Say less of the result. -/
 theorem mono {prog : BuilderM α} {φ φ' : α → BuildState → (Nat → Bits) → Prop} (h : ChipSpec prog φ)
     (hφ : ∀ r F v, φ r F v → φ' r F v) : ChipSpec prog φ' :=
-  Logic.mono h (fun _ h => h) (fun _ _ _ _ _ h => h) (fun _ r F v _ _ _ h => hφ r F v h)
+  Logic.mono h (fun _ h => h) (fun _ _ _ h => h) hφ
 
 /-- `Logic.step` for a chip program, which has no precondition and no start relation. -/
 theorem step {x : BuilderM α} {f : α → BuilderM β} {φx : α → BuildState → (Nat → Bits) → Prop}
@@ -267,7 +267,7 @@ theorem done {t : BuildState} {b : β} {Γ : List (BuildState → (Nat → Bits)
 theorem ofFnM {n : Nat} {f : Fin n → BuilderM α} {φ : Fin n → α → BuildState → (Nat → Bits) → Prop}
     (h : ∀ i, ChipSpec (f i) (φ i)) :
     ChipSpec (Vector.ofFnM f) (fun r F v => ∀ i, φ i r[i] F v) :=
-  Logic.ofFnM (fun _ _ => True) h
+  Logic.ofFnM (fun _ => True) h
 
 /-- A program run over a list, from an initial result: if each step moves the meaning `μ` of its
 result by `step`, the whole run moves it by `step` over the list. -/
@@ -276,7 +276,7 @@ theorem foldlM {δ : Type} {f : β → γ → BuilderM β}
     (h : ∀ acc x, ChipSpec (f acc x) (fun r F v => μ r F v = step F v (μ acc F v) x)) :
     ∀ (xs : List γ) (init : β),
       ChipSpec (xs.foldlM f init) (fun r F v => μ r F v = xs.foldl (step F v) (μ init F v)) :=
-  fun xs init => Logic.foldlM (fun _ _ => True) xs μ step
+  fun xs init => Logic.foldlM (fun _ => True) xs μ step
     (fun acc i _ => h acc xs[i]) init
 
 end ChipSpec
@@ -576,10 +576,6 @@ theorem toWord_rotateRight {w n : Nat} (hn : n < w) (f : Bits) :
       simp only [h, ↓reduceIte, getLsbD_toWord, hi, hmod, show i - (w - n) < w from by omega,
         decide_true, Bool.true_and]
 
-theorem toWord_of_bits {w : Nat} {f : Bits} {x : BitVec w} (h : ∀ i < w, f i = x.getLsbD i) :
-    toWord w f = x :=
-  BitVec.eq_of_getLsbD_eq fun i hi => by simp [hi, h i hi]
-
 theorem toWord_and (w : Nat) (f g : Bits) :
     toWord w (fun i => f i && g i) = toWord w f &&& toWord w g :=
   BitVec.eq_of_getLsbD_eq fun i hi => by simp [hi]
@@ -650,7 +646,7 @@ theorem wrappingAdd_spec {w : Nat} (x y : Vec w) (hw : 2 ≤ w) :
   refine Logic.Spec.intro fun s wf _ => ?_
   refine ChipSpec.step (addCommitted_spec _ _) wf fun sum s wf => ?_
   refine ChipSpec.step (pushAdditionRows_spec x y sum hw) wf fun _ s wf => ?_
-  exact ChipSpec.done wf fun _ _ _ hadd => toWord_of_bits hadd
+  exact ChipSpec.done wf fun _ _ _ hadd => (toWord_eq_iff _ _).mpr hadd
 
 /-- `wrappingAddXor x y mask` is `x + y` and `(x + y) ⊕ mask` modulo `2 ^ w`. -/
 theorem wrappingAddXor_spec {w : Nat} (x y mask : Vec w) (hw : 2 ≤ w) :
@@ -662,7 +658,7 @@ theorem wrappingAddXor_spec {w : Nat} (x y mask : Vec w) (hw : 2 ≤ w) :
   refine ChipSpec.step (xor_spec stored mask) wf fun sum s wf => ?_
   refine ChipSpec.step (pushAdditionRows_spec x y sum hw) wf fun _ s wf => ?_
   refine ChipSpec.done wf fun F v _ hsum hadd => ?_
-  have e := toWord_of_bits hadd
+  have e := (toWord_eq_iff _ _).mpr hadd
   refine ⟨e, ?_⟩
   -- The sum is the stored vector XOR the mask, so the stored vector is the sum XOR it.
   show toWord w (F.val v stored.expr) = _

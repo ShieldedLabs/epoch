@@ -31,6 +31,14 @@ open BitVec
 theorem toWord_congr {w : Nat} {f g : Bits} (h : ∀ i < w, f i = g i) : toWord w f = toWord w g :=
   BitVec.eq_of_getLsbD_eq fun i hi => by simp [hi, h i hi]
 
+theorem toWord_eq_iff {w : Nat} (f : Bits) (b : BitVec w) :
+    toWord w f = b ↔ ∀ i < w, f i = b.getLsbD i := by
+  constructor
+  · intro h i hi
+    have := congrArg (·.getLsbD i) h
+    simpa [getLsbD_toWord, hi] using this
+  · exact fun h => BitVec.eq_of_getLsbD_eq fun i hi => by simp [hi, h i hi]
+
 /-- The addition rows on bits `x`, `y` and `s` of width `w`. -/
 def AdditionRows (w : Nat) (x y s : Bits) : Prop :=
   ∀ i < w, ((x i ^^ y i) && (if i < w - 1 then y i ^^ s i else false)) =

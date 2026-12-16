@@ -184,65 +184,46 @@ end CallsHoldIn
 
 /-! ## The computed environment holds -/
 
-/-- The term a call passes for input `id`, found among distinct ids. -/
-theorem find?_of_nodup : ∀ (l : List ((Nat × Nat) × Term)), (l.map (·.1.1)).Nodup →
-    ∀ (i : Nat) (h : i < l.length),
-      l.find? (·.1.1 == l[i].1.1) = some l[i]
-  | [], _, _, h => absurd h (by simp)
-  | x :: xs, hnd, i, h => by
-    simp only [List.map_cons, List.nodup_cons] at hnd
-    cases i with
-    | zero => simp
-    | succ i =>
-      have hne : ¬ (x.1.1 == (x :: xs)[i + 1].1.1) = true := by
-        simp only [List.getElem_cons_succ, beq_iff_eq]
-        intro he
-        exact hnd.1 (he ▸ List.mem_map.mpr ⟨_, List.getElem_mem _, rfl⟩)
-      have ih := find?_of_nodup xs hnd.2 i (by simpa using h)
-      simp only [List.getElem_cons_succ] at hne ih ⊢
-      simp only [List.find?_cons, Bool.not_eq_true] at hne ⊢
-      rw [hne]; exact ih
-
 /-- Two environments that agree on what a term reads give it the same bits. -/
 theorem Term.eval_congr {env env' : Env} {t : Term}
     (h : ∀ p ∈ t.terms, env p.source = env' p.source) : t.eval env = t.eval env' := by
   funext row
-  simp only [Term.eval, termsAt_congr (val := env) (val' := env') h]
+  simp only [Term.eval, termsAt_congr (val := env) (val' := env')
+    fun p hp b _ => congrFun (h p hp) b]
 
-theorem numbered_calls_le' : ∀ (e : Entry), (∀ (c c' : Counters), e.numbered c = some c' →
-    c.calls ≤ c'.calls) := by
-  intro e
-  induction e using Entry.rec (motive_2 := fun es => ∀ c c', Entry.numberedAll c es = some c' →
-    c.calls ≤ c'.calls) with
-  | privateInput id w =>
-    intro c c' h
+mutual
+/-- Numbering only counts up: an entry numbered from `c` to `c'` leaves at least as many calls
+and private inputs. -/
+theorem numbered_le : ∀ (e : Entry) (c c' : Counters), e.numbered c = some c' →
+    c.calls ≤ c'.calls ∧ c.privateInputs ≤ c'.privateInputs
+  | .privateInput .., c, c', h => by
     simp only [Entry.numbered] at h
     split at h
-    · cases h; exact Nat.le_refl _
+    · cases h; simp; omega
     · cases h
-  | call T k inputs =>
-    intro c c' h
+  | .call .., c, c', h => by
     simp only [Entry.numbered] at h
     split at h
     · next hk => cases h; simp; omega
     · cases h
-  | composite name es ih => exact ih
-  | nil => rename_i h; cases h; exact Nat.le_refl _
-  | cons e es ihe ihes =>
-    rename_i c c' h
+  | .composite _ entries, c, c', h => numberedAll_le entries c c' h
+
+/-- `numbered_le`, over a list. -/
+theorem numberedAll_le : ∀ (es : List Entry) (c c' : Counters),
+    Entry.numberedAll c es = some c' → c.calls ≤ c'.calls ∧ c.privateInputs ≤ c'.privateInputs
+  | [], c, c', h => by
+    simp only [Entry.numberedAll, Option.some.injEq] at h
+    subst h; exact ⟨Nat.le_refl _, Nat.le_refl _⟩
+  | e :: es, c, c', h => by
     simp only [Entry.numberedAll] at h
     cases he : e.numbered c with
     | none => simp [he] at h
     | some c₁ =>
       simp only [he, Option.bind_some] at h
-      exact Nat.le_trans (ihe c c₁ he) (ihes c₁ c' h)
-
-theorem numbered_calls_le (e : Entry) (c c' : Counters) (h : e.numbered c = some c') :
-    c.calls ≤ c'.calls := numbered_calls_le' e c c' h
-
-theorem numberedAll_calls_le (es : List Entry) (c c' : Counters)
-    (h : Entry.numberedAll c es = some c') : c.calls ≤ c'.calls :=
-  numbered_calls_le' (.composite "" es) c c' h
+      have h₁ := numbered_le e c c₁ he
+      have h₂ := numberedAll_le es c₁ c' h
+      exact ⟨Nat.le_trans h₁.1 h₂.1, Nat.le_trans h₁.2 h₂.2⟩
+end
 
 mutual
 /-- An entry numbered from `c` to `c'` changes only its own calls' vectors. -/
@@ -274,8 +255,8 @@ theorem computeAll_frame : ∀ (es : List Entry) (c c' : Counters) (env : Env),
     | none => simp [he] at h
     | some c₁ =>
       simp only [he, Option.bind_some] at h
-      have h₁ := numbered_calls_le e c c₁ he
-      have h₂ := numberedAll_calls_le es c₁ c' h
+      have h₁ := (numbered_le e c c₁ he).1
+      have h₂ := (numberedAll_le es c₁ c' h).1
       simp only [Entry.computeAll]
       rw [computeAll_frame es c₁ c' _ h v fun k id hk => by have := hv k id hk; omega,
         compute_frame e c c₁ env he v fun k id hk => by have := hv k id hk; omega]
@@ -345,21 +326,14 @@ theorem compute_inputs {T : TypedChip} {env envF : Env} {k : Nat} {c : Counters}
     have : l.map (·.1.1) = (Segment.flatten T.interface.inputs).map (·.1) := by
       rw [← h1, List.map_map]; rfl
     rw [this, hflatIds]; exact hplain.1
-  have hfind := find?_of_nodup l hnd i hl
+  have hfind := find?_of_nodup (·.1.1) l hnd i hl
   have hli : l[i] = ((Segment.flatten T.interface.inputs)[i], inputs.terms[i]) := by
     simp [l]
   simp only [inputBits]
   rw [show (Segment.flatten T.interface.inputs)[i].1 = l[i].1.1 by rw [hli], hfind, hli]
   dsimp only
   -- The term reads only earlier calls and private inputs, where the environments agree.
-  rw [Term.eval_congr (env := env) (env' := envF) fun p hp => ?_]
-  have hr := List.all_eq_true.mp hreads _ (List.getElem_mem h₂)
-  have := List.all_eq_true.mp hr p hp
-  cases hsrc : p.source with
-  | call k' id =>
-    rw [hsrc] at this; simp only [decide_eq_true_eq] at this
-    exact (hcalls k' id this).symm
-  | privateInput id => exact (hprivates id).symm
+  rw [eval_agree hreads (List.getElem_mem h₂) hcalls hprivates]
 
 mutual
 /-- **An entry holds in the computed environment**: in every environment that agrees with
@@ -406,7 +380,7 @@ theorem computeAll_holds : ∀ (es : List Entry) (c c' : Counters) (env envF : E
     | none => simp [he] at h
     | some c₁ =>
       simp only [he, Option.bind_some] at h
-      have h₂ := numberedAll_calls_le es c₁ c' h
+      have h₂ := (numberedAll_le es c₁ c' h).1
       refine ⟨compute_holds e c c₁ env envF he hT.1 (fun k id hk => ?_) hprivates,
         computeAll_holds es c₁ c' (e.compute env) envF h hT.2 hcalls (fun id => ?_)⟩
       · rw [hcalls k id (by omega)]
@@ -415,6 +389,13 @@ theorem computeAll_holds : ∀ (es : List Entry) (c c' : Counters) (env envF : E
         exact (compute_frame e c c₁ env he _ fun _ _ hv => by cases hv).symm
 end
 
+/-- The environment witness generation computes, from private inputs `privates`, gives each
+private input its bits there. -/
+theorem computedEnv_privateInput {α : Type} {program : CircuitM α} {c : Counters}
+    (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates : Nat → Bits) (id : Nat) :
+    computedEnv program privates (.privateInput id) = privates id :=
+  computeAll_frame _ {} c _ hnum _ fun _ _ hv => by cases hv
+
 /-- **A program's log holds in the environment witness generation computes**, from private
 inputs `privates`, if each call's chip holds there on what it computes from what the call passes
 and the log is numbered as lowering checks. -/
@@ -422,7 +403,7 @@ theorem holdsAll_computedEnv {α : Type} {program : CircuitM α} {c : Counters}
     (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates : Nat → Bits)
     (hcalls : Entry.CallsHoldAll (computedEnv program privates) (program {}).2.2) :
     Entry.HoldsAll (computedEnv program privates) (program {}).2.2 :=
-  computeAll_holds _ {} c _ _ hnum hcalls (fun _ _ _ => rfl) fun _ => by
-    exact computeAll_frame _ {} c _ hnum _ fun _ _ hv => by cases hv
+  computeAll_holds _ {} c _ _ hnum hcalls (fun _ _ _ => rfl)
+    (computedEnv_privateInput hnum privates)
 
 end Arithmetization
