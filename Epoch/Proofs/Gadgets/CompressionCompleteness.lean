@@ -6,8 +6,8 @@ import Epoch.Proofs.Arithmetization.Completeness
 
 Its program keeps a build state complete and adds no assertions, so its constraints hold exactly
 when every committed vector holds what its witness source computes (`compressionChip_holds_iff`):
-given its inputs, the witness that generation computes satisfies it, and is the only one that
-does.
+an assignment witness generation computes satisfies it, and every one that satisfies it is one
+its sources compute.
 -/
 
 namespace Gadgets.Blake3
@@ -70,8 +70,8 @@ theorem compressionState_complete : CompleteSpec A compressionState :=
 theorem compressionProgram_complete : CompleteSpec True compressionProgram :=
   .bind compressionState_complete fun _ => outputWords_complete _
 
-/-- **The compression chip is complete and deterministic given its inputs**: its constraints
-hold exactly when every committed vector holds what its witness source computes. -/
+/-- **The compression chip is complete**: its constraints hold exactly when every committed
+vector holds what its witness source computes. -/
 theorem compressionChip_holds_iff (v : Nat → Bits) :
     compressionChip.Holds v ↔ compressionChip.Computes v := by
   have hwf := compression.checks.2.1

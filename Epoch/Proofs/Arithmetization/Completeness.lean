@@ -3,9 +3,9 @@ import Epoch.Proofs.Arithmetization.Builder
 /-!
 # Chip completeness
 
-A chip built with the builder's operations is complete and deterministic given its inputs: its
+A chip built with the builder's operations means what its witness sources compute: its
 constraints hold on committed vectors `v` exactly when every committed vector holds what its
-witness source computes from the vectors before it (`Chip.Computes`) and its assertions hold.
+witness source computes (`Chip.Computes`) and its assertions hold.
 Each operation that commits a vector adds the constraints that pin it to its source and no more:
 `and` its product, `wrappingAdd` and `wrappingAddXor` the addition rows, which hold exactly when
 the sum is right (`additionRows_iff`), and `output` the rows equating a stored output with its
@@ -15,6 +15,10 @@ value. The rest are assertions (`assertAndZero`, `assertZero`), which the builde
 assertions. It is a specification of the program logic, so it composes as chip specifications
 do, and a chip's completeness (`CompleteSpec.holds_iff`, and `holds_iff_computes` with no
 assertions) comes from its program's, with nothing evaluated.
+
+That an assignment its sources compute exists for any inputs, and is the only one, needs each
+source to read only expressions before its own vector, as witness generation evaluates them in
+order; well-formedness does not check that yet, so neither is proved here.
 -/
 
 namespace Arithmetization
@@ -474,8 +478,7 @@ theorem computesRev_iff (F : BuildState) (v : Nat → Bits) :
           (by rw [hsrcAt, ite_eq_left_iff.mpr (fun h => absurd hid h)]; exact hsrc)
         rwa [hwAt id hid] at this
 
-/-- **A chip is complete and deterministic given its inputs.** If its program keeps states
-complete, the chip's constraints hold on committed vectors `v` exactly when every committed
+/-- **A chip means what its sources compute.** If its program keeps states complete, the chip's constraints hold on committed vectors `v` exactly when every committed
 vector holds what its witness source computes and the program's assertions hold. -/
 theorem CompleteSpec.holds_iff {prog : BuilderM Unit} (h : CompleteSpec A prog)
     (hwf : (build prog).WellFormed = true) (v : Nat → Bits) :
