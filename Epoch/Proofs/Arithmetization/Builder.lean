@@ -61,6 +61,31 @@ def BuildState.At (s : BuildState) (j : Nat) (e : Expression) : Prop :=
 def BuildState.ReadsEarlier (s : BuildState) : Prop :=
   ∀ j e, s.At j e → e.op.readsBelow j = true
 
+/-! ### The parts of well-formedness -/
+
+section WellFormed
+
+variable {chip : Chip} (h : chip.WellFormed = true)
+include h
+
+theorem Chip.WellFormed.readsEarlier : readsEarlierFrom 0 chip.expressions = true := by
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.1
+
+theorem Chip.WellFormed.inputsNodup : decide (chip.inputs.map (·.name)).Nodup = true := by
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.2
+
+theorem Chip.WellFormed.outputsNodup : decide (chip.outputs.map (·.name)).Nodup = true := by
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.2
+
+theorem Chip.WellFormed.sourcesReadEarlier :
+    sourcesReadEarlierFrom chip.witnessSources 0 chip.expressions = true := by
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.2
+
+theorem Chip.WellFormed.widthsFit : chip.WidthsFit = true := by
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.2
+
+end WellFormed
+
 theorem holds_finish (s : BuildState) (v : Nat → Bits) : s.finish.Holds v ↔ s.Sat v := by
   simp [Chip.Holds, BuildState.finish, BuildState.Sat, BuildState.val, value]
 
@@ -81,8 +106,7 @@ theorem readsEarlier_of_wellFormed (s : BuildState) (h : s.finish.WellFormed = t
         have := ih (j + 1) hj.2 k e (by simpa using he)
         rwa [show j + 1 + k = j + (k + 1) from by omega] at this
   intro j e hat
-  simp only [Chip.WellFormed, BuildState.finish, Bool.and_eq_true] at h
-  simpa using reads _ 0 h.1.1.1 j e hat
+  simpa [BuildState.finish] using reads _ 0 (Chip.WellFormed.readsEarlier h) j e hat
 
 /-- `t` keeps every expression, constraint and named vector of `s`, with new ones in front, and
 keeps the counters right. -/
@@ -527,8 +551,7 @@ theorem BuildState.Input.val_eq {w : Nat} {s : BuildState} {v : Nat → Bits} {n
     (h : s.Input v name x) (hwf : s.finish.WellFormed = true) :
     s.val v x.expr = v (s.finish.input name) := by
   obtain ⟨id, hmem, hval⟩ := h
-  simp only [Chip.WellFormed, Bool.and_eq_true] at hwf
-  rw [hval, Chip.input, NamedVector.lookup_of_mem (of_decide_eq_true hwf.1.1.2)
+  rw [hval, Chip.input, NamedVector.lookup_of_mem (of_decide_eq_true (Chip.WellFormed.inputsNodup hwf))
     (by simpa [BuildState.finish] using hmem)]
 
 /-- In a well-formed finished state, output `name` is the chip's output of that name. -/
@@ -536,8 +559,7 @@ theorem BuildState.Output.val_eq {w : Nat} {s : BuildState} {v : Nat → Bits} {
     {x : Vec w} (h : s.Output v name x) (hwf : s.finish.WellFormed = true) :
     ∀ i < w, v (s.finish.output name) i = s.val v x.expr i := by
   obtain ⟨id, hmem, hval⟩ := h
-  simp only [Chip.WellFormed, Bool.and_eq_true] at hwf
-  rw [Chip.output, NamedVector.lookup_of_mem (of_decide_eq_true hwf.1.2)
+  rw [Chip.output, NamedVector.lookup_of_mem (of_decide_eq_true (Chip.WellFormed.outputsNodup hwf))
     (by simpa [BuildState.finish] using hmem)]
   exact hval
 

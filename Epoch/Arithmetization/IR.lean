@@ -121,13 +121,91 @@ def sourcesReadEarlierFrom (sources : List WitnessSource) : Nat → List Express
       | _ => true) &&
       sourcesReadEarlierFrom sources (j + 1) rest
 
+/-- A map from naturals to naturals, by their digits in bijective base 2: key 0 is the root,
+`2m + 1` is `m` in the `one` branch and `2m + 2` is `m` in the `two` branch. A lookup or an
+insert takes as many steps as the key has digits, so the kernel checks a chip's widths in steps
+near its size. -/
+inductive NatMap where
+  | empty
+  | node (value : Option Nat) (one two : NatMap)
+  deriving Inhabited
+
+/-- The value at key `k`. -/
+def NatMap.get? : NatMap → Nat → Option Nat
+  | .empty, _ => none
+  | .node value one two, k =>
+    if k = 0 then value else if k % 2 = 1 then one.get? (k / 2) else two.get? (k / 2 - 1)
+
+/-- The value at the root of `m`. -/
+def NatMap.value : NatMap → Option Nat
+  | .empty => none
+  | .node value _ _ => value
+
+/-- The `one` branch of `m`. -/
+def NatMap.one : NatMap → NatMap
+  | .empty => .empty
+  | .node _ one _ => one
+
+/-- The `two` branch of `m`. -/
+def NatMap.two : NatMap → NatMap
+  | .empty => .empty
+  | .node _ _ two => two
+
+/-- `m` with key `k` holding `x`, if `k` is below `fuel`. -/
+def NatMap.insertFuel (x : Nat) : Nat → NatMap → Nat → NatMap
+  | 0, m, _ => m
+  | fuel + 1, m, k =>
+    if k = 0 then .node (some x) m.one m.two
+    else if k % 2 = 1 then .node m.value (insertFuel x fuel m.one (k / 2)) m.two
+    else .node m.value m.one (insertFuel x fuel m.two (k / 2 - 1))
+
+/-- `m` with key `k` holding `x`. -/
+def NatMap.insert (m : NatMap) (k x : Nat) : NatMap := NatMap.insertFuel x (k + 1) m k
+
+/-- The width at position `x` of `widths`, or 0. -/
+def NatMap.width (widths : NatMap) (x : Nat) : Nat := (widths.get? x).getD 0
+
+/-- An operation of width `w` reads only bits below the widths of what it reads, given the
+widths of the committed vectors and `widthOf` each position: a committed vector is at least `w`
+wide, and so is an operand, except that a broadcast reads one bit. -/
+def Op.widthsFit (committedWidths : List Nat) (widthOf : Nat → Nat) (w : Nat) : Op → Bool
+  | .committed id      => w ≤ committedWidths.getD id 0
+  | .constant _        => true
+  | .xor a b           => w ≤ widthOf a && w ≤ widthOf b
+  | .rotateRight x _   => w ≤ widthOf x
+  | .shiftLeft x _     => w ≤ widthOf x
+  | .broadcast x       => w == 0 || 1 ≤ widthOf x
+
+/-- From position `j` on, every expression reads only bits below the widths of what it reads,
+with `widths` the widths of the positions before `j`. Returns the widths of every position, or
+none if one does not. -/
+def widthsFitFrom (committedWidths : List Nat) : NatMap → Nat → List Expression → Option NatMap
+  | widths, _, [] => some widths
+  | widths, j, e :: rest =>
+    if e.op.widthsFit committedWidths widths.width e.width then
+      widthsFitFrom committedWidths (widths.insert j e.width) (j + 1) rest
+    else none
+
+/-- Every AND constraint reads only bits below its sides' widths, given the widths of the
+positions: each side is at least as wide as the constraint. -/
+def constraintsFit (widths : NatMap) (constraints : List AndConstraint) : Bool :=
+  constraints.all fun c =>
+    c.width ≤ widths.width c.a && c.width ≤ widths.width c.b && c.width ≤ widths.width c.c
+
+/-- Every expression and AND constraint of `chip` reads only bits below the widths of what it
+reads, so that its constraints mean the same whatever lies above a vector's width. -/
+def Chip.WidthsFit (chip : Chip) : Bool :=
+  match widthsFitFrom chip.committedWidths .empty 0 chip.expressions with
+  | some widths => constraintsFit widths chip.andConstraints
+  | none => false
+
 /-- The chip is well formed: every expression reads only earlier ones, and its inputs, and its
-outputs, have distinct names, and every committed vector's witness source reads only positions
-before it. -/
+outputs, have distinct names, every committed vector's witness source reads only positions
+before it, and it reads only bits below the widths of what it reads. -/
 def Chip.WellFormed (chip : Chip) : Bool :=
   readsEarlierFrom 0 chip.expressions &&
     (chip.inputs.map (·.name)).Nodup && (chip.outputs.map (·.name)).Nodup &&
-    sourcesReadEarlierFrom chip.witnessSources 0 chip.expressions
+    sourcesReadEarlierFrom chip.witnessSources 0 chip.expressions && chip.WidthsFit
 
 /-! ## Meaning -/
 

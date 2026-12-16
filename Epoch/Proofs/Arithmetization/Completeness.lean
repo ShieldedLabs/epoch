@@ -652,7 +652,6 @@ theorem valueRev_eq_computeRev (sources : List WitnessSource) (widths : List Nat
 `Chip.compute` gives hold what a well-formed chip's sources compute. -/
 theorem Chip.computes_compute (chip : Chip) (hwf : chip.WellFormed = true)
     (inputs : Nat → Bits) : chip.Computes (chip.compute inputs) := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at hwf
   let pos := computeRev chip.witnessSources chip.committedWidths inputs chip.expressions.reverse
   have heq : value (chip.compute inputs) chip.expressions = pos := by
     funext k
@@ -660,8 +659,8 @@ theorem Chip.computes_compute (chip : Chip) (hwf : chip.WellFormed = true)
     by_cases hk : k < chip.expressions.reverse.length
     · refine valueRev_eq_computeRev chip.witnessSources chip.committedWidths inputs pos _
         (fun _ => rfl) _ (fun k e h => ?_) (fun k e id h hop => ?_) (fun _ _ => rfl) k hk
-      · simpa using readsEarlierFrom_getElem? hwf.1.1.1 (by simpa using h)
-      · simpa using sourcesReadEarlierFrom_getElem? hwf.2 (by simpa using h) hop
+      · simpa using readsEarlierFrom_getElem? (Chip.WellFormed.readsEarlier hwf) (by simpa using h)
+      · simpa using sourcesReadEarlierFrom_getElem? (Chip.WellFormed.sourcesReadEarlier hwf) (by simpa using h) hop
     · rw [valueRev_of_ge _ _ (by omega)]
       exact (computeRev_of_ge _ _ _ _ (by omega)).symm
   intro id source hsource
