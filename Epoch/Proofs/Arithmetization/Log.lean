@@ -117,20 +117,8 @@ theorem composite_spec {α : Type} {name : String} {body : CircuitM α} {φ : α
   fun c env hl => h c env hl.1
 
 /-- A program run over a list, from an initial result: if each step moves the meaning `μ` of
-its result by `next`, the run moves it by `next` over the list. -/
-theorem Spec.foldlM {β γ δ : Type} {f : β → γ → CircuitM β} (μ : β → Env → δ)
-    (next : Env → δ → γ → δ)
-    (h : ∀ acc x, Spec (f acc x) fun r env => μ r env = next env (μ acc env) x) :
-    ∀ (xs : List γ) (init : β), Spec (xs.foldlM f init)
-      fun r env => μ r env = xs.foldl (next env) (μ init env)
-  | [], _ => Spec.pure fun _ => rfl
-  | x :: xs, init => by
-    rw [List.foldlM_cons]
-    exact Spec.seq (h init x) fun acc =>
-      (Spec.foldlM μ next h xs acc).mono fun _ _ hr hacc => by rw [hr, hacc, List.foldl_cons]
-
-/-- `Spec.foldlM`, with a fact of each step besides its move of the meaning: if the step on `x`
-also shows `Q x`, the run shows `Q x` of every `x`. -/
+its result by `next` and shows `Q` of its element, the run moves it by `next` over the list and
+shows `Q` of every element. -/
 theorem Spec.foldlM_facts {β γ δ : Type} {f : β → γ → CircuitM β} (μ : β → Env → δ)
     (next : Env → δ → γ → δ) (Q : γ → Env → Prop)
     (h : ∀ acc x, Spec (f acc x) fun r env => μ r env = next env (μ acc env) x ∧ Q x env) :
@@ -145,6 +133,15 @@ theorem Spec.foldlM_facts {β γ δ : Type} {f : β → γ → CircuitM β} (μ 
           rcases List.mem_cons.mp hy with rfl | hy
           · exact hacc.2
           · exact hr.2 y hy⟩
+
+/-- `Spec.foldlM_facts` with no facts: the run moves the meaning `μ` by `next` over the list. -/
+theorem Spec.foldlM {β γ δ : Type} {f : β → γ → CircuitM β} (μ : β → Env → δ)
+    (next : Env → δ → γ → δ)
+    (h : ∀ acc x, Spec (f acc x) fun r env => μ r env = next env (μ acc env) x)
+    (xs : List γ) (init : β) :
+    Spec (xs.foldlM f init) fun r env => μ r env = xs.foldl (next env) (μ init env) :=
+  (Spec.foldlM_facts μ next (fun _ _ => True)
+    (fun acc x => (h acc x).mono fun _ _ hr => ⟨hr, trivial⟩) xs init).mono fun _ _ hr => hr.1
 
 /-- A vector of results, each with its specification. -/
 theorem Spec.ofFnM {α : Type} :
