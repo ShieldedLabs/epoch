@@ -20,7 +20,10 @@ The proof composes the program's specification from those of its operations and 
 namespace Examples.MerklePath
 
 open R1CS (ChipSystem PublicInput)
-open Arithmetization Gadgets.Blake3 Transaction
+open Arithmetization hiding Value Values CircuitM callTyped composite privateInput privateInputs
+  wordOf wordsOf wordOf_constant eval_constant eval_whole wordsOf_of_inputs wordOf_of_input
+  bit_of_input wordsOf_outputs InputsAre callTyped_spec composite_spec inputsAre_of_flatten
+open Arithmetization.Log Gadgets.Blake3 Transaction
 
 theorem testBit_posOf : ∀ (bs : List Bool) (l : Nat) (h : l < bs.length),
     (posOf bs).testBit l = bs[l] := by
@@ -36,76 +39,39 @@ theorem testBit_posOf : ∀ (bs : List Bool) (l : Nat) (h : l < bs.length),
         cases b <;> simp [posOf] <;> omega]
       exact ih l (by simpa using h)
 
-theorem wordsOf_nodeKey (F : CircuitBuilder) (e : Assignment) (l : Nat) :
-    wordsOf F e (nodeKey l) = Blake3.keyWords (domainKey (nodeDomain l)) := by
+theorem wordsOf_nodeKey (env : Env) (l : Nat) :
+    wordsOf env (nodeKey l) = Blake3.keyWords (domainKey (nodeDomain l)) := by
   apply Vector.ext; intro k hk
   simp [wordsOf, nodeKey, wordOf_constant]
 
 /-! ## The program -/
 
-/-- One layer's private inputs keep the frame. -/
-theorem layerInputs_spec (P : Array Nat) :
-    CircuitSpec (Frame P) layerInputs (fun _ _ t => Frame P t)
-      (fun _ _ _ => True) := by
-  refine Logic.Spec.intro fun s wf hF => ?_
-  unfold layerInputs
-  refine Logic.step (privateInputs_spec P 32 8) wf hF fun _ t wf _ ⟨hF, _⟩ => ?_
-  refine Logic.step (privateInputs_spec P 1 1) wf hF fun _ t wf _ ⟨hF, _⟩ => ?_
-  exact Logic.done wf hF fun _ _ _ _ _ _ => trivial
-
-/-- **What the program builds.** From a circuit whose public values have widths `P`, the program
-adds the root's 8 public values, of 32 bits, and in
-every circuit it grows into, their bytes are the Merkle root of the leaf's bytes with the
-path's, at any position whose bits are the path's. -/
-theorem program_builds (n : Nat) (P : Array Nat) :
-    CircuitSpec (Frame P) (program n)
-      (fun _ h t => Frame (P ++ Array.replicate 8 32) t ∧
-        ∀ k : Fin 8, h.root[k].id = P.size + k)
-      (fun h F e => ∀ pos : Nat,
-        (∀ l (hl : l < n), pos.testBit l = F.eval e h.path[l].2.expr 0) →
-        Blake3.digest (publicWordsOf e h.root) =
-          merkleRoot (Blake3.digest (wordsOf F e h.leaf)) pos
-            (h.path.toList.map fun layer => Blake3.digest (wordsOf F e layer.1))) := by
+/-- **What the program builds.** In every environment its log holds in, the root's bytes are the
+Merkle root of the leaf's bytes with the path's, at any position whose bits are the path's. -/
+theorem program_builds (n : Nat) :
+    Spec (program n) fun h env => ∀ pos : Nat,
+      (∀ l (hl : l < n), pos.testBit l = h.path[l].2.term.eval env 0) →
+      Blake3.digest (wordsOf env h.root) =
+        merkleRoot (Blake3.digest (wordsOf env h.leaf)) pos
+          (h.path.toList.map fun layer => Blake3.digest (wordsOf env layer.1)) := by
   unfold program
-  refine composite_spec (fun _ _ _ _ h => h) (Logic.Spec.intro fun s wf hF => ?_)
-  refine Logic.step (privateInputs_spec P 32 8) wf hF fun leaf t wf _ ⟨hF, _⟩ => ?_
-  refine Logic.step (Logic.ofFnM (fun _ => Frame P) fun _ => layerInputs_spec P) wf hF
-    fun path t wf _ hF => ?_
-  refine Logic.step (merkleRoot_spec P _ leaf path) wf hF
-    fun root t wf _ hF => ?_
-  refine Logic.step (publicOutput_spec P (by decide) root) wf hF
-    fun ids t wf _ hR => ?_
-  refine Logic.done wf ⟨hR.1, hR.2.1⟩ ?_
-  intro_facts F e _ _ _ _ hroot hpub pos hpos
-  rw [hpub, hroot pos fun l hl => ⟨by simp [wordsOf_nodeKey], hpos l hl⟩]
-
-/-- The empty circuit is well formed. -/
-theorem empty_wf : ({} : CircuitBuilder).WF := fun _ h => absurd h (by simp)
+  exact Spec.seq (Spec.true _) fun leaf => Spec.seq (Spec.true _) fun path =>
+    Spec.seq (merkleRoot_spec _ leaf path) fun root => Spec.pure fun env hroot _ _ pos hpos =>
+      hroot pos fun l hl => ⟨by simp [wordsOf_nodeKey], hpos l hl⟩
 
 /-! ## Soundness -/
 
-/-- The program's facts, in the circuit it builds. -/
-theorem program_spec (n : Nat) :
-    (∀ k : Fin 8, (handles n).root[k].id = k) ∧
-      (built n).publicWidths = Array.replicate 8 32 ∧
-      ∀ e, (built n).Holds e → ∀ pos : Nat,
-        (∀ l (hl : l < n),
-          pos.testBit l = (built n).eval e (handles n).path[l].2.expr 0) →
-        Blake3.digest (publicWordsOf e (handles n).root) =
-          merkleRoot (Blake3.digest (wordsOf (built n) e (handles n).leaf)) pos
-            ((handles n).path.toList.map fun layer =>
-              Blake3.digest (wordsOf (built n) e layer.1)) := by
-  obtain ⟨-, -, ⟨hF, hroot⟩, sem⟩ := program_builds n #[] {} empty_wf rfl
-  rw [← handles_eq] at hroot sem
-  rw [← built_eq] at hF sem
-  refine ⟨fun k => by simpa using hroot k, by simpa [Frame] using hF,
-    fun e hH pos hpos => sem (built n) e (CircuitBuilder.Grows.refl _) hH pos hpos⟩
+/-- The public values are the root's 8 words, of 32 bits. -/
+theorem publics_widths {n : Nat} (h : Handles n) :
+    (publics h).map (·.width) = List.replicate 8 32 :=
+  List.ext_getElem (by simp [publics]) fun i _ _ => by
+    rw [List.getElem_replicate]; simp [publics, Log.Value.width_eq]
 
 theorem publicWords_eq (n : Nat) {C : ChipSystem} (hC : (circuit n).lower = some C) :
     C.publicWords = 8 :=
   (Circuit.lower_publicWords _ hC).trans (by
-    show (built n).publicWidths.size = 8
-    simp [(program_spec n).2.1])
+    show (assembled (program n) publics).1.publicWidths.size = 8
+    simp [assembled_publicWidths hC, publics_widths])
 
 /-- **Soundness of the Merkle path, at every depth.** For every chip system `C` the circuit
 lowers to, every witness that satisfies `C` on the public input of `root` decodes to a leaf,
@@ -114,27 +80,35 @@ theorem sound (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C) :
     (reduction n C).Sound (Relation n) := by
   intro root (W : R1CS.Witness C.wordLog) hsat
   refine ⟨extract n C (encodePublic C root) W, rfl, ?_⟩
-  obtain ⟨hchips, hcopies, -⟩ := Circuit.lower_sound _ hC (encodePublic C root) W hsat
+  obtain ⟨hlog, hpubs⟩ := assemble_sound (program n) publics hC (encodePublic C root) W hsat
   have hpw := publicWords_eq n hC
-  -- The assignment the witness gives.
-  let e : Assignment := ⟨vectorBits (circuit n) C W, publicBits C (encodePublic C root)⟩
-  have hfold := (program_spec n).2.2 e ⟨hchips, hcopies⟩
+  -- The environment the witness gives.
+  let env := assembledVal (program n) publics
+    ⟨vectorBits (circuit n) C W, publicBits C (encodePublic C root)⟩
+  rw [← handles_eq] at hpubs
+  have hfold := program_builds n {} env hlog
     (posOf (extract n C (encodePublic C root) W).bits.toList) fun l hl => by
       rw [testBit_posOf _ _ (by simpa using hl)]
-      simp [extract, e]
+      simp [extract, env, handles_eq]
+  rw [← handles_eq] at hfold
   -- The extracted leaf and siblings are the bytes of the handles' words.
   have hsib : (extract n C (encodePublic C root) W).sib.toList =
-      (handles n).path.toList.map fun layer => Blake3.digest (wordsOf (built n) e layer.1) :=
-    List.ext_getElem (by simp) fun l _ _ => by simp [extract, wordsOf, e]
-  -- The root's public words are the root's words.
-  have hpub : publicWordsOf e (handles n).root = Blake3.keyWords root := by
+      (handles n).path.toList.map fun layer => Blake3.digest (wordsOf env layer.1) :=
+    List.ext_getElem (by simp) fun l _ _ => by simp [extract, wordsOf, env]
+  -- The root's words are the root's public words.
+  have hpub : wordsOf env (handles n).root = Blake3.keyWords root := by
     apply Vector.ext; intro k hk
-    have hid : (handles n).root[k].id = k := by simpa using (program_spec n).1 ⟨k, hk⟩
+    have := hpubs k (by simp [publics, hk])
+    have he : (publics (handles n))[k]'(by simp [publics, hk]) = (handles n).root[k].term := by
+      simp [publics]
+    rw [he, (handles n).root[k].width_eq] at this
+    simp only [wordsOf, wordOf, Vector.getElem_ofFn]
+    refine this.symm.trans ?_
     apply BitVec.eq_of_getLsbD_eq; intro row hrow
-    simp [e, hid, publicBits, hpw, hk, encodePublic, encodeWords, hrow, show row < 64 by omega]
+    simp [publicBits, hpw, hk, encodePublic, encodeWords, hrow, show row < 64 by omega]
   show merkleRoot (extract n C (encodePublic C root) W).leaf _ _ = root
   rw [hsib, show (extract n C (encodePublic C root) W).leaf =
-      Blake3.digest (wordsOf (built n) e (handles n).leaf) from rfl, ← hfold, hpub,
+      Blake3.digest (wordsOf env (handles n).leaf) from rfl, ← hfold, hpub,
     Blake3.digest_keyWords]
 
 /-- **A root has one public input.** Every public input on which a chip system the circuit
@@ -144,7 +118,8 @@ theorem encodePublic_rootOf (n : Nat) (C : ChipSystem) (hC : (circuit n).lower =
     encodePublic C (rootOf C pub) = pub := by
   rw [encodePublic, rootOf, Blake3.keyWords_digest]
   exact Circuit.encodeWords_decodeWords _ hC
-    (by show (built n).publicWidths.toList = _; simp [(program_spec n).2.1]) pub W hsat
+    (by show (assembled (program n) publics).1.publicWidths.toList = _
+        simp [assembled_publicWidths hC, publics_widths]) pub W hsat
 
 /-- The statement's note commitment tree has depth 32. -/
 theorem sound_depth32 (C : ChipSystem) (hC : (circuit 32).lower = some C) :

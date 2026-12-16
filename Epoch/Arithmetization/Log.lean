@@ -1,0 +1,223 @@
+import Epoch.Arithmetization.Circuit
+
+/-!
+# Circuit programs as logs
+
+A circuit program writes a log: each private input it takes, each chip it calls, and each
+composite chip it runs, as a tree. Its values are terms over variables, each a committed vector
+of a call or a private input, so what a value means does not depend on what the program does
+after it: an environment, which gives each variable its bits, gives each value its bits, and the
+log means that every entry holds in it.
+
+Where calls and private inputs live is lowering's business: `assemble` replays the log through
+the circuit builder, which places each call in its chip's region and each private input in the
+first call input that takes it whole, and publishes the values the program returns as public.
+-/
+
+namespace Arithmetization.Log
+
+/-- A variable: committed vector `id` of call `call`, or private input `id`. -/
+inductive Var where
+  | call (call id : Nat)
+  | privateInput (id : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A value of up to 64 bits: the XOR of its placements of variables, and its constant. -/
+structure Term where
+  width    : Nat
+  terms    : List (Placement Var)
+  constant : Nat
+  deriving DecidableEq, Repr, Inhabited
+
+/-- All `width` bits of variable `v`. -/
+def Term.whole (width : Nat) (v : Var) : Term := ⟨width, [Placement.whole v width], 0⟩
+
+/-- A value of `w` bits. -/
+structure Value (w : Nat) where
+  term     : Term
+  width_eq : term.width = w
+
+/-- The constant `value`, reduced to `w` bits. -/
+def Value.constant (w value : Nat) : Value w := ⟨⟨w, [], value % 2 ^ w⟩, rfl⟩
+
+/-- All `w` bits of variable `v`. -/
+def Value.whole (w : Nat) (v : Var) : Value w := ⟨.whole w v, rfl⟩
+
+instance (w : Nat) : Inhabited (Value w) := ⟨Value.constant w 0⟩
+
+/-- Values for segments: for each, one value of its width per committed vector. -/
+def Values : List Segment → Type
+  | [] => Unit
+  | g :: gs => Vector (Value g.width) g.count × Values gs
+
+/-- The values' terms, in order. -/
+def Values.terms : {segments : List Segment} → Values segments → List Term
+  | [], () => []
+  | _ :: _, (xs, rest) => xs.toList.map (·.term) ++ rest.terms
+
+/-- The vectors of segments in call `call`, as values. -/
+def Values.of : (segments : List Segment) → (call : Nat) → Values segments
+  | [], _ => ()
+  | g :: gs, call =>
+    (Vector.ofFn fun k => Value.whole g.width (.call call g.ids[k]), Values.of gs call)
+
+/-- An environment: the bits of each variable. -/
+abbrev Env := Var → Bits
+
+/-- The bits of term `t` in environment `env`. -/
+def Term.eval (env : Env) (t : Term) : Bits :=
+  fun row => termsAt env t.terms row ^^ t.constant.testBit row
+
+/-- An entry of a log. -/
+inductive Entry where
+  /-- Private input `id`, of `width` bits. -/
+  | privateInput (id width : Nat)
+  /-- Call `call`, of chip `chip`, with `inputs`. -/
+  | call (chip : TypedChip) (call : Nat) (inputs : Values chip.interface.inputs)
+  /-- A run of composite chip `name`, which wrote `entries`. -/
+  | composite (name : String) (entries : List Entry)
+
+/-- How many calls and private inputs a program has made. -/
+structure Counters where
+  calls         : Nat := 0
+  privateInputs : Nat := 0
+
+/-- A circuit program: from the counters, its result, the counters after it, and its log. -/
+def CircuitM (α : Type) : Type := Counters → α × Counters × List Entry
+
+instance : Monad CircuitM where
+  pure a := fun c => (a, c, [])
+  bind m f := fun c =>
+    let r := m c
+    let q := f r.1 r.2.1
+    (q.1, q.2.1, r.2.2 ++ q.2.2)
+
+/-- A private input of `w` bits. -/
+def privateInput (w : Nat) : CircuitM (Value w) := fun c =>
+  (Value.whole w (.privateInput c.privateInputs), { c with privateInputs := c.privateInputs + 1 },
+    [.privateInput c.privateInputs w])
+
+/-- `n` private inputs of `w` bits. -/
+def privateInputs (n w : Nat) : CircuitM (Vector (Value w) n) :=
+  Vector.ofFnM fun _ => privateInput w
+
+/-- A call of chip `T` with `inputs`. Returns its outputs. -/
+def callTyped (T : TypedChip) (inputs : Values T.interface.inputs) :
+    CircuitM (Values T.interface.outputs) := fun c =>
+  (Values.of T.interface.outputs c.calls, { c with calls := c.calls + 1 },
+    [.call T c.calls inputs])
+
+/-- Runs `body` as composite chip `name`. -/
+def composite {α : Type} (name : String) (body : CircuitM α) : CircuitM α := fun c =>
+  let r := body c
+  (r.1, r.2.1, [.composite name r.2.2])
+
+/-! ## Assembling a circuit -/
+
+/-- `t`, with each variable read through `f`. -/
+def Term.rename (f : Var → Origin) (t : Term) : LinearExpression :=
+  ⟨t.width, t.terms.map fun p => { p with source := f p.source }, t.constant⟩
+
+/-- Where each call so far lives: its region and invocation. -/
+abbrev Homes := Array (Nat × Nat)
+
+/-- A variable as an origin of the circuit builder, with calls placed as `homes` says. -/
+def Homes.origin (homes : Homes) : Var → Origin
+  | Var.call k id =>
+    let home := homes.getD k (0, 0)
+    .invocation ⟨home.1, home.2, id⟩
+  | Var.privateInput id => .privateInput id
+
+/-- `t` reads only calls before `calls` and private inputs before `privateInputs`. -/
+def Term.Reads (calls privateInputs : Nat) (t : Term) : Bool :=
+  t.terms.all fun p => match p.source with
+    | Var.call k _ => k < calls
+    | Var.privateInput id => id < privateInputs
+
+mutual
+/-- The counters after `e`, from `c`, if it numbers its calls and private inputs as they come
+and reads only those before it. -/
+def Entry.numbered (c : Counters) : Entry → Option Counters
+  | .privateInput id _ =>
+    if id = c.privateInputs then some { c with privateInputs := id + 1 } else none
+  | .call _ k inputs =>
+    if k = c.calls ∧ inputs.terms.all (·.Reads c.calls c.privateInputs) then
+      some { c with calls := k + 1 }
+    else none
+  | .composite _ entries => Entry.numberedAll c entries
+
+/-- `Entry.numbered`, over a list. -/
+def Entry.numberedAll (c : Counters) : List Entry → Option Counters
+  | [] => some c
+  | e :: es => (e.numbered c).bind fun c' => Entry.numberedAll c' es
+end
+
+/-- The call of `T`, with `inputs`, placed in its region. Returns its region and invocation. -/
+def replayCall (T : TypedChip) (inputs : List LinearExpression) : Arithmetization.CircuitM
+    (Nat × Nat) := do
+  let region ← regionOf T
+  let invocation := ((← get).regions.getD region default).invocations
+  let _ ← Internal.callRegion region inputs
+  return (region, invocation)
+
+mutual
+/-- `e`'s calls and private inputs, made in the circuit builder, after calls placed as `homes`
+says. Returns where every call so far lives. -/
+def Entry.replay (homes : Homes) : Entry → Arithmetization.CircuitM Homes
+  | .privateInput _ width => do
+    let _ ← Arithmetization.privateInput width
+    pure homes
+  | .call T _ inputs => do
+    let home ← replayCall T (inputs.terms.map (·.rename homes.origin))
+    pure (homes.push home)
+  | .composite name entries => Arithmetization.composite name (Entry.replayAll homes entries)
+
+/-- `Entry.replay`, over a list. -/
+def Entry.replayAll (homes : Homes) : List Entry → Arithmetization.CircuitM Homes
+  | [] => pure homes
+  | e :: es => e.replay homes >>= fun homes => Entry.replayAll homes es
+end
+
+/-- Makes each of `publics` public, in order, with calls placed as `homes` says. -/
+def publishAll (homes : Homes) : List Term → Arithmetization.CircuitM Unit
+  | [] => pure ()
+  | t :: ts => do
+    let _ ← publishOne (⟨t.rename homes.origin, rfl⟩ : Arithmetization.Value t.width)
+    publishAll homes ts
+
+/-- The log replayed, then the public values made public, as the circuit's root composite chip.
+Returns where each call lives. -/
+def replayProgram (log : List Entry) (publics : List Term) : Arithmetization.CircuitM Homes :=
+  Arithmetization.composite "circuit" <|
+    Entry.replayAll #[] log >>= fun homes => publishAll homes publics >>= fun _ => pure homes
+
+/-- The circuit builder's circuit for program `program`, whose public values are `publics` of
+its result, in order, and where each call lives. -/
+def assembled {α : Type} (program : CircuitM α) (publics : α → List Term) :
+    CircuitBuilder × Homes :=
+  let r := program {}
+  let q := (replayProgram r.2.2 (publics r.1)).run {}
+  (q.2, q.1)
+
+/-- What is wrong with program `program`'s log, beside what the circuit finds: a call or
+private input out of order, a value read before it is made, and a public value wider than 64
+bits or read before it is made. -/
+def logErrors {α : Type} (program : CircuitM α) (publics : α → List Term) : List String :=
+  let r := program {}
+  match Entry.numberedAll {} r.2.2 with
+  | none => ["the log numbers a call or private input out of order, or reads one before it"]
+  | some c =>
+    if (publics r.1).all fun t => t.width ≤ 64 && t.Reads c.calls c.privateInputs then []
+    else ["a public value is wider than 64 bits, or reads what does not exist"]
+
+/-- The circuit of program `program`, whose public values are `publics` of its result. -/
+def assemble {α : Type} (program : CircuitM α) (publics : α → List Term) : Circuit :=
+  let c := (assembled program publics).1.finish
+  { c with errors := logErrors program publics ++ c.errors }
+
+/-- The bits of each variable, in the circuit `program` assembles, under assignment `e`. -/
+def assembledVal {α : Type} (program : CircuitM α) (publics : α → List Term) (e : Assignment) :
+    Var → Bits :=
+  fun v => (assembled program publics).1.val e ((assembled program publics).2.origin v)
+
+end Arithmetization.Log

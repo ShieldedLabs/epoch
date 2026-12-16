@@ -764,6 +764,7 @@ chip constraints hold and whose inputs equal the values passed, in every circuit
 into. -/
 theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
     (inputs : List LinearExpression) (hpre : ∀ s, pre s → s.HasRegion region chip)
+    (inv : Nat) (hinv : ∀ s, pre s → (s.regions[region]!).invocations = inv)
     (hlen : inputs.length = chip.inputs.length)
     (hw : ∀ k (h₁ : k < chip.inputs.length) (h₂ : k < inputs.length),
       inputs[k].width = chip.committedWidth chip.inputs[k].id) :
@@ -772,7 +773,7 @@ theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
         t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size ∧
         outs = chip.outputs.map (fun o => LinearExpression.whole (chip.committedWidth o.id)
           (.invocation ⟨region, (s.regions[region]!).invocations, o.id⟩)))
-      (fun outs F e => ∃ inv,
+      (fun outs F e =>
         outs = chip.outputs.map (fun o =>
           LinearExpression.whole (chip.committedWidth o.id) (.invocation ⟨region, inv, o.id⟩)) ∧
         chip.Holds (fun id => e.vec ⟨region, inv, id⟩) ∧
@@ -781,10 +782,11 @@ theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
           e.vec ⟨region, inv, chip.inputs[k].id⟩ row = F.eval e inputs[k] row) := by
   intro s hs hp
   obtain ⟨hr, hchip⟩ := hpre s hp
+  have hinv' := hinv s hp
   rw [run_callRegion]
   dsimp only
-  generalize hR0 : s.regions[region]! = R0 at hchip ⊢
-  subst hchip
+  generalize hR0 : s.regions[region]! = R0 at hchip hinv' ⊢
+  subst hchip hinv'
   have hwidths : inputs.map (·.width) = R0.chip.inputs.map (R0.chip.committedWidth ·.id) :=
     List.ext_getElem (by simp [hlen]) fun k h₁ h₂ => by
       simpa using hw k (by simpa using h₂) (by simpa using h₁)
@@ -830,7 +832,7 @@ theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
   case sem =>
     rintro F e hG hH
     change F.Holds e at hH
-    refine ⟨R0.invocations, rfl, ?_, ?_⟩
+    refine ⟨rfl, ?_, ?_⟩
     · -- The chip's constraints hold on the new invocation.
       have hrF : region < F.regions.size := Nat.lt_of_lt_of_le (by rw [hsize]; exact hr) hG.regions
       obtain ⟨hc, hi, -⟩ := hG.region region (by rw [hsize]; exact hr)
@@ -965,21 +967,20 @@ theorem callRegionTyped_spec (pre : CircuitBuilder → Prop) (region : Nat) (chi
     exact this
   have hflat : chip.inputs.length = (Segment.flatten I.inputs).length := by
     simpa using congrArg List.length hI.1
-  have hcall := call_spec pre region chip inputs.exprs hpre hlen fun k h₁ h₂ => by
+  refine Logic.Spec.intro fun s wf hp => ?_
+  have hcall := call_spec (· = s) region chip inputs.exprs (fun _ h => h ▸ hpre s hp)
+    (s.regions[region]!).invocations (fun _ h => by rw [h]) hlen fun k h₁ h₂ => by
     have := congrArg (·[k]?) hwidths
     simp only [List.getElem?_map, List.getElem?_eq_getElem h₂, List.getElem?_eq_getElem h₁,
       Option.map_some, Option.some.injEq] at this
     exact this
-  refine Logic.Spec.intro fun s wf hp => ?_
   show circuitLogic.Post s _ [] _ ((Internal.callRegion region inputs.exprs >>= fun _ =>
       pure (Values.of I.outputs region (s.regions[region]!).invocations)).run s)
-  refine Logic.step hcall wf hp fun outs t wf _ ⟨hP, hS, hR, houts⟩ => ?_
-  refine Logic.done wf ⟨hP, hS, hR⟩ fun F e _ _ ⟨inv, houts', hholds, hinputs⟩ => ?_
-  refine ⟨inv, values_of_eq ?_, hholds, inputsAre_of_flatten F e region inv inputs
+  refine Logic.step hcall wf rfl fun outs t wf _ ⟨hP, hS, hR, houts⟩ => ?_
+  refine Logic.done wf ⟨hP, hS, hR⟩ fun F e _ _ ⟨houts', hholds, hinputs⟩ => ?_
+  generalize (s.regions[region]!).invocations = inv at houts' hholds hinputs
+  refine ⟨inv, rfl, hholds, inputsAre_of_flatten F e region inv inputs
     (forall₂_of_getElem (by omega) fun k h₁ h₂ => ?_)⟩
-  · have := houts.symm.trans houts'
-    simp only [← hI.2, List.map_map]
-    exact this
   · have hk : k < chip.inputs.length := by omega
     have hentry : (Segment.flatten I.inputs)[k] =
         (chip.inputs[k].id, chip.committedWidth chip.inputs[k].id) := by

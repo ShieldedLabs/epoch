@@ -1,0 +1,526 @@
+import Epoch.Arithmetization.Log
+import Epoch.Proofs.Arithmetization.Circuit
+import Epoch.Proofs.Arithmetization.Lowering
+
+/-!
+# What a log means
+
+An environment gives each variable its bits; a value's bits are its term's, and a log means that
+each entry holds: a call's chip constraints hold on its vectors and its input vectors equal the
+values passed. A program's specification says what its result means in every environment its
+log holds in (`Spec`), so specifications compose by appending logs (`Spec.seq`), with no state.
+-/
+
+namespace Arithmetization.Log
+
+/-! ## The monad -/
+
+@[simp] theorem run_pure {α : Type} (a : α) (c : Counters) :
+    (pure a : CircuitM α) c = (a, c, []) := rfl
+
+@[simp] theorem run_bind {α β : Type} (m : CircuitM α) (f : α → CircuitM β) (c : Counters) :
+    (m >>= f) c =
+      ((f (m c).1 (m c).2.1).1, (f (m c).1 (m c).2.1).2.1, (m c).2.2 ++ (f (m c).1 (m c).2.1).2.2) :=
+  rfl
+
+instance : LawfulMonad CircuitM := LawfulMonad.mk'
+  (id_map := fun x => by
+    funext c; show ((x c).1, (x c).2.1, (x c).2.2 ++ []) = x c; simp)
+  (pure_bind := fun a f => by
+    funext c; show ((f a c).1, (f a c).2.1, [] ++ (f a c).2.2) = f a c; simp)
+  (bind_assoc := fun x f g => by
+    funext c; simp only [run_bind, List.append_assoc])
+
+/-! ## Meaning -/
+
+/-- The input vectors of call `k` equal the values passed for `segments`, below their
+widths. -/
+def InputsAre (env : Env) (k : Nat) : (segments : List Segment) → Values segments → Prop
+  | [], () => True
+  | g :: _, (xs, rest) =>
+    (∀ i : Fin g.count, ∀ row < g.width, env (.call k g.ids[i]) row = xs[i].term.eval env row) ∧
+      InputsAre env k _ rest
+
+mutual
+/-- Entry `e` holds in `env`. -/
+def Entry.Holds (env : Env) : Entry → Prop
+  | .privateInput .. => True
+  | .call T k inputs =>
+    T.chip.Holds (fun id => env (.call k id)) ∧ InputsAre env k T.interface.inputs inputs
+  | .composite _ entries => Entry.HoldsAll env entries
+
+/-- Every entry of `entries` holds in `env`. -/
+def Entry.HoldsAll (env : Env) : List Entry → Prop
+  | [] => True
+  | e :: es => e.Holds env ∧ Entry.HoldsAll env es
+end
+
+@[simp] theorem holdsAll_nil (env : Env) : Entry.HoldsAll env [] = True := by
+  simp [Entry.HoldsAll]
+
+theorem holdsAll_append (env : Env) :
+    ∀ (l₁ l₂ : List Entry), Entry.HoldsAll env (l₁ ++ l₂) ↔
+      Entry.HoldsAll env l₁ ∧ Entry.HoldsAll env l₂
+  | [], _ => by simp
+  | e :: es, l₂ => by
+    simp only [List.cons_append, Entry.HoldsAll, holdsAll_append env es l₂, and_assoc]
+
+/-- **A program's specification**: in every environment its log holds in, from any counters,
+`φ` holds of its result. -/
+def Spec {α : Type} (prog : CircuitM α) (φ : α → Env → Prop) : Prop :=
+  ∀ c env, Entry.HoldsAll env (prog c).2.2 → φ (prog c).1 env
+
+theorem Spec.pure {α : Type} {a : α} {φ : α → Env → Prop} (h : ∀ env, φ a env) :
+    Spec (Pure.pure a) φ :=
+  fun _ env _ => h env
+
+/-- **One step**: `m`, then `f` of its result, whose specification may assume `m`'s. -/
+theorem Spec.seq {α β : Type} {m : CircuitM α} {f : α → CircuitM β} {φ : α → Env → Prop}
+    {ψ : β → Env → Prop} (hm : Spec m φ) (hf : ∀ a, Spec (f a) fun b env => φ a env → ψ b env) :
+    Spec (m >>= f) ψ := by
+  intro c env h
+  rw [run_bind, holdsAll_append] at h
+  exact hf _ _ env h.2 (hm c env h.1)
+
+theorem Spec.mono {α : Type} {prog : CircuitM α} {φ ψ : α → Env → Prop} (h : Spec prog φ)
+    (himp : ∀ a env, φ a env → ψ a env) : Spec prog ψ :=
+  fun c env hl => himp _ env (h c env hl)
+
+/-- Any program says nothing, truly. -/
+theorem Spec.true {α : Type} (prog : CircuitM α) : Spec prog fun _ _ => True :=
+  fun _ _ _ => trivial
+
+/-- **A call of a chip.** Its outputs are a call's output vectors, on which the chip's
+constraints hold and whose input vectors equal the values passed. -/
+theorem callTyped_spec (T : TypedChip) (inputs : Values T.interface.inputs) :
+    Spec (callTyped T inputs) fun outs env => ∃ k, outs = Values.of T.interface.outputs k ∧
+      T.chip.Holds (fun id => env (.call k id)) ∧ InputsAre env k T.interface.inputs inputs :=
+  fun c _ h => ⟨c.calls, rfl, h.1.1, h.1.2⟩
+
+/-- **A composite chip**: its specification is its body's. -/
+theorem composite_spec {α : Type} {name : String} {body : CircuitM α} {φ : α → Env → Prop}
+    (h : Spec body φ) : Spec (composite name body) φ :=
+  fun c env hl => h c env hl.1
+
+/-- A program run over a list, from an initial result: if each step moves the meaning `μ` of
+its result by `next`, the run moves it by `next` over the list. -/
+theorem Spec.foldlM {β γ δ : Type} {f : β → γ → CircuitM β} (μ : β → Env → δ)
+    (next : Env → δ → γ → δ) (h : ∀ acc x, Spec (f acc x) fun r env => μ r env = next env (μ acc env) x) :
+    ∀ (xs : List γ) (init : β), Spec (xs.foldlM f init)
+      fun r env => μ r env = xs.foldl (next env) (μ init env)
+  | [], _ => Spec.pure fun _ => rfl
+  | x :: xs, init => by
+    rw [List.foldlM_cons]
+    exact Spec.seq (h init x) fun acc =>
+      (Spec.foldlM μ next h xs acc).mono fun _ _ hr hacc => by rw [hr, hacc, List.foldl_cons]
+
+/-- A vector of results, each with its specification. -/
+theorem Spec.ofFnM {α : Type} : ∀ {n : Nat} {f : Fin n → CircuitM α} {φ : Fin n → α → Env → Prop},
+    (∀ i, Spec (f i) (φ i)) → Spec (Vector.ofFnM f) fun r env => ∀ i, φ i r[i] env
+  | 0, _, _, _ => by rw [Vector.ofFnM_zero]; exact Spec.pure fun _ i => i.elim0
+  | n + 1, f, φ, h => by
+    rw [Vector.ofFnM_succ]
+    refine Spec.seq (Spec.ofFnM fun i => h i.castSucc) fun first =>
+      Spec.seq (h (Fin.last n)) fun last => Spec.pure fun env hlast hfirst i => ?_
+    refine Fin.lastCases ?_ (fun j => ?_) i
+    · simpa using hlast
+    · have := hfirst j
+      simp only [Fin.getElem_fin, Fin.val_castSucc] at this ⊢
+      rw [Vector.getElem_push_lt j.isLt]; exact this
+
+/-! ## Values as words -/
+
+/-- The `w`-bit word a value holds. -/
+abbrev wordOf {w : Nat} (env : Env) (v : Value w) : BitVec w := toWord w (v.term.eval env)
+
+/-- The words of a vector of values. -/
+abbrev wordsOf {w n : Nat} (env : Env) (v : Vector (Value w) n) : Vector (BitVec w) n :=
+  Vector.ofFn fun k => wordOf env v[k]
+
+theorem eval_constant (env : Env) (w n row : Nat) :
+    (Value.constant w n).term.eval env row = (decide (row < w) && n.testBit row) := by
+  simp [Term.eval, Value.constant, Nat.testBit_mod_two_pow]
+
+theorem wordOf_constant (env : Env) (w n : Nat) :
+    wordOf env (Value.constant w n) = BitVec.ofNat w n := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  rw [BitVec.getLsbD_ofNat]
+  simp [wordOf, eval_constant, hi]
+
+theorem eval_whole (env : Env) (w : Nat) (v : Var) {row : Nat} (h : row < w) :
+    (Value.whole w v).term.eval env row = env v row := by
+  simp [Term.eval, Value.whole, Term.whole, bitAt_whole, h]
+
+/-- Input vectors `ids k` equal to values `xs`: their words are the vectors'. -/
+theorem wordsOf_of_inputs {env : Env} {k w n : Nat} {ids : Fin n → Nat} {xs : Vector (Value w) n}
+    (h : ∀ i : Fin n, ∀ row < w, env (.call k (Vector.ofFn ids)[i]) row = xs[i].term.eval env row) :
+    wordsOf env xs = Vector.ofFn fun i => toWord w (env (.call k (ids i))) := by
+  apply Vector.ext; intro i hi
+  have := h ⟨i, hi⟩
+  simp only [Fin.getElem_fin, Vector.getElem_ofFn] at this
+  simp only [wordsOf, wordOf, Vector.getElem_ofFn]
+  exact toWord_congr fun j hj => (this j hj).symm
+
+/-- An input vector `id` equal to `w`-bit value `x`: its word is the vector's. -/
+theorem wordOf_of_input {env : Env} {k w id : Nat} {x : Value w}
+    (h : ∀ i : Fin 1, ∀ row < w, env (.call k #v[id][i]) row = #v[x][i].term.eval env row) :
+    wordOf env x = toWord w (env (.call k id)) :=
+  toWord_congr fun j hj => (h 0 j hj).symm
+
+/-- An input vector `id` equal to bit `x`: its bit is the vector's. -/
+theorem bit_of_input {env : Env} {k id : Nat} {x : Value 1}
+    (h : ∀ i : Fin 1, ∀ row < 1, env (.call k #v[id][i]) row = #v[x][i].term.eval env row) :
+    x.term.eval env 0 = env (.call k id) 0 :=
+  (h 0 0 (by decide)).symm
+
+/-- The words of output vectors `ids k` of a call, as values: the vectors'. -/
+theorem wordsOf_outputs (env : Env) (k w n : Nat) (ids : Fin n → Nat) :
+    wordsOf env (Vector.ofFn fun i : Fin n => Value.whole w (.call k (Vector.ofFn ids)[i])) =
+      Vector.ofFn fun i => toWord w (env (.call k (ids i))) := by
+  apply Vector.ext; intro i hi
+  simp only [wordsOf, wordOf, Vector.getElem_ofFn, Fin.getElem_fin]
+  exact toWord_congr fun j hj => by rw [eval_whole _ _ _ hj]
+
+/-! ## Assembling: the log holds in the circuit's witness
+
+`assemble` replays the log through the circuit builder. Its circuit's constraints holding make
+every entry hold, in the environment that reads each variable where the replay placed it
+(`assemble_sound`). This is proved once, for every program. -/
+
+/-- The bits of each variable in circuit `F` under assignment `a`, with calls placed as `H`
+says. -/
+def envOf (F : CircuitBuilder) (a : Assignment) (H : Homes) : Env := fun v => F.val a (H.origin v)
+
+theorem termsAt_rename {S T : Type} (val : T → Bits) (f : S → T) (ps : List (Placement S))
+    (row : Nat) :
+    termsAt val (ps.map fun p => { p with source := f p.source }) row =
+      termsAt (fun s => val (f s)) ps row := by
+  simp only [termsAt, List.map_map]; rfl
+
+theorem termsAt_congr {S : Type} {val val' : S → Bits} {ps : List (Placement S)}
+    (h : ∀ p ∈ ps, val p.source = val' p.source) (row : Nat) :
+    termsAt val ps row = termsAt val' ps row := by
+  simp only [termsAt]
+  congr 1
+  exact List.map_congr_left fun p hp => by simp only [Placement.bitAt, h p hp]
+
+theorem eval_rename (val : Origin → Bits) (f : Var → Origin) (t : Term) (row : Nat) :
+    (t.rename f).eval val row = t.eval (fun v => val (f v)) row := by
+  simp only [LinearExpression.eval, Term.rename, Term.eval, termsAt_rename]
+
+/-- Homes that extend `homes` place every call `homes` places as it does. -/
+theorem origin_of_prefix {homes H : Homes} (h : homes.toList <+: H.toList) {k id : Nat}
+    (hk : k < homes.size) : H.origin (.call k id) = homes.origin (.call k id) := by
+  have hx : homes.toList[k]? = some homes[k] := by simp [hk]
+  have := getElem?_of_prefix h hx
+  simp only [Array.getElem?_toList] at this
+  simp [Homes.origin, hk, Array.getElem?_eq_some_iff.mp this |>.1,
+    (Array.getElem?_eq_some_iff.mp this).2]
+
+/-- A term that reads only calls `homes` places means the same with homes that extend it. -/
+theorem eval_of_prefix (F : CircuitBuilder) (a : Assignment) {homes H : Homes}
+    (h : homes.toList <+: H.toList) {t : Term} {privates : Nat}
+    (hr : t.Reads homes.size privates = true) (row : Nat) :
+    (t.rename homes.origin).eval (F.val a) row = t.eval (envOf F a H) row := by
+  rw [eval_rename]
+  simp only [Term.eval]
+  congr 1
+  refine termsAt_congr (fun p hp => ?_) row
+  have := List.all_eq_true.mp hr p hp
+  simp only [envOf]
+  cases hs : p.source with
+  | call k id =>
+    rw [hs] at this
+    rw [origin_of_prefix h (by simpa using this)]
+  | privateInput id => rfl
+
+/-- Values for segments have the segments' widths, flattened. -/
+theorem widths_terms : ∀ {segments : List Segment} (inputs : Values segments),
+    inputs.terms.map (·.width) = (Segment.flatten segments).map Prod.snd
+  | [], () => rfl
+  | g :: _, (xs, rest) => by
+    have ih := widths_terms rest
+    simp only [Values.terms, Segment.flatten, List.flatMap_cons, List.map_append,
+      List.map_map] at ih ⊢
+    rw [ih]
+    congr 1
+    apply List.ext_getElem (by simp)
+    intro k _ _
+    simp [Value.width_eq]
+
+/-- Values related one by one to segments' vectors, flattened, are related segment by
+segment. -/
+theorem inputsAre_of_flatten (env : Env) (k : Nat) :
+    ∀ {segments : List Segment} (inputs : Values segments),
+      Forall₂ (fun (p : Nat × Nat) (t : Term) => ∀ row < p.2, env (.call k p.1) row = t.eval env row)
+        (Segment.flatten segments) inputs.terms → InputsAre env k segments inputs
+  | [], (), _ => trivial
+  | g :: _, (xs, rest), h => by
+    simp only [Segment.flatten, List.flatMap_cons, Values.terms] at h
+    obtain ⟨h₁, h₂⟩ := h.split (by simp)
+    refine ⟨fun i => ?_, inputsAre_of_flatten env k rest h₂⟩
+    have := h₁.getElem i (by simp) (by simp)
+    simpa using this
+
+theorem run_replayCall (T : TypedChip) (inputs : List LinearExpression) (s : CircuitBuilder) :
+    (replayCall T inputs).run s =
+      ((Internal.callRegion ((regionOf T).run s).1 inputs >>= fun _ =>
+        pure (((regionOf T).run s).1,
+          ((((regionOf T).run s).2.regions.getD ((regionOf T).run s).1 default).invocations))).run
+          ((regionOf T).run s).2) := rfl
+
+/-- A call placed in its chip's region: the chip's constraints hold on the invocation it returns,
+whose input vectors equal `inputs`. -/
+theorem replayCall_spec (pre : CircuitBuilder → Prop) (T : TypedChip)
+    (inputs : List LinearExpression) (hlen : inputs.length = T.chip.inputs.length)
+    (hw : ∀ k (h₁ : k < T.chip.inputs.length) (h₂ : k < inputs.length),
+      inputs[k].width = T.chip.committedWidth T.chip.inputs[k].id) :
+    CircuitSpec pre (replayCall T inputs)
+      (fun s _ t => t.publicWidths = s.publicWidths ∧
+        t.privateInputs.size = s.privateInputs.size)
+      (fun home F a => T.chip.Holds (fun id => a.vec ⟨home.1, home.2, id⟩) ∧
+        ∀ k (h₁ : k < T.chip.inputs.length) (h₂ : k < inputs.length), ∀ row < 64,
+          row < T.chip.committedWidth T.chip.inputs[k].id →
+          a.vec ⟨home.1, home.2, T.chip.inputs[k].id⟩ row = F.eval a inputs[k] row) := by
+  refine Logic.Spec.intro fun s wf hp => ?_
+  unfold replayCall
+  refine Logic.step (regionOf_spec pre T) wf hp fun region t wf _ ⟨hreg, hpi, hpw⟩ => ?_
+  have hget : t.regions.getD region default = t.regions[region]! := by
+    rw [getElem!_pos t.regions region hreg.1]; simp [Array.getD, hreg.1]
+  show circuitLogic.Post t _ _ _ ((Internal.callRegion region inputs >>= fun _ =>
+      pure (region, (t.regions.getD region default).invocations)).run t)
+  rw [hget]
+  refine Logic.step (call_spec (· = t) region T.chip inputs (fun _ h => h ▸ hreg)
+    (t.regions[region]!).invocations (fun _ h => by rw [h]) hlen hw) wf rfl
+    fun _ u wf _ ⟨hP, hS, _⟩ => ?_
+  exact Logic.done wf ⟨hP.trans hpw, by rw [hS, hpi]⟩
+    fun _ _ _ _ _ ⟨_, hholds, hinputs⟩ => ⟨hholds, hinputs⟩
+
+/-- A committed vector of a typed chip is at most 64 bits. -/
+theorem committedWidth_le (T : TypedChip) (id : Nat) : T.chip.committedWidth id ≤ 64 := by
+  unfold Chip.committedWidth
+  rcases Nat.lt_or_ge id T.chip.committedWidths.length with h | h
+  · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h, Option.getD_some]
+    exact of_decide_eq_true (List.all_eq_true.mp T.checks.2.2.1 _ (List.getElem_mem h))
+  · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none h]; simp
+
+mutual
+/-- **Replaying an entry.** From counters `c`, an entry numbered as it comes is made in the
+circuit builder so that, with every later placement of calls, it holds. -/
+theorem replay_spec : ∀ (entry : Entry) (homes : Homes) (c c' : Counters),
+    entry.numbered c = some c' →
+    CircuitSpec (fun s => c.calls = homes.size ∧ c.privateInputs = s.privateInputs.size)
+      (entry.replay homes)
+      (fun s homes' t => c'.calls = homes'.size ∧ c'.privateInputs = t.privateInputs.size ∧
+        homes.toList <+: homes'.toList ∧ t.publicWidths = s.publicWidths)
+      (fun homes' F a => ∀ H : Homes, homes'.toList <+: H.toList → entry.Holds (envOf F a H))
+  | .privateInput id w, homes, c, c', h => by
+    simp only [Entry.numbered] at h
+    split at h
+    case isFalse => cases h
+    case isTrue hid =>
+    cases h
+    refine Logic.Spec.intro fun s wf ⟨hc, hp⟩ => ?_
+    simp only [Entry.replay]
+    refine Logic.step (privateInput_spec s.publicWidths w) wf rfl
+      fun _ t wf _ ⟨hF, _, ht⟩ => ?_
+    exact Logic.done wf ⟨hc, by rw [ht, hid, hp], List.prefix_refl _, hF⟩
+      fun _ _ _ _ _ _ _ => trivial
+  | .call T k inputs, homes, c, c', h => by
+    simp only [Entry.numbered] at h
+    split at h
+    case isFalse => cases h
+    case isTrue hk =>
+    cases h
+    obtain ⟨hk, hreads⟩ := hk
+    refine Logic.Spec.intro fun s wf ⟨hc, hp⟩ => ?_
+    simp only [Entry.replay]
+    -- The widths passed are the chip's.
+    have hwidths : (inputs.terms.map (·.rename homes.origin)).map (·.width) =
+        T.chip.inputs.map fun n => T.chip.committedWidth n.id := by
+      rw [List.map_map]
+      show inputs.terms.map (·.width) = _
+      rw [widths_terms, ← T.checks.1.1, List.map_map]; rfl
+    have hlen : (inputs.terms.map (·.rename homes.origin)).length = T.chip.inputs.length := by
+      simpa using congrArg List.length hwidths
+    have hflat : T.chip.inputs.length = (Segment.flatten T.interface.inputs).length := by
+      simpa using congrArg List.length T.checks.1.1
+    refine Logic.step (replayCall_spec (· = s) T _ hlen fun i h₁ h₂ => by
+      have := congrArg (·[i]?) hwidths
+      simp only [List.getElem?_map, List.getElem?_eq_getElem h₂, List.getElem?_eq_getElem h₁,
+        Option.map_some, Option.some.injEq] at this
+      simpa using this) wf rfl fun home t wf _ ⟨hP, hS⟩ => ?_
+    refine Logic.done wf ⟨by simp [hk, hc], by rw [hS, hp], by simp, hP⟩
+      fun F a _ _ ⟨hholds, hinputs⟩ H hH => ?_
+    -- Call `k` lives where the replay placed it.
+    have hhome : ∀ id, envOf F a H (.call k id) = a.vec ⟨home.1, home.2, id⟩ := by
+      intro id
+      have hpush : (homes.push home).toList[homes.size]? = some home := by simp
+      have := getElem?_of_prefix hH hpush
+      simp only [Array.getElem?_toList] at this
+      simp only [envOf, Homes.origin, Array.getD_eq_getD_getElem?, hk, hc, this, Option.getD_some]
+      rfl
+    have hpre : homes.toList <+: H.toList :=
+      (List.prefix_append _ _).trans (by simpa using hH)
+    refine ⟨by simpa only [hhome] using hholds, inputsAre_of_flatten _ k inputs
+      (forall₂_of_getElem (by simpa [hflat] using hlen.symm) fun i h₁ h₂ => ?_)⟩
+    intro row hrow
+    have hi : i < T.chip.inputs.length := by omega
+    have hentry : (Segment.flatten T.interface.inputs)[i] =
+        (T.chip.inputs[i].id, T.chip.committedWidth T.chip.inputs[i].id) := by
+      simp only [← T.checks.1.1, List.getElem_map]
+    rw [hentry] at hrow ⊢
+    rw [hhome, hinputs i hi (by simpa using h₂) row (by
+      have := committedWidth_le T T.chip.inputs[i].id; omega) hrow]
+    simp only [List.getElem_map]
+    have hr := List.all_eq_true.mp hreads _ (List.getElem_mem (l := inputs.terms) (by simpa using h₂))
+    rw [hc] at hr
+    exact eval_of_prefix F a hpre hr row
+  | .composite name entries, homes, c, c', h => by
+    simp only [Entry.numbered] at h
+    simp only [Entry.replay]
+    exact Arithmetization.composite_spec (fun _ _ _ _ h => h) (replayAll_spec entries homes c c' h)
+
+/-- `replay_spec`, over a list. -/
+theorem replayAll_spec : ∀ (entries : List Entry) (homes : Homes) (c c' : Counters),
+    Entry.numberedAll c entries = some c' →
+    CircuitSpec (fun s => c.calls = homes.size ∧ c.privateInputs = s.privateInputs.size)
+      (Entry.replayAll homes entries)
+      (fun s homes' t => c'.calls = homes'.size ∧ c'.privateInputs = t.privateInputs.size ∧
+        homes.toList <+: homes'.toList ∧ t.publicWidths = s.publicWidths)
+      (fun homes' F a => ∀ H : Homes, homes'.toList <+: H.toList →
+        Entry.HoldsAll (envOf F a H) entries)
+  | [], homes, c, c', h => by
+    simp only [Entry.numberedAll, Option.some.injEq] at h
+    subst h
+    refine Logic.Spec.intro fun s wf ⟨hc, hp⟩ => ?_
+    exact Logic.done wf ⟨hc, hp, List.prefix_refl _, rfl⟩ fun _ _ _ _ _ _ => trivial
+  | entry :: entries, homes, c, c', h => by
+    simp only [Entry.numberedAll] at h
+    cases h₁ : entry.numbered c with
+    | none => rw [h₁] at h; cases h
+    | some c₁ =>
+    rw [h₁] at h
+    simp only [Option.bind_some] at h
+    refine Logic.Spec.intro fun s wf hp => ?_
+    simp only [Entry.replayAll]
+    refine Logic.step (replay_spec entry homes c c₁ h₁) wf hp
+      fun homes₁ t wf _ ⟨hc₁, hp₁, hpre₁, hpw₁⟩ => ?_
+    refine Logic.last (replayAll_spec entries homes₁ c₁ c' h) wf ⟨hc₁, hp₁⟩
+      fun homes' u wf _ ⟨hc', hp', hpre', hpw'⟩ => ⟨⟨hc', hp', hpre₁.trans hpre', hpw'.trans hpw₁⟩,
+        fun F a _ _ hfirst hrest H hH => ⟨hfirst H (hpre'.trans hH), hrest H hH⟩⟩
+end
+
+theorem append_cons_toArray (P : Array Nat) (w : Nat) (ws : List Nat) :
+    P.push w ++ ws.toArray = P ++ (w :: ws).toArray := by
+  apply Array.toList_inj.mp; simp
+
+/-- **Publishing.** Each term becomes the next public value, its word its value's. -/
+theorem publishAll_spec (homes : Homes) :
+    ∀ (ts : List Term) (P : Array Nat), (∀ t ∈ ts, t.width ≤ 64) →
+      CircuitSpec (Frame P) (publishAll homes ts)
+        (fun s _ t => Frame (P ++ (ts.map (·.width)).toArray) t ∧
+          t.privateInputs = s.privateInputs)
+        (fun _ F a => ∀ j (h : j < ts.length), toWord ts[j].width (a.pubBits (P.size + j)) =
+          toWord ts[j].width (F.eval a (ts[j].rename homes.origin)))
+  | [], P, _ => by
+    refine Logic.Spec.intro fun s wf hF => ?_
+    exact Logic.done wf ⟨by simpa using hF, rfl⟩ fun _ _ _ _ j h => absurd h (by simp)
+  | t :: ts, P, hw => by
+    refine Logic.Spec.intro fun s wf hF => ?_
+    simp only [publishAll]
+    refine Logic.step (publishOne_spec P (hw t (by simp)) ⟨t.rename homes.origin, rfl⟩) wf hF
+      fun p u wf _ ⟨hF, hid, hpi⟩ => ?_
+    refine Logic.last (publishAll_spec homes ts (P.push t.width)
+      fun t' h => hw t' (by simp [h])) wf hF fun _ v wf _ ⟨hF', hpi'⟩ =>
+        ⟨⟨by rw [List.map_cons, ← append_cons_toArray]; exact hF', hpi'.trans hpi⟩,
+          fun F a _ _ hfirst hrest j hj => ?_⟩
+    cases j with
+    | zero =>
+      have := hfirst
+      simp only [publicWordOf, hid] at this
+      simpa using this
+    | succ j =>
+      have := hrest j (by simpa using hj)
+      simpa [Nat.add_assoc, Nat.add_comm 1 j] using this
+
+theorem errors_of_lower {S : Circuit} {C : R1CS.ChipSystem} (h : S.lower = some C) :
+    S.errors = [] := by
+  unfold Circuit.lower at h
+  by_cases hfit : S.privatesHomed = true ∧ S.errors.isEmpty = true ∧
+      S.regions.all (·.chip.RowsFit) = true
+  · exact List.isEmpty_iff.mp hfit.2.1
+  · simp only [hfit, ↓reduceIte, reduceCtorEq] at h
+
+/-- A log whose circuit lowers is numbered as it comes, and its public values fit. -/
+theorem log_of_lower {α : Type} {program : CircuitM α} {publics : α → List Term}
+    {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C) :
+    ∃ c, Entry.numberedAll {} (program {}).2.2 = some c ∧
+      ∀ t ∈ publics (program {}).1, t.width ≤ 64 := by
+  have herr := errors_of_lower hC
+  simp only [assemble, List.append_eq_nil_iff] at herr
+  obtain ⟨hlog, -⟩ := herr
+  unfold logErrors at hlog
+  cases hnum : Entry.numberedAll {} (program {}).2.2 with
+  | none => simp [hnum] at hlog
+  | some c =>
+  simp only [hnum] at hlog
+  split at hlog
+  case isFalse => simp at hlog
+  case isTrue hpub =>
+  refine ⟨c, rfl, fun t ht => ?_⟩
+  have := List.all_eq_true.mp hpub t ht
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at this
+  exact this.1
+
+/-- **The replay, then the publishing**, from the empty circuit. -/
+theorem replayProgram_spec (log : List Entry) (ts : List Term) {c : Counters}
+    (hnum : Entry.numberedAll {} log = some c) (hw : ∀ t ∈ ts, t.width ≤ 64) :
+    CircuitSpec (· = {}) (replayProgram log ts)
+      (fun _ _ t => t.publicWidths = (ts.map (·.width)).toArray)
+      (fun homes F a => (∀ H : Homes, homes.toList <+: H.toList →
+          Entry.HoldsAll (envOf F a H) log) ∧
+        ∀ j (h : j < ts.length), toWord ts[j].width (a.pubBits j) =
+          toWord ts[j].width (F.eval a (ts[j].rename homes.origin))) := by
+  unfold replayProgram
+  refine Arithmetization.composite_spec (fun _ _ _ _ h => h) (Logic.Spec.intro fun s wf hs => ?_)
+  subst hs
+  refine Logic.step (replayAll_spec log #[] {} c hnum) wf ⟨rfl, rfl⟩
+    fun homes t wf _ ⟨_, _, _, hpw⟩ => ?_
+  refine Logic.step (publishAll_spec homes ts #[] hw) wf hpw fun _ u wf _ ⟨hF, _⟩ => ?_
+  exact Logic.done wf (by simpa [Frame] using hF) fun _ _ _ _ hlog hpubs =>
+    ⟨hlog, fun j h => by simpa using hpubs j h⟩
+
+/-- The public widths of an assembled circuit: its public values' widths. -/
+theorem assembled_publicWidths {α : Type} {program : CircuitM α} {publics : α → List Term}
+    {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C) :
+    (assembled program publics).1.publicWidths =
+      ((publics (program {}).1).map (·.width)).toArray := by
+  obtain ⟨c, hnum, hw⟩ := log_of_lower hC
+  exact (replayProgram_spec _ _ hnum hw {} (fun _ h => absurd h (by simp)) rfl).2.2.1
+
+/-- **Assembling is sound.** If the circuit a program assembles lowers to `C`, every witness
+that satisfies `C` gives an environment in which the program's log holds, and in which each
+public value's word is the public input's. -/
+theorem assemble_sound {α : Type} (program : CircuitM α) (publics : α → List Term)
+    {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
+    (pub : R1CS.PublicInput C.publicWords) (W : R1CS.Witness C.wordLog)
+    (hsat : C.Satisfies pub W) :
+    let env := assembledVal program publics
+      ⟨vectorBits (assemble program publics) C W, publicBits C pub⟩
+    Entry.HoldsAll env (program {}).2.2 ∧
+      ∀ j (h : j < (publics (program {}).1).length),
+        toWord (publics (program {}).1)[j].width (publicBits C pub j) =
+          toWord (publics (program {}).1)[j].width ((publics (program {}).1)[j].eval env) := by
+  intro env
+  obtain ⟨c, hnum, hw⟩ := log_of_lower hC
+  obtain ⟨hchips, hcopies, -⟩ := Circuit.lower_sound _ hC pub W hsat
+  let a : Assignment := ⟨vectorBits (assemble program publics) C W, publicBits C pub⟩
+  obtain ⟨-, -, -, sem⟩ :=
+    replayProgram_spec _ _ hnum hw {} (fun _ h => absurd h (by simp)) rfl
+  obtain ⟨hl, hp⟩ := sem _ a (CircuitBuilder.Grows.refl _) ⟨hchips, hcopies⟩
+  refine ⟨hl _ (List.prefix_refl _), fun j h => ?_⟩
+  rw [show publicBits C pub j = a.pubBits j from rfl, hp j h]
+  exact toWord_congr fun i _ => eval_rename _ _ _ i
+
+end Arithmetization.Log

@@ -1,6 +1,6 @@
 import Epoch.Spec.Blake3
 import Epoch.Arithmetization.Builder
-import Epoch.Arithmetization.Circuit
+import Epoch.Arithmetization.Log
 
 /-!
 # BLAKE3 in circuits
@@ -19,7 +19,8 @@ wide bit is 1.
 
 namespace Gadgets.Blake3
 
-open Arithmetization Arithmetization.Builder
+open Arithmetization hiding Value Values CircuitM callTyped composite privateInput privateInputs
+open Arithmetization.Builder Arithmetization.Log
 
 /-- Swap words `i` and `j` of `words` if `mask`, a bit broadcast to 32 bits, is all ones:
 commit `t = mask ∧ (x ⊕ y)` and use `(x ⊕ t, y ⊕ t)`. -/
@@ -193,7 +194,7 @@ inductive Swap where
 
 /-- The wide and narrow swap bits of a call: the bit `swap` uses, and the other pinned to 0. -/
 def Swap.values (swap : Swap) : Value 1 × Value 1 :=
-  let zero := Value.constant 1 0
+  let zero := Log.Value.constant 1 0
   match swap with
   | .none => (zero, zero)
   | .wide bit => (bit, zero)
@@ -228,7 +229,7 @@ def blockFlags (index blocks : Nat) : Nat :=
 /-- Block `index` of a message held as words: its 16 words from `16 * index`, zero-padded. -/
 def blockValues (message : List (Value 32)) (index : Nat) : Vector (Value 32) 16 :=
   let words := (message.drop (index * 16)).take 16
-  Vector.ofFn fun i : Fin 16 => words.getD i.val (Value.constant 32 0)
+  Vector.ofFn fun i : Fin 16 => words.getD i.val (Log.Value.constant 32 0)
 
 /-- The length in bytes of block `index` of `blocks`, of a message of `length` bytes. -/
 def blockLength (length blocks index : Nat) : Nat :=
@@ -239,8 +240,8 @@ block. -/
 def hashBlock (message : List (Value 32)) (length blocks : Nat) (swap : Swap)
     (cv : Vector (Value 32) 8) (index : Nat) : CircuitM (Vector (Value 32) 8) :=
   compress cv (blockValues message index)
-    (Value.constant 32 (blockLength length blocks index))
-    (Value.constant 32 (blockFlags index blocks)) (if index = 0 then swap else .none)
+    (Log.Value.constant 32 (blockLength length blocks index))
+    (Log.Value.constant 32 (blockFlags index blocks)) (if index = 0 then swap else .none)
 
 /-- The keyed hash of a message of `length` bytes, at most one chunk, held as little-endian
 words, with `swap` applied to the first block: one call per block, each from the chaining value

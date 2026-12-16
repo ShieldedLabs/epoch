@@ -30,10 +30,10 @@ open Arithmetization R1CS Examples Transaction
 namespace Check
 
 /-- The private input `v` is, if it is one, whole. -/
-def privateId {w : Nat} (v : Value w) : Out Nat :=
-  match v.expr.asWholePrivate with
-  | some id => pure id
-  | none => throw "a handle is not a private input"
+def privateId {w : Nat} (v : Log.Value w) : Out Nat :=
+  match v.term.terms with
+  | [⟨.privateInput id, 0, 0, _⟩] => pure id
+  | _ => throw "a handle is not a private input"
 
 /-- Check the depth-`n` circuit on the test vector cut to depth `n`. -/
 def merklePath (n : Nat) : Out Unit := do
