@@ -39,8 +39,9 @@ def digestWords (digests : List (Vector (Value 32) 8)) : List Term :=
 /-- The digests the circuit's witness makes public, if it satisfies the lowered system. -/
 def gadgetDigests : Except String (List (Vector Byte 32)) := do
   let some C := (assemble hashes digestWords).lower | throw "the circuit does not lower"
-  let words := assembledWords hashes digestWords C fun _ _ => false
-  let publics := assembledPublicWords hashes digestWords C fun _ _ => false
+  let a := assembledAssignment hashes digestWords fun _ _ => false
+  let words := assembledWords hashes digestWords C a
+  let publics := assembledPublicWords C a
   let W : R1CS.Witness C.wordLog := fun i => words[i.val]!
   unless C.toSystem.check (Check.publicInput C publics) W do
     throw "the witness does not satisfy the system"

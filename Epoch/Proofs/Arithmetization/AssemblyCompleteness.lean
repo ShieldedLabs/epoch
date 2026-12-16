@@ -651,25 +651,69 @@ theorem assemble_complete {α : Type} (program : CircuitM α) (publics : α → 
         Option.getD_some] at hi
       simp [show ¬ (i < t.width) by omega]
 
+/-- A map from invocation vectors to the first of a list's elements that lives in each, built by
+inserting from the last: looking a vector up is finding its first element. -/
+theorem foldr_insert_find (home : Nat → Option InvocationVector) (v : InvocationVector) :
+    ∀ l : List Nat, (l.foldr (fun a (m : Std.HashMap (Nat × Nat × Nat) Nat) =>
+        (home a).elim m fun w => m.insert (w.region, w.invocation, w.committed) a) ∅)[
+          (v.region, v.invocation, v.committed)]? = l.find? (fun a => home a == some v)
+  | [] => by simp
+  | a :: l => by
+    rw [List.foldr_cons, List.find?_cons]
+    cases h : home a with
+    | none => simp [foldr_insert_find home v l]
+    | some w =>
+      simp only [Option.elim_some, Std.HashMap.getElem?_insert, foldr_insert_find home v l]
+      by_cases hw : w = v
+      · simp [hw]
+      · have hk : (w.region, w.invocation, w.committed) ≠ (v.region, v.invocation, v.committed) :=
+          fun he => hw (by obtain ⟨⟩ := w; obtain ⟨⟩ := v; simp_all)
+        simp [beq_eq_false_iff_ne.mpr hk, beq_eq_false_iff_ne.mpr hw]
+
+/-- A map from a list's elements to the first index of each, built by inserting from the last:
+looking an element up is finding its first index. -/
+theorem foldr_insert_findIdx (y : Nat × Nat) :
+    ∀ (l : List (Nat × Nat)) (i : Nat), ((l.zipIdx i).foldr
+        (fun (p : (Nat × Nat) × Nat) (m : Std.HashMap (Nat × Nat) Nat) => m.insert p.1 p.2) ∅)[y]?
+      = (l.findIdx? (· == y)).map (· + i)
+  | [], _ => by simp
+  | a :: l, i => by
+    rw [List.zipIdx_cons, List.foldr_cons, Std.HashMap.getElem?_insert,
+      foldr_insert_findIdx y l (i + 1), List.findIdx?_cons]
+    by_cases h : a = y
+    · simp [h]
+    · simp [h, Option.map_map, Function.comp_def, Nat.add_assoc, Nat.add_comm 1]
+
+/-- The assignment with homes read from maps is `assignmentOf`. -/
+theorem assignmentOfMaps_eq (F : CircuitBuilder) (H : Homes) (env : Env) (ts : List Term) :
+    assignmentOfMaps F H env ts = assignmentOf F H env ts := by
+  simp only [assignmentOfMaps, assignmentOf]
+  congr 1
+  funext v
+  rw [foldr_insert_find, foldr_insert_findIdx]
+  cases (List.range F.privateInputs.size).find? (fun pid => F.home? pid == some v) with
+  | some pid => rfl
+  | none => cases H.toList.findIdx? (· == (v.region, v.invocation)) <;> rfl
+
 /-- **The words computed once are the witness**: what the check programs run is
 `assembledWitness`, which `assemble_complete` proves satisfies the lowered circuit. -/
 theorem assembledWords_eq {α : Type} {program : CircuitM α} {publics : α → List Term}
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
     (privates : Nat → Bits) :
-    assembledWords program publics C privates =
+    assembledWords program publics C (assembledAssignment program publics privates) =
       Array.ofFn (assembledWitness program publics C privates) := by
   obtain ⟨c, hnum, -⟩ := log_of_lower hC
-  simp only [assembledWords, assembledAssignment, assembledWitness,
+  simp only [assembledWords, assembledAssignment, assembledWitness, assignmentOfMaps_eq,
     callsEnv_computeCallsAll_eq hnum]
 
 /-- The public words computed once are `assembledPublic`. -/
 theorem assembledPublicWords_eq {α : Type} {program : CircuitM α} {publics : α → List Term}
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
     (privates : Nat → Bits) :
-    assembledPublicWords program publics C privates =
+    assembledPublicWords C (assembledAssignment program publics privates) =
       Array.ofFn (assembledPublic program publics C privates) := by
   obtain ⟨c, hnum, -⟩ := log_of_lower hC
-  simp only [assembledPublicWords, assembledAssignment, assembledPublic,
+  simp only [assembledPublicWords, assembledAssignment, assembledPublic, assignmentOfMaps_eq,
     callsEnv_computeCallsAll_eq hnum]
 
 end Arithmetization

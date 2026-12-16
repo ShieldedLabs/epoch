@@ -147,10 +147,7 @@ Lean, which are checked by compiled code, and which do not exist yet.
   bits for each private input (the Merkle path's `privatesOf`), numbered as its program takes
   them, and proves that numbering with lemmas about its own program. A generic encoding, reading
   each handle's private input off its term with one lemma about programs built from
-  `privateInput`, would save each circuit that work. And `Chip.compute`, which `Encoding`'s witness
-  rests on, recomputes earlier positions rather than storing them, so evaluating that witness is
-  too slow to test; memoizing it, with a lemma that it equals the present definition, would let
-  CI check the proved encoding directly.
+  `privateInput`, would save each circuit that work.
 
 ## Conventions for extending it
 
@@ -246,11 +243,13 @@ Lean, which are checked by compiled code, and which do not exist yet.
 ## Outside the chain
 
 - **Witness generation** is the reduction's `encodeWitness`, `assembledWitness`
-  (`Arithmetization.Encoding`), which completeness is proved of. Read as a program it computes a
-  value again at each bit read, so the check programs compute it as `assembledWords`, with each
-  value computed once (a vector's low 64 bits as a word, a chip's expressions and a log's calls
-  in order); `assembledWords_eq` proves the two equal. That the compiled program computes what
-  the definition says is Lean's compiler's, as for the rest of the check.
+  (`Arithmetization.Encoding`), which completeness is proved of, from bits for the private inputs.
+  Read as a program it computes a value again at each bit read, so the check programs compute it
+  as `assembledAssignment` and `assembledWords`, with each value computed once (a vector's bits
+  below its width as a word, a chip's expressions and a log's calls in order, where each private
+  input and call lives read from maps, and each witness word assembled as a number);
+  `assembledWords_eq` proves the two equal. That the compiled program computes what the
+  definition says is Lean's compiler's, as for the rest of the check.
 - **Completeness** is proved, in layers that mirror soundness's, each once:
   - *Chips*: a chip built with the builder's operations holds exactly when each committed vector
     holds what its witness source computes and its assertions hold (`CompleteSpec.holds_iff`);

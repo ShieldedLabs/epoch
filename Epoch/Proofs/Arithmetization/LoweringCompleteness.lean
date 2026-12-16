@@ -90,6 +90,25 @@ theorem publicBits_encode (S : Circuit) {C : ChipSystem} (a : Assignment)
     have : S.publicWidths.size ≤ j := by omega
     simp [Array.getElem?_eq_none this]
 
+/-- Bit `j` of a list's lanes, read from the top as `packWord` reads them, is lane `j`'s. -/
+theorem testBit_foldr_lanes (lane : Lane → Bool) : ∀ (l : List Lane) (j : Nat),
+    (l.foldr (fun k n => n * 2 + (lane k).toNat) 0).testBit j = (l[j]?.map lane).getD false
+  | [], j => by simp
+  | k :: l, 0 => by
+    simp only [List.foldr_cons, List.getElem?_cons_zero, Option.map_some, Option.getD_some]
+    cases lane k <;> simp [Nat.testBit_zero, Nat.mul_mod_left]
+  | k :: l, j + 1 => by
+    simp only [List.foldr_cons, List.getElem?_cons_succ, ← testBit_foldr_lanes lane l j]
+    rw [Nat.testBit_succ]
+    congr 1
+    cases lane k <;> simp <;> omega
+
+/-- `packWord` holds lane `k` at bit `k`, as `pack64` does. -/
+theorem getLsbD_packWord (lane : Lane → Bool) (k : Lane) :
+    (packWord lane).getLsbD k.val = lane k := by
+  rw [packWord, BitVec.getLsbD_ofNat, testBit_foldr_lanes]
+  simp [k.isLt]
+
 /-- Column `q` of invocation `inv` of region `r` holds bit `q - column id` of vector `id`, when
 it lies in that vector's columns. -/
 theorem columnValue_at (S : Circuit) (a : Assignment) {r inv id i : Nat}
@@ -162,13 +181,13 @@ theorem encodeWitness_at (S : Circuit) (a : Assignment)
   simp only [Circuit.encodeWitness]
   rw [howner]
   show (match S.chipRegions[r]? with
-    | some reg => pack64 fun lane => columnValue (S.regions[r]!).chip.columns.toArray
+    | some reg => packWord fun lane => columnValue (S.regions[r]!).chip.columns.toArray
         (S.regions[r]!).chip.committedWidths.toArray a r inv
         ((u.val - reg.wordBase - inv * reg.chip.numWords) * 64 + lane.val)
     | none => pack64 fun _ => false).getLsbD (c % 64) = _
   rw [Array.getElem?_eq_getElem hr]
   dsimp only
-  rw [getLsbD_pack64 _ ⟨c % 64, Nat.mod_lt _ (by decide)⟩]
+  rw [getLsbD_packWord _ ⟨c % 64, Nat.mod_lt _ (by decide)⟩]
   dsimp only
   rw [show (u.val - S.chipRegions[r].wordBase - inv * S.chipRegions[r].chip.numWords) * 64 +
     c % 64 = c by have := Nat.div_add_mod c 64; omega]

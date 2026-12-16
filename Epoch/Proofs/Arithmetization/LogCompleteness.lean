@@ -357,11 +357,11 @@ theorem Memo.bits_of (f : Bits) : (Memo.of f).bits = f := by
   funext i
   by_cases h : i < 64 <;> simp [Memo.bits, Memo.of, h]
 
-/-- A source's word holds what it computes, below 64. -/
+/-- A source's word holds what it computes, below its width and 64. -/
 theorem WitnessSource.getLsbD_word (val : Nat → Bits) (w : Nat) (input : Bits)
-    (source : WitnessSource) {i : Nat} (h : i < 64) :
+    (source : WitnessSource) {i : Nat} (h : i < 64) (hw : i < w) :
     (source.word val w input).getLsbD i = source.compute val w input i := by
-  cases source <;> simp [WitnessSource.word, WitnessSource.compute, h]
+  cases source <;> simp [WitnessSource.word, WitnessSource.compute, h, hw]
 
 /-- A table whose entries hold `f`: looking it up is `f`. -/
 theorem Memo.lookup_eq {table : Array Memo} {f : Nat → Bits} {default : Bits} {i : Nat}
@@ -392,9 +392,30 @@ theorem computeTableRev_spec (sources : List WitnessSource) (widths : List Nat)
     obtain ⟨hsize, hlook⟩ := computeTableRev_spec sources widths inputs rest
     have hprior : (fun j => Memo.lookup (computeTableRev sources.toArray widths.toArray inputs
         rest) j fun _ => false) = computeRev sources widths inputs rest := funext hlook
-    simp only [computeTableRev, Array.size_push, hsize, List.length_cons, true_and]
-    rw [hprior]
-    intro j
+    -- The entry added: its word holds the position's bits below its width, and its rest the
+    -- position's bits.
+    obtain ⟨m, hm, hrest, hword⟩ : ∃ m : Memo,
+        computeTableRev sources.toArray widths.toArray inputs (e :: rest) =
+          (computeTableRev sources.toArray widths.toArray inputs rest).push m ∧
+        m.rest = computeRev sources widths inputs (e :: rest) rest.length ∧
+        ∀ i, i < m.width → i < 64 →
+          m.word.getLsbD i = computeRev sources widths inputs (e :: rest) rest.length i := by
+      simp only [computeTableRev]
+      rw [hprior]
+      split
+      · next id hop =>
+        refine ⟨_, rfl, rfl, fun i hw h64 => ?_⟩
+        dsimp only at hw ⊢
+        rw [WitnessSource.getLsbD_word _ _ _ _ h64 hw]
+        simp [computeRev, hop, Op.eval, Array.getD_eq_getD_getElem?, List.getD_eq_getElem?_getD]
+      · next op hop =>
+        refine ⟨_, rfl, rfl, fun i hw h64 => ?_⟩
+        dsimp only at hw ⊢
+        rw [getLsbD_toWord]
+        simp only [h64, hw, decide_true, Bool.true_and, computeRev, ↓reduceIte]
+        rw [Op.eval_committed_irrelevant (fun id h => hop id h)]
+    rw [hm]
+    refine ⟨by simp [hsize], fun j => ?_⟩
     unfold Memo.lookup
     rw [Array.getElem?_push]
     by_cases hj : j = rest.length
@@ -402,18 +423,9 @@ theorem computeTableRev_spec (sources : List WitnessSource) (widths : List Nat)
       rw [ite_eq_left hsize.symm]
       funext i
       simp only [Memo.bits]
-      by_cases hi : i < 64
-      · rw [ite_eq_left hi]
-        simp only [computeRev, ↓reduceIte]
-        split
-        · next id hop =>
-          rw [hop, WitnessSource.getLsbD_word _ _ _ _ hi]
-          simp [Op.eval, Array.getD_eq_getD_getElem?, List.getD_eq_getElem?_getD]
-        · next op hop =>
-          rw [getLsbD_toWord]
-          simp only [hi, decide_true, Bool.true_and]
-          rw [Op.eval_committed_irrelevant (fun id h => hop id h)]
-      · rw [ite_eq_right hi]
+      split
+      · next h => exact hword i h.1 h.2
+      · rw [hrest]
     · rw [ite_eq_right (by omega)]
       simp only [computeRev, hj, ↓reduceIte]
       exact hlook j
@@ -432,9 +444,9 @@ theorem Chip.lookup_computeTable (chip : Chip) (inputs : Nat → Bits) (id : Nat
   funext b
   simp only [Array.getElem_map, Array.getElem_range, Memo.bits, Chip.compute,
     Array.getD_eq_getD_getElem?, List.getElem?_toArray, ← List.getD_eq_getElem?_getD]
-  by_cases hb : b < 64
-  · rw [ite_eq_left hb, WitnessSource.getLsbD_word _ _ _ _ hb]
-  · rw [ite_eq_right hb]
+  split
+  · next hb => rw [WitnessSource.getLsbD_word _ _ _ _ hb.2 hb.1]
+  · rfl
 
 mutual
 /-- **Computing an entry's calls once** gives the environment `Entry.compute` does. -/

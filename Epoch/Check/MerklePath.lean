@@ -51,9 +51,9 @@ def merklePath (n : Nat) : Out Unit := do
     { leaf, bits := Vector.ofFn fun l => position.testBit l.val
       sib := Vector.ofFn fun l => siblings[l.val]! }
   let privates := MerklePath.privatesOf w
-  let words := assembledWords (MerklePath.program n) MerklePath.publics C privates
-  let pub := publicInput C
-    (assembledPublicWords (MerklePath.program n) MerklePath.publics C privates)
+  let a := assembledAssignment (MerklePath.program n) MerklePath.publics privates
+  let words := assembledWords (MerklePath.program n) MerklePath.publics C a
+  let pub := publicInput C (assembledPublicWords C a)
   if (List.finRange C.publicWords).any fun j => pub j != MerklePath.encodePublic C root j then
     fail "the generated public values are not the specification's root"
   checkWitness C (MerklePath.encodePublic C root) words
