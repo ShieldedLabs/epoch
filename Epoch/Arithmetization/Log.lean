@@ -210,10 +210,15 @@ def logErrors {α : Type} (program : CircuitM α) (publics : α → List Term) :
     if (publics r.1).all fun t => t.width ≤ 64 && t.Reads c.calls c.privateInputs then []
     else ["a public value is wider than 64 bits, or reads what does not exist"]
 
-/-- The circuit of program `program`, whose public values are `publics` of its result. -/
+/-- The circuit of program `program`, whose public values are `publics` of its result. Beside
+the circuit's errors, its log's, and, for a circuit with no other error, a copy constraint that
+reads past a vector's width (`Circuit.PlacementsFit`), which completeness needs; the circuit's
+fit checks rule that out, so it is never the only error. -/
 def assemble {α : Type} (program : CircuitM α) (publics : α → List Term) : Circuit :=
   let c := (assembled program publics).1.finish
-  { c with errors := logErrors program publics ++ c.errors }
+  { c with errors := logErrors program publics ++
+      ((if c.errors.isEmpty && !c.PlacementsFit then
+          ["a copy constraint reads past a vector's width"] else []) ++ c.errors) }
 
 /-- The bits of each variable, in the circuit `program` assembles, under assignment `e`. -/
 def assembledVal {α : Type} (program : CircuitM α) (publics : α → List Term) (e : Assignment) :

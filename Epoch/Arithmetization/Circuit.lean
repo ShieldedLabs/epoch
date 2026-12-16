@@ -470,4 +470,14 @@ def CircuitBuilder.finish (s : CircuitBuilder) : Circuit where
       s.callConstraints region invocation) ++
     s.publicOutputs.toList.map fun (id, e) => s.equate e (.publicValue id) e.width
 
+/-- Each committed placement of `S`'s copy constraints reads bits inside its vector's width: what
+a witness holds there is the vector's, not a neighbour's. A circuit the builder makes has this
+from its fit checks (`Circuit.errors`); a check of the circuit as data keeps completeness from
+resting on that. -/
+def Circuit.PlacementsFit (S : Circuit) : Bool :=
+  S.copyConstraints.all fun c => c.committed.all fun p =>
+    p.sourceLow + p.length ≤
+      ((S.regions[p.source.region]?).map (·.chip.committedWidths.getD p.source.committed 0)).getD
+        0
+
 end Arithmetization
