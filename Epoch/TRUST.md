@@ -190,13 +190,13 @@ Lean, which are checked by compiled code, and which do not exist yet.
   program that writes the builder's state directly, or calls `Internal.callRegion`, is outside
   them, and lowering checks the first two again, since a `Circuit` is data. What the types do not
   rule out, lowering rejects (`Circuit.errors`), with a test in `Epoch/Tests/LoweringChecks.lean`:
-  every value in a copy constraint fits, at most 64 bits, which also bounds each public value, its constant
-  below `2 ^ width`, and each placement inside its width and inside its source, which exists; and
-  every private input lives in a call input. Only lowering checks these, so a proved circuit must
-  also be shown to lower, as its soundness theorem assumes and CI checks. A new operation states
-  what it needs in its types where it can, and otherwise adds its rule here, with its test. And a
-  specification's hypotheses should exclude only what no caller needs: `hash_spec` once assumed a
-  non-empty message, which hid that the gadget hashed the empty one wrongly.
+  every value in a copy constraint fits, at most 64 bits, which also bounds each public value, its
+  constant below `2 ^ width`, and each placement inside its width and inside its source, which
+  exists; and every private input lives in a call input. Only lowering checks these, so a proved
+  circuit must also be shown to lower, as its soundness theorem assumes and CI checks. A new
+  operation states what it needs in its types where it can, and otherwise adds its rule here, with
+  its test. And a specification's hypotheses should exclude only what no caller needs: `hash_spec`
+  once assumed a non-empty message, which hid that the gadget hashed the empty one wrongly.
 - **Public inputs are decoded generically.** A circuit whose public values are words of one
   width uses `encodeWords` and `decodeWords`, and `Circuit.encodeWords_decodeWords` proves its
   round trip.
@@ -223,5 +223,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **Witness generation** (`Arithmetization.Witness`) affects only completeness: it is not
   proved, and soundness holds for every witness. Each chip's witness sources say how to compute
   its committed vectors; they are not constraints.
-- **Completeness** is not proved yet: the Merkle path reduction's witness encoding is a
-  placeholder. The test vector shows only that one witness satisfies the system.
+- **Completeness** is proved for chips, not yet for circuits. A chip built with the builder's
+  operations holds exactly when each committed vector holds what its witness source computes
+  from the vectors before it and its assertions hold (`CompleteSpec.holds_iff`): each operation
+  that commits a vector adds the rows that pin it to its source and no more, and the builder lists
+  the rest as assertions. So given its inputs a chip has one satisfying assignment, the one its
+  sources compute; the compression chip, which asserts nothing, holds exactly when it computes
+  (`compressionChip_holds_iff`). For a circuit, the Merkle path reduction's witness encoding is
+  still a placeholder, and the test vector shows only that one witness satisfies the system.

@@ -367,7 +367,9 @@ theorem run_assertZero (d : Vec w) (s : BuildState) :
         expressions := ⟨w, .constant 0⟩ :: ⟨w, .constant (2 ^ w - 1)⟩ :: s.expressions
         numExpressions := s.numExpressions + 2
         constraints := ⟨d.expr, s.numExpressions, s.numExpressions + 1, w⟩ ::
-          s.constraints }) := rfl
+          s.constraints
+        assertions := ⟨d.expr, s.numExpressions, s.numExpressions + 1, w⟩ ::
+          s.assertions }) := rfl
 
 theorem run_output_committed (name : String) (value : Vec w) (s : BuildState) {id : Nat}
     (h : committedId? s value = some id) :

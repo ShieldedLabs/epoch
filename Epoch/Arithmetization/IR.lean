@@ -146,4 +146,20 @@ def Chip.Holds (chip : Chip) (v : Nat → Bits) : Prop :=
     (value v chip.expressions c.a i && value v chip.expressions c.b i) =
       value v chip.expressions c.c i
 
+/-- What source `source` says of committed vector `out`, of width `w`, given the bits `val` of
+the expressions: the value witness generation computes for it, below its width. An input is
+whatever the call passes. -/
+def WitnessSource.Holds (val : Nat → Bits) (w : Nat) (out : Bits) : WitnessSource → Prop
+  | .input => True
+  | .and x y => ∀ i < w, out i = (val x i && val y i)
+  | .sum x y mask => toWord w out =
+      (toWord w (val x) + toWord w (val y)) ^^^ ((mask.map fun m => toWord w (val m)).getD 0)
+  | .expression x => ∀ i < w, out i = val x i
+
+/-- Every committed vector of `chip` holds, on committed vectors `v`, what its witness source
+computes. -/
+def Chip.Computes (chip : Chip) (v : Nat → Bits) : Prop :=
+  ∀ (id : Nat) (source : WitnessSource), chip.witnessSources[id]? = some source →
+    source.Holds (value v chip.expressions) (chip.committedWidths.getD id 0) (v id)
+
 end Arithmetization

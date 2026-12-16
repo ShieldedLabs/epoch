@@ -8,7 +8,10 @@ constraints, and `build` runs the program to give the `Chip`. Proofs reason abou
 not the chip it builds. Placement is not the builder's concern:
 `Epoch/Arithmetization/Layout.lean` computes it afterwards.
 
-The state holds its lists last element first, so that each operation is one cons.
+The state holds its lists last element first, so that each operation is one cons. It also lists
+the constraints that are assertions: those no committed vector's witness source accounts for, so
+that a chip's constraints hold exactly when its committed vectors are what their sources compute
+and its assertions hold (`CompleteSpec.holds_iff`).
 -/
 
 namespace Arithmetization
@@ -30,6 +33,8 @@ structure BuildState where
   inputs         : List NamedVector := []
   outputs        : List NamedVector := []
   sources        : List WitnessSource := []
+  /-- The constraints that are assertions, last first. The chip does not record them. -/
+  assertions     : List AndConstraint := []
 
 abbrev BuilderM := StateM BuildState
 
@@ -98,10 +103,13 @@ def and (x y : Vec w) : BuilderM (Vec w) := do
   pushConstraint x y product
   return product
 
+/-- Assert `x ∧ y = 0`, bit by bit. -/
 def assertAndZero (x y : Vec w) : BuilderM Unit := do
   let zero ← constant w 0
-  pushConstraint x y zero
+  let c : AndConstraint := ⟨x.expr, y.expr, zero.expr, w⟩
+  modify fun s => { s with constraints := c :: s.constraints, assertions := c :: s.assertions }
 
+/-- Assert `value = 0`. -/
 def assertZero (value : Vec w) : BuilderM Unit := do
   let ones ← constant w (2 ^ w - 1)
   assertAndZero value ones
@@ -120,7 +128,10 @@ def output (name : String) (value : Vec w) : BuilderM Unit := do
   | none =>
     let stored ← addCommitted w (.expression value.expr)
     let difference ← xor stored value
-    assertZero difference
+    -- `difference = 0`: the rows that make `stored` its source's value, not an assertion.
+    let ones ← constant w (2 ^ w - 1)
+    let zero ← constant w 0
+    pushConstraint difference ones zero
     modify fun t => { t with outputs := ⟨name, s.numCommitted⟩ :: t.outputs }
 
 /-- `v` with its top bit 0: shifted up one place, then rotated back. -/
