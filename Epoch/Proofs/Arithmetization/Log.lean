@@ -476,7 +476,8 @@ theorem committedWidth_le (T : TypedChip) (id : Nat) : T.chip.committedWidth id 
   unfold Chip.committedWidth
   rcases Nat.lt_or_ge id T.chip.committedWidths.length with h | h
   · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h, Option.getD_some]
-    exact of_decide_eq_true (List.all_eq_true.mp T.checks.2.2.1 _ (List.getElem_mem h))
+    obtain ⟨-, -, hcommitted, -⟩ := T.checks
+    exact of_decide_eq_true (List.all_eq_true.mp hcommitted _ (List.getElem_mem h))
   · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none h]; simp
 
 /-! ## What the replay builds
@@ -957,8 +958,9 @@ theorem assembled_publicWidths {α : Type} {program : CircuitM α} {publics : α
     (assembled program publics).1.publicWidths =
       ((publics (program {}).1).map (·.width)).toArray := by
   obtain ⟨c, hnum, hpub, -⟩ := log_of_lower hC
-  exact (replayProgram_spec _ _ hnum (fun t ht => (hpub t ht).1) {}
-    (fun _ h => absurd h (by simp)) rfl).2.2.1.1
+  obtain ⟨-, -, ⟨hpw, -⟩, -⟩ := replayProgram_spec _ _ hnum (fun t ht => (hpub t ht).1) {}
+    (fun _ h => absurd h (by simp)) rfl
+  exact hpw
 
 /-- **Assembling is sound.** If the circuit a program assembles lowers to `C`, every witness
 that satisfies `C` gives an environment in which the program's log holds, and in which each

@@ -69,17 +69,21 @@ variable {chip : Chip} (h : chip.WellFormed = true)
 include h
 
 theorem Chip.WellFormed.readsEarlier : readsEarlierFrom 0 chip.expressions = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.1.1
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨hreads, -⟩, -⟩, -⟩, -⟩, -⟩ := h; exact hreads
 
 theorem Chip.WellFormed.inputsNodup : decide (chip.inputs.map (·.name)).Nodup = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.1.2
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨-, hinputs⟩, -⟩, -⟩, -⟩, -⟩ := h; exact hinputs
 
 theorem Chip.WellFormed.outputsNodup : decide (chip.outputs.map (·.name)).Nodup = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.2
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨-, houtputs⟩, -⟩, -⟩, -⟩ := h; exact houtputs
 
 theorem Chip.WellFormed.sourcesReadEarlier :
     sourcesReadEarlierFrom chip.witnessSources 0 chip.expressions = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.2
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨-, hsources⟩, -⟩, -⟩ := h; exact hsources
 
 theorem Chip.WellFormed.widthsFit : chip.WidthsFit = true := by
   simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.2

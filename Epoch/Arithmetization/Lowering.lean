@@ -276,9 +276,13 @@ instance (shape : Shape) (regions : Array R1CS.Region)
 abbrev ChipSystem.ofValid (shape : Shape) (regions : Array R1CS.Region)
     (ioChecks : Array (IOCheck shape.publicWords regions))
     (h : ChipSystem.Valid shape regions ioChecks) : ChipSystem :=
-  { toShape := shape, regions, ioChecks, regionsAligned := h.1, regionsFit := h.2.1,
-    gatesFit := h.2.2.1, wordsDisjoint := h.2.2.2.1, gatesDisjoint := h.2.2.2.2.1,
-    ioChecksFit := h.2.2.2.2.2 }
+  { toShape := shape, regions, ioChecks,
+    regionsAligned := let ⟨aligned, _⟩ := h; aligned,
+    regionsFit := let ⟨_, fit, _⟩ := h; fit,
+    gatesFit := let ⟨_, _, gatesFit, _⟩ := h; gatesFit,
+    wordsDisjoint := let ⟨_, _, _, wordsDisjoint, _⟩ := h; wordsDisjoint,
+    gatesDisjoint := let ⟨_, _, _, _, gatesDisjoint, _⟩ := h; gatesDisjoint,
+    ioChecksFit := let ⟨_, _, _, _, _, ioChecksFit⟩ := h; ioChecksFit }
 
 /-- The chip system of `shape`, `regions` and `ioChecks`, if they meet its conditions. -/
 def checkedSystem (shape : Shape) (regions : Array R1CS.Region)

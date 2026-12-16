@@ -36,11 +36,11 @@ def words (F : BuildState) (v : Nat → Bits) (st : Vector (Vec 32) 16) : Vector
 /-- Half of `G` computes `a + b + m`, `(d ⊕ a') ⋙ r₁`, `c + d'` and `(b ⊕ c') ⋙ r₂`. -/
 theorem halfStep_spec (a b c d m : Vec 32) {r₁ r₂ : Nat} (hr₁ : r₁ < 32) (hr₂ : r₂ < 32) :
     ChipSpec (halfStep a b c d m r₁ r₂)
-      (fun r F v =>
-        F.word v r.1 = F.word v a + F.word v b + F.word v m ∧
-        F.word v r.2.2.2 = (F.word v d ^^^ F.word v r.1).rotateRight r₁ ∧
-        F.word v r.2.2.1 = F.word v c + F.word v r.2.2.2 ∧
-        F.word v r.2.1 = (F.word v b ^^^ F.word v r.2.2.1).rotateRight r₂) := by
+      (fun ⟨a', b', c', d'⟩ F v =>
+        F.word v a' = F.word v a + F.word v b + F.word v m ∧
+        F.word v d' = (F.word v d ^^^ F.word v a').rotateRight r₁ ∧
+        F.word v c' = F.word v c + F.word v d' ∧
+        F.word v b' = (F.word v b ^^^ F.word v c').rotateRight r₂) := by
   refine Logic.Spec.intro fun s wf _ => ?_
   unfold halfStep
   refine ChipSpec.step (wrappingAdd_spec a b (by decide)) wf fun sum s wf => ?_
@@ -80,8 +80,8 @@ theorem applyRound_spec (st m : Vector (Vec 32) 16) :
       (fun r F v => words F v r = _root_.Blake3.round (words F v st) (words F v m)) := by
   refine ChipSpec.mono (ChipSpec.foldlM (fun r F v => words F v r)
       (fun F v s (step : Fin 16 × Fin 16 × Fin 16 × Fin 16 × Fin 16 × Fin 16) =>
-        _root_.Blake3.g s step.1 step.2.1 step.2.2.1 step.2.2.2.1
-          (words F v m)[step.2.2.2.2.1] (words F v m)[step.2.2.2.2.2])
+        let (a, b, c, d, x, y) := step
+        _root_.Blake3.g s a b c d (words F v m)[x] (words F v m)[y])
       (fun acc _ => ChipSpec.mono (quarterRound_spec acc _ _ _ _ _ _)
         fun _ F v h => by simpa using h)
       roundSteps st) fun r F v h => ?_
