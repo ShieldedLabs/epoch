@@ -6,8 +6,8 @@ import Epoch.Proofs.Arithmetization.Completeness
 
 Its program keeps a build state complete and adds no assertions, so its constraints hold exactly
 when every committed vector holds what its witness source computes (`compressionChip_holds_iff`):
-an assignment witness generation computes satisfies it, and every one that satisfies it is one
-its sources compute.
+the assignment witness generation computes from any inputs satisfies it
+(`compressionChip_holds_compute`), and every one that satisfies it is one its sources compute.
 -/
 
 namespace Gadgets.Blake3
@@ -78,5 +78,13 @@ theorem compressionChip_holds_iff (v : Nat → Bits) :
   change compressionChip.WellFormed = true at hwf
   rw [compressionChip_eq] at hwf ⊢
   exact compressionProgram_complete.holds_iff_computes hwf v
+
+/-- From any inputs, the compression chip holds on what witness generation computes. -/
+theorem compressionChip_holds_compute (inputs : Nat → Bits) :
+    compressionChip.Holds (compressionChip.compute inputs) := by
+  have hwf := compression.checks.2.1
+  change compressionChip.WellFormed = true at hwf
+  rw [compressionChip_eq] at hwf ⊢
+  exact compressionProgram_complete.holds_compute hwf inputs
 
 end Gadgets.Blake3

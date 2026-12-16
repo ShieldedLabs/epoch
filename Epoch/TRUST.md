@@ -224,11 +224,13 @@ Lean, which are checked by compiled code, and which do not exist yet.
   proved, and soundness holds for every witness. Each chip's witness sources say how to compute
   its committed vectors; they are not constraints.
 - **Completeness** is proved for chips, not yet for circuits. A chip built with the builder's
-  operations holds exactly when each committed vector holds what its witness source computes
-  from the vectors before it and its assertions hold (`CompleteSpec.holds_iff`): each operation
-  that commits a vector adds the rows that pin it to its source and no more, and the builder lists
-  the rest as assertions. The compression chip, which asserts nothing, holds exactly when it
-  computes (`compressionChip_holds_iff`). That such an assignment exists for any inputs, and is
-  the only one, also needs each witness source to read only expressions before its vector, which
-  well-formedness does not check yet. For a circuit, the Merkle path reduction's witness encoding is
-  still a placeholder, and the test vector shows only that one witness satisfies the system.
+  operations holds exactly when each committed vector holds what its witness source computes from
+  the vectors before it and its assertions hold (`CompleteSpec.holds_iff`): each operation that
+  commits a vector adds the rows that pin it to its source and no more, and the builder lists the
+  rest as assertions. The compression chip, which asserts nothing, holds exactly when it computes
+  (`compressionChip_holds_iff`). Such an assignment exists for any inputs: well-formedness checks
+  that each witness source reads only positions before its vector, so computing them in order, as
+  witness generation does, gives one (`Chip.computes_compute`). That it is the only one is not
+  proved, since a vector's bits above its width are free. For a circuit, the Merkle path reduction's
+  witness encoding is still a placeholder, and the test vector shows only that one witness satisfies
+  the system.

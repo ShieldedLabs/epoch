@@ -16,9 +16,12 @@ assertions. It is a specification of the program logic, so it composes as chip s
 do, and a chip's completeness (`CompleteSpec.holds_iff`, and `holds_iff_computes` with no
 assertions) comes from its program's, with nothing evaluated.
 
-That an assignment its sources compute exists for any inputs, and is the only one, needs each
-source to read only expressions before its own vector, as witness generation evaluates them in
-order; well-formedness does not check that yet, so neither is proved here.
+Such an assignment exists for any inputs: a well-formed chip's sources each read only positions
+before their vector (`sourcesReadEarlierFrom`), so computing the positions in order, as witness
+generation does, gives one (`Chip.compute`, `Chip.computes_compute`), and a chip with no
+assertions holds on it (`CompleteSpec.holds_compute`). That it is the only one is not proved:
+bits of a committed vector above its width are free, and an operation that read them would need
+a width check that well-formedness does not make.
 -/
 
 namespace Arithmetization
@@ -478,8 +481,9 @@ theorem computesRev_iff (F : BuildState) (v : Nat → Bits) :
           (by rw [hsrcAt, ite_eq_left_iff.mpr (fun h => absurd hid h)]; exact hsrc)
         rwa [hwAt id hid] at this
 
-/-- **A chip means what its sources compute.** If its program keeps states complete, the chip's constraints hold on committed vectors `v` exactly when every committed
-vector holds what its witness source computes and the program's assertions hold. -/
+/-- **A chip means what its sources compute.** If its program keeps states complete, the chip's
+constraints hold on committed vectors `v` exactly when every committed vector holds what its witness
+source computes and the program's assertions hold. -/
 theorem CompleteSpec.holds_iff {prog : BuilderM Unit} (h : CompleteSpec A prog)
     (hwf : (build prog).WellFormed = true) (v : Nat → Bits) :
     (build prog).Holds v ↔
@@ -509,5 +513,175 @@ theorem CompleteSpec.holds_iff_computes {prog : BuilderM Unit} (h : CompleteSpec
     ⟨⟨rfl, fun _ _ _ _ => by simp [BuildState.ComputesRev]⟩, fun _ => rfl⟩
   rw [hc.2 trivial]
   simp
+
+/-! ## Existence
+
+Witness generation computes, from any inputs, committed vectors a well-formed chip's sources
+hold of: each source reads only positions before its vector, so computing the positions in order
+gives each vector from positions already computed. -/
+
+theorem WitnessSource.holds_compute (val : Nat → Bits) (w : Nat) (input : Bits) :
+    ∀ source : WitnessSource, source.Holds val w (source.compute val w input)
+  | .input => trivial
+  | .and _ _ => fun _ _ => rfl
+  | .sum _ _ _ => toWord_of_bits fun _ _ => rfl
+  | .expression _ => fun _ _ => rfl
+
+theorem WitnessSource.compute_congr {j : Nat} {source : WitnessSource}
+    (h : source.readsBelow j = true) {val val' : Nat → Bits} (hv : ∀ a < j, val a = val' a)
+    (w : Nat) (input : Bits) : source.compute val w input = source.compute val' w input := by
+  cases source with
+  | input => rfl
+  | and x y =>
+    simp only [WitnessSource.readsBelow, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [WitnessSource.compute, hv x h.1, hv y h.2]
+  | sum x y mask =>
+    simp only [WitnessSource.readsBelow, Bool.and_eq_true, decide_eq_true_eq] at h
+    cases mask with
+    | none => simp only [WitnessSource.compute, hv x h.1.1, hv y h.1.2, Option.map_none]
+    | some m =>
+      simp only [Option.all_some, decide_eq_true_eq] at h
+      simp only [WitnessSource.compute, hv x h.1.1, hv y h.1.2, Option.map_some, hv m h.2]
+  | expression x =>
+    simp only [WitnessSource.readsBelow, decide_eq_true_eq] at h
+    simp only [WitnessSource.compute, hv x h]
+
+theorem computeRev_append (sources : List WitnessSource) (widths : List Nat)
+    (inputs : Nat → Bits) (xs ys : List Expression) {j : Nat} (hj : j < ys.length) :
+    computeRev sources widths inputs (xs ++ ys) j = computeRev sources widths inputs ys j := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih =>
+    simp only [List.cons_append, computeRev]
+    have hne : ¬ (j = (xs ++ ys).length) := by simp only [List.length_append]; omega
+    simp only [hne, ↓reduceIte, ih]
+
+theorem computeRev_of_ge (sources : List WitnessSource) (widths : List Nat)
+    (inputs : Nat → Bits) : ∀ (l : List Expression) {j : Nat}, l.length ≤ j →
+      computeRev sources widths inputs l j = fun _ => false
+  | [], _, _ => rfl
+  | e :: rest, j, h => by
+    simp only [List.length_cons] at h
+    simp only [computeRev, show ¬ (j = rest.length) from by omega, ↓reduceIte]
+    exact computeRev_of_ge sources widths inputs rest (by omega)
+
+theorem valueRev_of_ge (v : Nat → Bits) : ∀ (l : List Expression) {j : Nat}, l.length ≤ j →
+    valueRev v l j = fun _ => false
+  | [], _, _ => rfl
+  | e :: rest, j, h => by
+    simp only [List.length_cons] at h
+    simp only [valueRev, show ¬ (j = rest.length) from by omega, ↓reduceIte]
+    exact valueRev_of_ge v rest (by omega)
+
+theorem readsEarlierFrom_getElem? : ∀ {j : Nat} {es : List Expression},
+    readsEarlierFrom j es = true → ∀ {k : Nat} {e : Expression}, es[k]? = some e →
+      e.op.readsBelow (j + k) = true
+  | _, [], _, _, _, h => by simp at h
+  | j, e' :: es, hr, k, e, h => by
+    simp only [readsEarlierFrom, Bool.and_eq_true] at hr
+    cases k with
+    | zero => simp at h; subst h; simpa using hr.1
+    | succ k =>
+      have := readsEarlierFrom_getElem? hr.2 (k := k) (by simpa using h)
+      rwa [show j + 1 + k = j + (k + 1) from by omega] at this
+
+theorem sourcesReadEarlierFrom_getElem? {sources : List WitnessSource} :
+    ∀ {j : Nat} {es : List Expression}, sourcesReadEarlierFrom sources j es = true →
+      ∀ {k : Nat} {e : Expression} {id : Nat}, es[k]? = some e → e.op = .committed id →
+        (sources.getD id .input).readsBelow (j + k) = true
+  | _, [], _, _, _, _, h, _ => by simp at h
+  | j, e' :: es, hr, k, e, id, h, hop => by
+    simp only [sourcesReadEarlierFrom, Bool.and_eq_true] at hr
+    cases k with
+    | zero =>
+      simp at h; subst h
+      simpa [hop] using hr.1
+    | succ k =>
+      have := sourcesReadEarlierFrom_getElem? hr.2 (k := k) (by simpa using h) hop
+      rwa [show j + 1 + k = j + (k + 1) from by omega] at this
+
+/-- On a suffix `rest` of the reversed expressions, the positions computed in order are the
+values of the committed vectors computed from all of them. -/
+theorem valueRev_eq_computeRev (sources : List WitnessSource) (widths : List Nat)
+    (inputs : Nat → Bits) (pos : Nat → Bits)
+    (v : Nat → Bits) (hv : ∀ id, v id = (sources.getD id .input).compute pos (widths.getD id 0)
+      (inputs id)) :
+    ∀ (rest : List Expression),
+      (∀ (k : Nat) (e : Expression), rest.reverse[k]? = some e → e.op.readsBelow k = true) →
+      (∀ (k : Nat) (e : Expression) (id : Nat), rest.reverse[k]? = some e →
+        e.op = .committed id → (sources.getD id .input).readsBelow k = true) →
+      (∀ k < rest.length, pos k = computeRev sources widths inputs rest k) →
+      ∀ k < rest.length, valueRev v rest k = computeRev sources widths inputs rest k
+  | [], _, _, _, k, hk => by simp at hk
+  | e :: rest, hR, hS, hpos, k, hk => by
+    have hR' : ∀ (k : Nat) (e' : Expression), rest.reverse[k]? = some e' →
+        e'.op.readsBelow k = true :=
+      fun k e' h => hR k e' (by
+        rw [List.reverse_cons, List.getElem?_append_left (List.getElem?_eq_some_iff.mp h).1]
+        exact h)
+    have hS' : ∀ (k : Nat) (e' : Expression) (id : Nat), rest.reverse[k]? = some e' →
+        e'.op = .committed id →
+        (sources.getD id .input).readsBelow k = true :=
+      fun k e' id h hop => hS k e' id (by
+        rw [List.reverse_cons, List.getElem?_append_left (List.getElem?_eq_some_iff.mp h).1]
+        exact h) hop
+    have hpos' : ∀ k < rest.length, pos k = computeRev sources widths inputs rest k := by
+      intro k hk'
+      rw [hpos k (by simp; omega)]
+      simp only [computeRev, show ¬ (k = rest.length) from by omega, ↓reduceIte]
+    have ih := valueRev_eq_computeRev sources widths inputs pos v hv rest hR' hS' hpos'
+    have hlast : (e :: rest).reverse[rest.length]? = some e := by
+      rw [List.reverse_cons, List.getElem?_append_right (by simp)]; simp
+    simp only [valueRev, computeRev]
+    split
+    · next hj =>
+      subst hj
+      have hprior : ∀ a < rest.length,
+          valueRev v rest a = computeRev sources widths inputs rest a := ih
+      rw [Op.eval_congr (hR _ e hlast) v hprior]
+      cases hop : e.op with
+      | committed id =>
+        simp only [Op.eval]
+        rw [hv id]
+        exact WitnessSource.compute_congr (hS _ e id hlast hop) hpos' _ _
+      | constant _ | xor _ _ | rotateRight _ _ | shiftLeft _ _ | broadcast _ => rfl
+    · next hj =>
+      exact ih k (by simp at hk; omega)
+
+/-- **Witness generation computes a chip's sources.** For any inputs, the committed vectors
+`Chip.compute` gives hold what a well-formed chip's sources compute. -/
+theorem Chip.computes_compute (chip : Chip) (hwf : chip.WellFormed = true)
+    (inputs : Nat → Bits) : chip.Computes (chip.compute inputs) := by
+  simp only [Chip.WellFormed, Bool.and_eq_true] at hwf
+  let pos := computeRev chip.witnessSources chip.committedWidths inputs chip.expressions.reverse
+  have heq : value (chip.compute inputs) chip.expressions = pos := by
+    funext k
+    unfold value
+    by_cases hk : k < chip.expressions.reverse.length
+    · refine valueRev_eq_computeRev chip.witnessSources chip.committedWidths inputs pos _
+        (fun _ => rfl) _ (fun k e h => ?_) (fun k e id h hop => ?_) (fun _ _ => rfl) k hk
+      · simpa using readsEarlierFrom_getElem? hwf.1.1.1 (by simpa using h)
+      · simpa using sourcesReadEarlierFrom_getElem? hwf.2 (by simpa using h) hop
+    · rw [valueRev_of_ge _ _ (by omega)]
+      exact (computeRev_of_ge _ _ _ _ (by omega)).symm
+  intro id source hsource
+  rw [heq]
+  have hget : chip.witnessSources.getD id .input = source := by
+    simp [List.getD_eq_getElem?_getD, hsource]
+  show source.Holds pos _ ((chip.witnessSources.getD id .input).compute pos _ _)
+  rw [hget]
+  exact WitnessSource.holds_compute _ _ _ _
+
+/-- An input `Chip.compute` gives is what the call passes. -/
+theorem Chip.compute_input (chip : Chip) (inputs : Nat → Bits) {id : Nat}
+    (h : chip.witnessSources.getD id .input = .input) : chip.compute inputs id = inputs id := by
+  simp only [Chip.compute, h, WitnessSource.compute]
+
+/-- **A chip with no assertions has a satisfying assignment for any inputs**: the one witness
+generation computes. -/
+theorem CompleteSpec.holds_compute {prog : BuilderM Unit} (h : CompleteSpec True prog)
+    (hwf : (build prog).WellFormed = true) (inputs : Nat → Bits) :
+    (build prog).Holds ((build prog).compute inputs) :=
+  (h.holds_iff_computes hwf _).mpr ((build prog).computes_compute hwf inputs)
 
 end Arithmetization

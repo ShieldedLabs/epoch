@@ -103,11 +103,31 @@ def readsEarlierFrom : Nat → List Expression → Bool
   | _, [] => true
   | j, e :: rest => e.op.readsBelow j && readsEarlierFrom (j + 1) rest
 
+/-- The positions a witness source reads are all below `j`. -/
+def WitnessSource.readsBelow (j : Nat) : WitnessSource → Bool
+  | .input          => true
+  | .and x y        => x < j && y < j
+  | .sum x y mask   => x < j && y < j && mask.all (· < j)
+  | .expression x   => x < j
+
+/-- From position `j` on, each expression that reads a committed vector comes after every
+position that vector's witness source reads, so witness generation, which computes the vector
+when it reaches it, has what it needs. A vector with no source reads nothing. -/
+def sourcesReadEarlierFrom (sources : List WitnessSource) : Nat → List Expression → Bool
+  | _, [] => true
+  | j, e :: rest =>
+    (match e.op with
+      | .committed id => (sources.getD id .input).readsBelow j
+      | _ => true) &&
+      sourcesReadEarlierFrom sources (j + 1) rest
+
 /-- The chip is well formed: every expression reads only earlier ones, and its inputs, and its
-outputs, have distinct names. -/
+outputs, have distinct names, and every committed vector's witness source reads only positions
+before it. -/
 def Chip.WellFormed (chip : Chip) : Bool :=
   readsEarlierFrom 0 chip.expressions &&
-    (chip.inputs.map (·.name)).Nodup && (chip.outputs.map (·.name)).Nodup
+    (chip.inputs.map (·.name)).Nodup && (chip.outputs.map (·.name)).Nodup &&
+    sourcesReadEarlierFrom chip.witnessSources 0 chip.expressions
 
 /-! ## Meaning -/
 
@@ -155,6 +175,37 @@ def WitnessSource.Holds (val : Nat → Bits) (w : Nat) (out : Bits) : WitnessSou
   | .sum x y mask => toWord w out =
       (toWord w (val x) + toWord w (val y)) ^^^ ((mask.map fun m => toWord w (val m)).getD 0)
   | .expression x => ∀ i < w, out i = val x i
+
+/-- What source `source` computes for a committed vector of width `w`, given the bits `val` of
+the expressions and, for an input, the bits `input` the call passes: `Holds` of it
+(`WitnessSource.holds_compute`). -/
+def WitnessSource.compute (val : Nat → Bits) (w : Nat) (input : Bits) : WitnessSource → Bits
+  | .input => input
+  | .and x y => fun i => val x i && val y i
+  | .sum x y mask => fun i =>
+    ((toWord w (val x) + toWord w (val y)) ^^^
+      ((mask.map fun m => toWord w (val m)).getD 0)).getLsbD i
+  | .expression x => val x
+
+/-- The bits of each position of a list of expressions given in reverse, as witness generation
+computes them with inputs `inputs`: a committed vector is what its source computes from the
+positions before it. -/
+def computeRev (sources : List WitnessSource) (widths : List Nat) (inputs : Nat → Bits) :
+    List Expression → Nat → Bits
+  | [] => fun _ _ => false
+  | e :: rest => fun j =>
+    if j = rest.length then
+      e.op.eval (fun id => (sources.getD id .input).compute
+        (computeRev sources widths inputs rest) (widths.getD id 0) (inputs id))
+        (computeRev sources widths inputs rest) e.width
+    else computeRev sources widths inputs rest j
+
+/-- The committed vectors witness generation computes for `chip` with inputs `inputs`: each is
+what its source computes from the positions, an input what the call passes. -/
+def Chip.compute (chip : Chip) (inputs : Nat → Bits) : Nat → Bits := fun id =>
+  (chip.witnessSources.getD id .input).compute
+    (computeRev chip.witnessSources chip.committedWidths inputs chip.expressions.reverse)
+    (chip.committedWidths.getD id 0) (inputs id)
 
 /-- Every committed vector of `chip` holds, on committed vectors `v`, what its witness source
 computes. -/
