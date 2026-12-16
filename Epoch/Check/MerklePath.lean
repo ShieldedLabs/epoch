@@ -14,8 +14,10 @@ and checks, exiting non-zero on any failure:
 - that the circuit has a nested description (`Arithmetization.describe`), which then expands to
   exactly its copy constraints;
 - for the leaf and path of the tree test vector (`Epoch/Tests/TreeVector.lean`), cut to depth
-  `n`, that the witness Lean generates (`Arithmetization.Witness.generate`) satisfies `C`, as
-  `System.check` decides, on the public input `encodePublic` gives for the specification's root.
+  `n`, that the witness Lean generates (`Arithmetization.Witness.generate`), from the private
+  inputs the reduction encodes the statement's witness as (`MerklePath.privatesOf`), satisfies
+  `C`, as `System.check` decides, on the public input `encodePublic` gives for the
+  specification's root.
 
 The second shows `C` is satisfiable, so the soundness theorem is not vacuous, and that the
 circuit computes the specification's root on one input. At depth 32 the specification's root is
@@ -28,12 +30,6 @@ not part of soundness, which holds for every witness.
 open Arithmetization R1CS Examples Transaction
 
 namespace Check
-
-/-- The private input `v` is, if it is one, whole. -/
-def privateId {w : Nat} (v : Value w) : Out Nat :=
-  match v.term.terms with
-  | [⟨.privateInput id, 0, 0, _⟩] => pure id
-  | _ => throw "a handle is not a private input"
 
 /-- Check the depth-`n` circuit on the test vector cut to depth `n`. -/
 def merklePath (n : Nat) : Out Unit := do
@@ -50,20 +46,12 @@ def merklePath (n : Nat) : Out Unit := do
   let root := merkleRoot leaf position siblings
   if n = 32 && root != TreeVector.root then
     fail "the specification's root is not the test vector's"
-  -- The private inputs: the leaf's words, and each layer's sibling's words and position bit.
-  let h := MerklePath.handles n
-  let mut assigned : Array (Nat × UInt64) := #[]
-  let leafWords := Blake3.keyWords leaf
-  for k in List.finRange 8 do
-    assigned := assigned.push (← privateId h.leaf[k], leafWords[k].toNat.toUInt64)
-  for l in List.finRange n do
-    let sibling := Blake3.keyWords siblings[l.val]!
-    for k in List.finRange 8 do
-      assigned := assigned.push (← privateId h.path[l].1[k], sibling[k].toNat.toUInt64)
-    let bit := if position.testBit l.val then 1 else 0
-    assigned := assigned.push (← privateId h.path[l].2, bit)
-  let byId : Std.HashMap Nat UInt64 := .ofList assigned.toList
-  let privates := fun id => byId[id]?
+  -- The private inputs, as the reduction encodes the statement's witness (`privatesOf`).
+  let w : MerklePath.PathWitness n :=
+    { leaf, bits := Vector.ofFn fun l => position.testBit l.val
+      sib := Vector.ofFn fun l => siblings[l.val]! }
+  let privates := fun id => some ((List.range 64).foldl (fun acc i =>
+    if MerklePath.privatesOf w id i then acc ||| ((1 : UInt64) <<< i.toUInt64) else acc) 0)
   let (words, publics) ← match Witness.generate (MerklePath.built n) C privates with
     | .ok r => pure r
     | .error e => throw e

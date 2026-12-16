@@ -5,10 +5,9 @@ import Epoch.Proofs.Arithmetization.LogCompleteness
 /-!
 # The compression chip is complete
 
-Its program keeps a build state complete and adds no assertions, so its constraints hold exactly
-when every committed vector holds what its witness source computes (`compressionChip_holds_iff`):
-the assignment witness generation computes from any inputs satisfies it
-(`compressionChip_holds_compute`), and every one that satisfies it is one its sources compute.
+Its program keeps a build state complete and adds no assertions, so the assignment witness
+generation computes from any inputs satisfies it (`compressionChip_holds_compute`), and the
+gadgets that call it call only complete chips (`compress_calls` to `merkleRoot_calls`).
 -/
 
 namespace Gadgets.Blake3
@@ -70,15 +69,6 @@ theorem compressionState_complete : CompleteSpec A compressionState :=
 
 theorem compressionProgram_complete : CompleteSpec True compressionProgram :=
   .bind compressionState_complete fun _ => outputWords_complete _
-
-/-- **The compression chip is complete**: its constraints hold exactly when every committed
-vector holds what its witness source computes. -/
-theorem compressionChip_holds_iff (v : Nat → Bits) :
-    compressionChip.Holds v ↔ compressionChip.Computes v := by
-  have hwf := compression.checks.2.1
-  change compressionChip.WellFormed = true at hwf
-  rw [compressionChip_eq] at hwf ⊢
-  exact compressionProgram_complete.holds_iff_computes hwf v
 
 /-- From any inputs, the compression chip holds on what witness generation computes. -/
 theorem compressionChip_holds_compute (inputs : Nat → Bits) :

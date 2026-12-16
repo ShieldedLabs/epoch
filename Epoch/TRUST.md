@@ -205,8 +205,9 @@ Lean, which are checked by compiled code, and which do not exist yet.
   fits, at most 64 bits, which also bounds each public value, its
   constant below `2 ^ width`, and each placement inside its width and inside its source, which
   exists; every private input lives in a call input; and, for a circuit with no other error,
-  each copy constraint reads inside its vectors' widths (`Circuit.PlacementsFit`, which the fit
-  checks imply and completeness uses). Only lowering checks these, so a proved
+  each copy constraint reads inside its vectors' widths (`Circuit.PlacementsFit`, which
+  completeness uses; the fit checks should imply it, but that is not proved, so `assemble` checks
+  it). Only lowering checks these, so a proved
   circuit must also be shown to lower, as its soundness theorem assumes and CI checks. A new
   operation states what it needs in its types where it can, and otherwise adds its rule here, with
   its test. And a specification's hypotheses should exclude only what no caller needs: `hash_spec`
@@ -245,15 +246,22 @@ Lean, which are checked by compiled code, and which do not exist yet.
     each operation that commits a vector adds the rows that pin it to its source and no more,
     and the builder lists the rest as assertions. From any inputs, `Chip.compute` gives such an
     assignment (`Chip.computes_compute`), and a chip with no assertions holds on it; the
-    compression chip does (`compressionChip_holds_compute`). That it is the only one is not
-    proved.
-  - *Logs*: witness generation's environment, computed call by call from any private inputs
-    (`computedEnv`), holds a numbered log whose chips are all complete
-    (`holdsAll_computedEnv`; `CallsComplete` states it of a program and composes).
+    compression chip does (`compressionChip_holds_compute`), and a chip with assertions where
+    they hold on it (`CompleteSpec.holds_compute_of`). That it is the only one below each
+    vector's width is not proved: it would also need each witness source to read its operands
+    no wider than its vector, which well-formedness does not check.
+  - *Logs*: witness generation's environment, computed call by call from private inputs
+    (`computedEnv`), holds a numbered log in which each call's chip holds on what it computes
+    from what the call passes (`holdsAll_computedEnv`). That obligation is the chips': a chip
+    with no assertions meets it on any inputs (`TypedChip.Complete`, and `CallsComplete` of a
+    program, which composes); a chip with assertions meets it on inputs that satisfy them
+    (`TypedChip.CompleteOn`), which the statement's relation must give, and `CallsHoldIn` states
+    it of a program under a condition on the environment, and composes.
   - *Assembly*: the replay places each call and private input so that the assignment giving each
     invocation its call's vectors satisfies the assembled circuit (`AssemblyFacts.holds`).
   - *Lowering*: an assignment that satisfies a circuit encodes to a witness and public input that
-    satisfy the chip system it lowers to (`Circuit.lower_complete`), for well-formed chips whose
-    vectors' columns lowering keeps apart (`Chip.columns_spec`).
+    satisfy the chip system it lowers to (`Circuit.lower_complete`), for well-formed chips. A
+    chip's vectors have disjoint columns inside its invocation's words, for every chip
+    (`Chip.columns_spec`), so the witness holds each vector's bits where lowering reads them.
   `assemble_complete` composes them, and `Examples.MerklePath.complete` reads the Merkle path's
   relation into it.

@@ -19,9 +19,11 @@ assertions) comes from its program's, with nothing evaluated.
 Such an assignment exists for any inputs: a well-formed chip's sources each read only positions
 before their vector (`sourcesReadEarlierFrom`), so computing the positions in order, as witness
 generation does, gives one (`Chip.compute`, `Chip.computes_compute`), and a chip with no
-assertions holds on it (`CompleteSpec.holds_compute`). That it is the only one is not proved:
-bits of a committed vector above its width are free, and an operation that read them would need
-a width check that well-formedness does not make.
+assertions holds on it (`CompleteSpec.holds_compute`), and a chip with assertions where they
+hold on it (`CompleteSpec.holds_compute_of`). That it is the only satisfying assignment below each
+vector's width is not proved: the expressions and constraints read only bits below widths
+(`Chip.WidthsFit`, `Chip.holds_congr`), but a witness source's relation reads its operands below
+its own vector's width, and well-formedness does not check that those are no wider.
 -/
 
 namespace Arithmetization
@@ -546,16 +548,6 @@ theorem WitnessSource.compute_congr {j : Nat} {source : WitnessSource}
     simp only [WitnessSource.readsBelow, decide_eq_true_eq] at h
     simp only [WitnessSource.compute, hv x h]
 
-theorem computeRev_append (sources : List WitnessSource) (widths : List Nat)
-    (inputs : Nat → Bits) (xs ys : List Expression) {j : Nat} (hj : j < ys.length) :
-    computeRev sources widths inputs (xs ++ ys) j = computeRev sources widths inputs ys j := by
-  induction xs with
-  | nil => rfl
-  | cons x xs ih =>
-    simp only [List.cons_append, computeRev]
-    have hne : ¬ (j = (xs ++ ys).length) := by simp only [List.length_append]; omega
-    simp only [hne, ↓reduceIte, ih]
-
 theorem computeRev_of_ge (sources : List WitnessSource) (widths : List Nat)
     (inputs : Nat → Bits) : ∀ (l : List Expression) {j : Nat}, l.length ≤ j →
       computeRev sources widths inputs l j = fun _ => false
@@ -660,7 +652,8 @@ theorem Chip.computes_compute (chip : Chip) (hwf : chip.WellFormed = true)
     · refine valueRev_eq_computeRev chip.witnessSources chip.committedWidths inputs pos _
         (fun _ => rfl) _ (fun k e h => ?_) (fun k e id h hop => ?_) (fun _ _ => rfl) k hk
       · simpa using readsEarlierFrom_getElem? (Chip.WellFormed.readsEarlier hwf) (by simpa using h)
-      · simpa using sourcesReadEarlierFrom_getElem? (Chip.WellFormed.sourcesReadEarlier hwf) (by simpa using h) hop
+      · simpa using sourcesReadEarlierFrom_getElem? (Chip.WellFormed.sourcesReadEarlier hwf)
+          (by simpa using h) hop
     · rw [valueRev_of_ge _ _ (by omega)]
       exact (computeRev_of_ge _ _ _ _ (by omega)).symm
   intro id source hsource
@@ -675,6 +668,15 @@ theorem Chip.computes_compute (chip : Chip) (hwf : chip.WellFormed = true)
 theorem Chip.compute_input (chip : Chip) (inputs : Nat → Bits) {id : Nat}
     (h : chip.witnessSources.getD id .input = .input) : chip.compute inputs id = inputs id := by
   simp only [Chip.compute, h, WitnessSource.compute]
+
+/-- **A chip holds on what it computes from inputs that meet its assertions**: for a chip whose
+program asserts, the precondition of `TypedChip.CompleteOn`. -/
+theorem CompleteSpec.holds_compute_of {prog : BuilderM Unit} (h : CompleteSpec A prog)
+    (hwf : (build prog).WellFormed = true) (inputs : Nat → Bits)
+    (has : ∀ c ∈ (prog.run {}).2.assertions,
+      (build prog).RowHolds ((build prog).compute inputs) c) :
+    (build prog).Holds ((build prog).compute inputs) :=
+  (h.holds_iff hwf _).mpr ⟨(build prog).computes_compute hwf inputs, has⟩
 
 /-- **A chip with no assertions has a satisfying assignment for any inputs**: the one witness
 generation computes. -/

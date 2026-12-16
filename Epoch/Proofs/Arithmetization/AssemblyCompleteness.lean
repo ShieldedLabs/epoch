@@ -1359,17 +1359,20 @@ theorem assemblyFacts_of_lower {α : Type} {program : CircuitM α} {publics : α
 
 /-! ## Assembling is complete -/
 
-/-- **Assembling is complete.** If the circuit a program assembles lowers to `C` and every chip
-the program calls is complete, then from any private inputs, the witness generation computes
-satisfies `C` on the public input of its public terms' bits. -/
+/-- **Assembling is complete.** If the circuit a program assembles lowers to `C`, then from
+private inputs `privates` under which each call's chip holds on what it computes from what the
+call passes (`Entry.CallsHoldAll`, which `CallsComplete` gives for any private inputs and
+`CallsHoldIn` under a condition), the witness generation computes satisfies `C` on the public
+input of its public terms' bits. -/
 theorem assemble_complete {α : Type} (program : CircuitM α) (publics : α → List Term)
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
-    (hT : CallsComplete program) (privates : Nat → Bits) :
+    (privates : Nat → Bits)
+    (hcalls : Entry.CallsHoldAll (computedEnv program privates) (program {}).2.2) :
     C.Satisfies (assembledPublic program publics C privates)
       (assembledWitness program publics C privates) := by
   obtain ⟨cnt, hf, hpfit⟩ := assemblyFacts_of_lower hC
   obtain ⟨-, -, hw⟩ := log_of_lower hC
-  have hlog := holdsAll_computedEnv hf.num hT privates
+  have hlog := holdsAll_computedEnv hf.num privates hcalls
   have hholds := hf.holds hlog
   -- The assembled circuit is the builder's, finished, with more errors that lowering ruled out.
   have hregions : (assemble program publics).regions = (assembled program publics).1.regions :=

@@ -471,9 +471,8 @@ def CircuitBuilder.finish (s : CircuitBuilder) : Circuit where
     s.publicOutputs.toList.map fun (id, e) => s.equate e (.publicValue id) e.width
 
 /-- Each committed placement of `S`'s copy constraints reads bits inside its vector's width: what
-a witness holds there is the vector's, not a neighbour's. A circuit the builder makes has this
-from its fit checks (`Circuit.errors`); a check of the circuit as data keeps completeness from
-resting on that. -/
+a witness holds there is the vector's, not a neighbour's. The builder's fit checks
+(`Circuit.errors`) should give this, but that is not proved, so assembly checks it. -/
 def Circuit.PlacementsFit (S : Circuit) : Bool :=
   S.copyConstraints.all fun c => c.committed.all fun p =>
     p.sourceLow + p.length ≤

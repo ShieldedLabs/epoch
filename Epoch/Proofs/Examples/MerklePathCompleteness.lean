@@ -118,7 +118,9 @@ satisfies `C` on the public input of `root`. -/
 theorem complete (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C) :
     (reduction n C).Complete (Relation n) := by
   intro root w hrel
-  have hsat := assemble_complete (program n) publics hC (program_calls n) (privatesOf w)
+  have hcalls : Entry.CallsHoldAll (computedEnv (program n) (privatesOf w)) (program n {}).2.2 :=
+    callsHoldAll_of_complete _ _ (program_calls n {})
+  have hsat := assemble_complete (program n) publics hC (privatesOf w) hcalls
   show C.toSystem.Satisfies (encodePublic C root)
     (assembledWitness (program n) publics C (privatesOf w))
   suffices hpub : assembledPublic (program n) publics C (privatesOf w) = encodePublic C root by
@@ -126,7 +128,7 @@ theorem complete (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C) :
   obtain ⟨c, hnum, -⟩ := log_of_lower hC
   -- The environment witness generation computes: its private inputs are the witness's.
   let env := computedEnv (program n) (privatesOf w)
-  have hlog := holdsAll_computedEnv hnum (program_calls n) (privatesOf w)
+  have hlog := holdsAll_computedEnv hnum (privatesOf w) hcalls
   have hpriv : ∀ id, env (.privateInput id) = privatesOf w id := fun id =>
     (computeAll_frame _ {} c _ hnum _ fun _ _ hv => by cases hv).trans rfl
   obtain ⟨hleaf, hpath⟩ := handles_terms n

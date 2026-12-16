@@ -6,14 +6,19 @@ import Epoch.Arithmetization.Encoding
 # A log holds in the environment witness generation computes
 
 From any bits for the private inputs, witness generation computes an environment call by call:
-each call's vectors are what its chip computes (`Chip.compute`) from the values passed. If every
-chip the log calls is complete, holding on what it computes from any inputs (`TypedChip.Complete`),
-the log holds in that environment (`holdsAll_computedEnv`): a call's inputs read only earlier
-calls and private inputs, which later calls leave alone, and a chip's computed inputs are what
-the call passes, its inputs being plain (`Chip.InputsPlain`).
+each call's vectors are what its chip computes (`Chip.compute`) from the values passed. If each
+call's chip holds on what it computes from what the call passes (`Entry.CallsHoldAll`), the log
+holds in that environment (`holdsAll_computedEnv`): a call's inputs read only earlier calls and
+private inputs, which later calls leave alone, and a chip's computed inputs are what the call
+passes, its inputs being plain (`Chip.InputsPlain`).
 
-Which chips a program calls is a property of its log, so `CallsComplete` states it of a program
-and composes as specifications do, with nothing evaluated.
+That obligation is the chips': a chip with no assertions holds on what it computes from any
+inputs (`TypedChip.Complete`), and a chip with assertions on inputs that meet them
+(`TypedChip.CompleteOn`, from `CompleteSpec.holds_compute_of`), which the statement's relation
+must give. `CallsComplete` states of a program that every chip it calls is complete outright,
+which discharges the obligation in every environment (`callsHoldAll_of_complete`);
+`CallsHoldIn` states it of a program under a condition on the environment, for chips complete
+only on some inputs. Both compose as specifications do, with nothing evaluated.
 -/
 
 namespace Arithmetization
@@ -23,6 +28,11 @@ namespace Arithmetization
 /-- Chip `T` holds on what it computes from any inputs: it asserts nothing its sources do not
 compute, as with a chip whose program adds no assertions (`CompleteSpec.holds_compute`). -/
 def TypedChip.Complete (T : TypedChip) : Prop := ∀ inputs, T.chip.Holds (T.chip.compute inputs)
+
+/-- Chip `T` holds on what it computes from inputs that meet `P`: for a chip with assertions,
+`P` says its assertions hold on what it computes (`CompleteSpec.holds_compute_of`). -/
+def TypedChip.CompleteOn (T : TypedChip) (P : (Nat → Bits) → Prop) : Prop :=
+  ∀ inputs, P inputs → T.chip.Holds (T.chip.compute inputs)
 
 mutual
 /-- Every chip entry `e` calls is complete. -/
@@ -44,6 +54,40 @@ theorem callsCompleteAll_append :
   | e :: es, l₂ => by
     simp only [List.cons_append, Entry.CallsCompleteAll, callsCompleteAll_append es l₂,
       and_assoc]
+
+mutual
+/-- Entry `e`'s calls' chips hold in `env` on what they compute from what the calls pass. -/
+def Entry.CallsHold (env : Env) : Entry → Prop
+  | .privateInput .. => True
+  | .call T _ inputs => T.chip.Holds (T.chip.compute (inputBits env T.interface.inputs inputs))
+  | .composite _ entries => Entry.CallsHoldAll env entries
+
+/-- `Entry.CallsHold`, over a list. -/
+def Entry.CallsHoldAll (env : Env) : List Entry → Prop
+  | [] => True
+  | e :: es => e.CallsHold env ∧ Entry.CallsHoldAll env es
+end
+
+theorem callsHoldAll_append (env : Env) :
+    ∀ (l₁ l₂ : List Entry), Entry.CallsHoldAll env (l₁ ++ l₂) ↔
+      Entry.CallsHoldAll env l₁ ∧ Entry.CallsHoldAll env l₂
+  | [], _ => by simp [Entry.CallsHoldAll]
+  | e :: es, l₂ => by
+    simp only [List.cons_append, Entry.CallsHoldAll, callsHoldAll_append env es l₂, and_assoc]
+
+mutual
+/-- Complete chips hold on what they compute, in any environment. -/
+theorem callsHold_of_complete (env : Env) : ∀ e : Entry, e.CallsComplete → e.CallsHold env
+  | .privateInput .., _ => trivial
+  | .call _ _ _, h => h _
+  | .composite _ entries, h => callsHoldAll_of_complete env entries h
+
+/-- `callsHold_of_complete`, over a list. -/
+theorem callsHoldAll_of_complete (env : Env) : ∀ es : List Entry, Entry.CallsCompleteAll es →
+    Entry.CallsHoldAll env es
+  | [], _ => trivial
+  | e :: es, h => ⟨callsHold_of_complete env e h.1, callsHoldAll_of_complete env es h.2⟩
+end
 
 /-- Every chip program `prog` calls, from any counters, is complete. -/
 def CallsComplete {α : Type} (prog : CircuitM α) : Prop :=
@@ -88,6 +132,55 @@ theorem privateInputs (n w : Nat) : CallsComplete (privateInputs n w) :=
   ofFnM fun _ => privateInput w
 
 end CallsComplete
+
+/-- In every environment that meets `P`, each chip program `prog` calls, from any counters,
+holds on what it computes from what the call passes: for a program that calls chips complete
+only on some inputs, `P` carries what the statement's relation says of those inputs. -/
+def CallsHoldIn {α : Type} (prog : CircuitM α) (P : Env → Prop) : Prop :=
+  ∀ c env, P env → Entry.CallsHoldAll env (prog c).2.2
+
+namespace CallsHoldIn
+
+variable {P : Env → Prop}
+
+theorem of_complete {α : Type} {prog : CircuitM α} (h : CallsComplete prog) :
+    CallsHoldIn prog P :=
+  fun c env _ => callsHoldAll_of_complete env _ (h c)
+
+theorem pure {α : Type} (a : α) : CallsHoldIn (Pure.pure a : CircuitM α) P :=
+  fun _ _ _ => by simp [Entry.CallsHoldAll]
+
+theorem bind {α β : Type} {m : CircuitM α} {f : α → CircuitM β} (hm : CallsHoldIn m P)
+    (hf : ∀ a, CallsHoldIn (f a) P) : CallsHoldIn (m >>= f) P := fun c env hp => by
+  rw [run_bind, callsHoldAll_append]
+  exact ⟨hm c env hp, hf _ _ env hp⟩
+
+/-- A call of a chip complete on inputs meeting `Q`, whose inputs meet it wherever `P` holds. -/
+theorem callTyped {T : TypedChip} {Q : (Nat → Bits) → Prop} (hT : T.CompleteOn Q)
+    (inputs : Values T.interface.inputs)
+    (h : ∀ env, P env → Q (inputBits env T.interface.inputs inputs)) :
+    CallsHoldIn (callTyped T inputs) P :=
+  fun _ env hp => ⟨hT _ (h env hp), trivial⟩
+
+theorem composite {α : Type} {name : String} {body : CircuitM α} (h : CallsHoldIn body P) :
+    CallsHoldIn (composite name body) P :=
+  fun c env hp => ⟨h c env hp, trivial⟩
+
+theorem foldlM {β γ : Type} {f : β → γ → CircuitM β} (h : ∀ acc x, CallsHoldIn (f acc x) P) :
+    ∀ (xs : List γ) (init : β), CallsHoldIn (xs.foldlM f init) P
+  | [], _ => pure _
+  | x :: xs, init => by
+    rw [List.foldlM_cons]
+    exact bind (h init x) fun acc => foldlM h xs acc
+
+theorem ofFnM {α : Type} : ∀ {n : Nat} {f : Fin n → CircuitM α},
+    (∀ i, CallsHoldIn (f i) P) → CallsHoldIn (Vector.ofFnM f) P
+  | 0, _, _ => by rw [Vector.ofFnM_zero]; exact pure _
+  | n + 1, f, h => by
+    rw [Vector.ofFnM_succ]
+    exact bind (ofFnM fun i => h i.castSucc) fun _ => bind (h (Fin.last n)) fun _ => pure _
+
+end CallsHoldIn
 
 /-! ## The computed environment holds -/
 
@@ -188,6 +281,35 @@ theorem computeAll_frame : ∀ (es : List Entry) (c c' : Counters) (env : Env),
         compute_frame e c c₁ env he v fun k id hk => by have := hv k id hk; omega]
 end
 
+/-- A term that reads only calls before `c.calls` and any private input means the same in two
+environments that agree on those. -/
+theorem eval_agree {T : TypedChip} {env envF : Env} {c : Counters}
+    {inputs : Values T.interface.inputs}
+    (hreads : inputs.terms.all (·.Reads c.calls c.privateInputs) = true) {t : Term}
+    (ht : t ∈ inputs.terms)
+    (hcalls : ∀ k' id, k' < c.calls → envF (.call k' id) = env (.call k' id))
+    (hprivates : ∀ id, envF (.privateInput id) = env (.privateInput id)) :
+    t.eval envF = t.eval env := by
+  refine Term.eval_congr fun p hp => ?_
+  have := List.all_eq_true.mp (List.all_eq_true.mp hreads t ht) p hp
+  cases hsrc : p.source with
+  | call k' id =>
+    rw [hsrc] at this; simp only [decide_eq_true_eq] at this
+    exact hcalls k' id this
+  | privateInput id => exact hprivates id
+
+/-- What a call passes is the same in two environments that give its terms the same bits. -/
+theorem inputBits_congr {segments : List Segment} {env env' : Env} (inputs : Values segments)
+    (h : ∀ t ∈ inputs.terms, t.eval env = t.eval env') :
+    inputBits env segments inputs = inputBits env' segments inputs := by
+  funext id
+  simp only [inputBits]
+  cases hf : ((Segment.flatten segments).zip inputs.terms).find? (·.1.1 == id) with
+  | none => rfl
+  | some x =>
+    obtain ⟨p, t⟩ := x
+    exact h t (List.of_mem_zip (List.mem_of_find?_eq_some hf)).2
+
 /-- A call's computed input vectors are the values it passes. -/
 theorem compute_inputs {T : TypedChip} {env envF : Env} {k : Nat} {c : Counters}
     (inputs : Values T.interface.inputs)
@@ -241,9 +363,10 @@ theorem compute_inputs {T : TypedChip} {env envF : Env} {k : Nat} {c : Counters}
 
 mutual
 /-- **An entry holds in the computed environment**: in every environment that agrees with
-it on the calls so far and on the private inputs, if every chip it calls is complete. -/
+it on the calls so far and on the private inputs, if each call's chip holds there on what it
+computes from what the call passes. -/
 theorem compute_holds : ∀ (e : Entry) (c c' : Counters) (env envF : Env),
-    e.numbered c = some c' → e.CallsComplete →
+    e.numbered c = some c' → e.CallsHold envF →
     (∀ k id, k < c'.calls → envF (.call k id) = e.compute env (.call k id)) →
     (∀ id, envF (.privateInput id) = env (.privateInput id)) → e.Holds envF
   | .privateInput .., _, _, _, _, _, _, _, _ => trivial
@@ -258,7 +381,12 @@ theorem compute_holds : ∀ (e : Entry) (c c' : Counters) (env envF : Env),
       refine ⟨?_, compute_inputs (c := c) inputs hk.2 (fun k' id hk'' => ?_) hprivates hk'⟩
       · have : (fun id => envF (.call k id)) =
             T.chip.compute (inputBits env T.interface.inputs inputs) := funext hk'
-        rw [this]; exact hT _
+        rw [this, inputBits_congr inputs fun t ht => (eval_agree (c := c) hk.2 ht
+          (fun k' id hk'' => ?_) hprivates).symm]
+        · exact hT
+        · rw [hcalls k' id (by simp; omega)]
+          simp only [Entry.compute]
+          rw [ite_eq_right_iff.mpr (fun h => absurd h (by omega))]
       · rw [hcalls k' id (by simp; omega)]
         simp only [Entry.compute]
         rw [ite_eq_right_iff.mpr (fun h => absurd h (by omega))]
@@ -268,7 +396,7 @@ theorem compute_holds : ∀ (e : Entry) (c c' : Counters) (env envF : Env),
 
 /-- **Entries hold in the computed environment.** -/
 theorem computeAll_holds : ∀ (es : List Entry) (c c' : Counters) (env envF : Env),
-    Entry.numberedAll c es = some c' → Entry.CallsCompleteAll es →
+    Entry.numberedAll c es = some c' → Entry.CallsHoldAll envF es →
     (∀ k id, k < c'.calls → envF (.call k id) = Entry.computeAll env es (.call k id)) →
     (∀ id, envF (.privateInput id) = env (.privateInput id)) → Entry.HoldsAll envF es
   | [], _, _, _, _, _, _, _, _ => trivial
@@ -287,13 +415,14 @@ theorem computeAll_holds : ∀ (es : List Entry) (c c' : Counters) (env envF : E
         exact (compute_frame e c c₁ env he _ fun _ _ hv => by cases hv).symm
 end
 
-/-- **A program's log holds in the environment witness generation computes**, from any private
-inputs, if every chip it calls is complete and the log is numbered as lowering checks. -/
+/-- **A program's log holds in the environment witness generation computes**, from private
+inputs `privates`, if each call's chip holds there on what it computes from what the call passes
+and the log is numbered as lowering checks. -/
 theorem holdsAll_computedEnv {α : Type} {program : CircuitM α} {c : Counters}
-    (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (hT : CallsComplete program)
-    (privates : Nat → Bits) :
+    (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates : Nat → Bits)
+    (hcalls : Entry.CallsHoldAll (computedEnv program privates) (program {}).2.2) :
     Entry.HoldsAll (computedEnv program privates) (program {}).2.2 :=
-  computeAll_holds _ {} c _ _ hnum (hT {}) (fun _ _ _ => rfl) fun _ => by
+  computeAll_holds _ {} c _ _ hnum hcalls (fun _ _ _ => rfl) fun _ => by
     exact computeAll_frame _ {} c _ hnum _ fun _ _ hv => by cases hv
 
 end Arithmetization

@@ -216,8 +216,8 @@ def logErrors {α : Type} (program : CircuitM α) (publics : α → List Term) :
 
 /-- The circuit of program `program`, whose public values are `publics` of its result. Beside
 the circuit's errors, its log's, and, for a circuit with no other error, a copy constraint that
-reads past a vector's width (`Circuit.PlacementsFit`), which completeness needs; the circuit's
-fit checks rule that out, so it is never the only error. -/
+reads past a vector's width (`Circuit.PlacementsFit`), which completeness needs. The circuit's fit
+checks should rule that out, but that is not proved, so it is checked here. -/
 def assemble {α : Type} (program : CircuitM α) (publics : α → List Term) : Circuit :=
   let c := (assembled program publics).1.finish
   { c with errors := logErrors program publics ++
