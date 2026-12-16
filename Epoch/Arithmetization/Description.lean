@@ -360,7 +360,7 @@ def describeRuns (log : List Entry) (homes : Homes) (s : CircuitBuilder) :
         described := described.set! i (some ⟨scopes[i]!, index, arguments⟩)
   let some (some root) := described.back? | throw "internal: the circuit's run was not described"
   pure ⟨definitions, root.definition, root.arguments,
-    s.publicOutputs.toList.map fun (id, e) => s.equate e (.publicValue id) e.width⟩
+    s.publicOutputs.toList.flatMap fun (id, e) => s.publicOutputConstraints id e⟩
 
 /-- The description of the circuit program `program` assembles, whose public values are
 `publics` of its result, if its expansion is the circuit's copy constraints. -/

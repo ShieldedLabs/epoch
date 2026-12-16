@@ -91,6 +91,13 @@ def Values.of : (segments : List Segment) → (call : Nat) → Values segments
 /-- An environment: the bits of each variable. -/
 abbrev Env := Var → Bits
 
+/-- The `w`-bit word a value holds. -/
+abbrev wordOf {w : Nat} (env : Env) (v : Value w) : BitVec w := toWord w (v.term.eval env)
+
+/-- The words of a vector of values. -/
+abbrev wordsOf {w n : Nat} (env : Env) (v : Vector (Value w) n) : Vector (BitVec w) n :=
+  Vector.ofFn fun k => wordOf env v[k]
+
 /-- An entry of a log. -/
 inductive Entry where
   /-- Private input `id`, of `width` bits. -/

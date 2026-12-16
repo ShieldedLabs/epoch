@@ -129,6 +129,23 @@ theorem Spec.foldlM {β γ δ : Type} {f : β → γ → CircuitM β} (μ : β �
     exact Spec.seq (h init x) fun acc =>
       (Spec.foldlM μ next h xs acc).mono fun _ _ hr hacc => by rw [hr, hacc, List.foldl_cons]
 
+/-- `Spec.foldlM`, with a fact of each step besides its move of the meaning: if the step on `x`
+also shows `Q x`, the run shows `Q x` of every `x`. -/
+theorem Spec.foldlM_facts {β γ δ : Type} {f : β → γ → CircuitM β} (μ : β → Env → δ)
+    (next : Env → δ → γ → δ) (Q : γ → Env → Prop)
+    (h : ∀ acc x, Spec (f acc x) fun r env => μ r env = next env (μ acc env) x ∧ Q x env) :
+    ∀ (xs : List γ) (init : β), Spec (xs.foldlM f init)
+      fun r env => μ r env = xs.foldl (next env) (μ init env) ∧ ∀ x ∈ xs, Q x env
+  | [], _ => Spec.pure fun _ => ⟨rfl, fun _ h => absurd h (by simp)⟩
+  | x :: xs, init => by
+    rw [List.foldlM_cons]
+    exact Spec.seq (h init x) fun acc =>
+      (Spec.foldlM_facts μ next Q h xs acc).mono fun _ _ hr hacc =>
+        ⟨by rw [hr.1, hacc.1, List.foldl_cons], fun y hy => by
+          rcases List.mem_cons.mp hy with rfl | hy
+          · exact hacc.2
+          · exact hr.2 y hy⟩
+
 /-- A vector of results, each with its specification. -/
 theorem Spec.ofFnM {α : Type} :
     ∀ {n : Nat} {f : Fin n → CircuitM α} {φ : Fin n → α → Env → Prop},
@@ -145,13 +162,6 @@ theorem Spec.ofFnM {α : Type} :
       rw [Vector.getElem_push_lt j.isLt]; exact this
 
 /-! ## Values as words -/
-
-/-- The `w`-bit word a value holds. -/
-abbrev wordOf {w : Nat} (env : Env) (v : Value w) : BitVec w := toWord w (v.term.eval env)
-
-/-- The words of a vector of values. -/
-abbrev wordsOf {w n : Nat} (env : Env) (v : Vector (Value w) n) : Vector (BitVec w) n :=
-  Vector.ofFn fun k => wordOf env v[k]
 
 theorem eval_constant (env : Env) (w n row : Nat) :
     (Value.constant w n).term.eval env row = (decide (row < w) && n.testBit row) := by

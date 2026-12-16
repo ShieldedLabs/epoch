@@ -75,6 +75,18 @@ def hash (key : Vector (Value 32) 8) (message : List (Value 32)) (length : Nat)
   let blocks := max 1 ((length + 63) / 64)
   (List.range blocks).foldlM (hashBlock message length blocks swap) key
 
+/-- BLAKE3 `keyed_hash` of a message of `length` bytes, at most 1024, held as its
+little-endian words, one per 4 bytes, the last one partial if `length` is not a multiple of 4:
+the hash, and an assertion that the unused bytes of a partial last word are zero, so that the
+words are the bytes' (`keyedHash_spec`). -/
+def keyedHash (key : Vector (Value 32) 8) (message : List (Value 32)) (length : Nat)
+    (h : length ≤ 1024 := by decide) : CircuitM (Vector (Value 32) 8) := do
+  let digest ← hash key message length .none h
+  if length % 4 ≠ 0 then
+    assertValueZero ((message.getD (length / 4) default).slice (8 * (length % 4))
+      (32 - 8 * (length % 4)))
+  return digest
+
 /-- A 32-byte Merkle node, a composite chip: the keyed hash of `child` and `sibling`, with `child`
 first if `bit` is 0 and second if it is 1. -/
 def merkleNode (key child sibling : Vector (Value 32) 8) (bit : Value 1) :

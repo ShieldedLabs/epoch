@@ -644,7 +644,7 @@ theorem AssemblyFacts.holds {env : Env} (hlog : Entry.HoldsAll env log) :
     rw [hkeq] at this
     exact this.symm
   · simp only [CircuitBuilder.finish, List.mem_append, List.mem_flatMap, List.mem_map] at hc
-    rcases hc with (⟨⟨r, inv⟩, hmem, hc⟩ | ⟨⟨j, e⟩, hmem, rfl⟩) | ⟨x, hmem, rfl⟩
+    rcases hc with (⟨⟨r, inv⟩, hmem, hc⟩ | ⟨⟨j, e⟩, hmem, hcm⟩) | ⟨x, hmem, rfl⟩
     · -- A call input's copy constraint: the input's vector is the term the call passes.
       rw [hf.inv.order] at hmem
       obtain ⟨k, hk, hkeq⟩ := List.mem_iff_getElem.mp hmem
@@ -715,6 +715,11 @@ theorem AssemblyFacts.holds {env : Env} (hlog : Entry.HoldsAll env log) :
         exact hfl row hrow
       · cases hs
     · -- A public output's copy constraint: the public value is its term.
+      simp only [CircuitBuilder.publicOutputConstraints] at hcm
+      split at hcm
+      · simp at hcm
+      simp only [List.mem_singleton] at hcm
+      subst hcm
       have hmem' := hmem
       rw [hf.outputs, List.mem_map] at hmem'
       obtain ⟨⟨t, j'⟩, htj, hpair⟩ := hmem'

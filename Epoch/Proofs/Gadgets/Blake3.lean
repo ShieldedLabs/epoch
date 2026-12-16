@@ -499,6 +499,73 @@ theorem hash_spec (key : Vector (Value 32) 8)
     (fun cv i => hashBlock_spec message length swap cv i) _ key).mono fun r env h => ?_
   rw [h, _root_.Blake3.hashWords_eq_foldl _ _ _ _ h₁]
 
+/-- With no swap, a hash's message is its words. -/
+theorem hashWords_swapFirst_false (key : Vector (BitVec 32) 8) (words : List (BitVec 32))
+    (length : Nat) (h₁ : length ≤ 1024) :
+    _root_.Blake3.hashWords key _root_.Blake3.KEYED_HASH (swapFirst false false words) length =
+      _root_.Blake3.hashWords key _root_.Blake3.KEYED_HASH words length := by
+  have hstep : _root_.Blake3.chunkStep _root_.Blake3.KEYED_HASH _root_.Blake3.ROOT 0
+      (swapFirst false false words) length true =
+      _root_.Blake3.chunkStep _root_.Blake3.KEYED_HASH _root_.Blake3.ROOT 0 words length true := by
+    funext cv i
+    cases i with
+    | zero =>
+      simp only [_root_.Blake3.chunkStep, Nat.mul_zero, List.drop_zero, block_swapFirst,
+        swapBlock, swapWords_false]
+    | succ i => simp only [_root_.Blake3.chunkStep, drop_swapFirst]
+  rw [_root_.Blake3.hashWords_eq_foldl _ _ _ _ h₁,
+    _root_.Blake3.hashWords_eq_foldl _ _ _ _ h₁, hstep]
+
+/-- **A keyed hash.** Hashing a message of `length` bytes, at most 1024, held as one word per 4
+bytes, outputs BLAKE3 `keyed_hash` of its first `length` bytes, under the key's bytes. -/
+theorem keyedHash_spec (key : Vector (Value 32) 8) (message : List (Value 32)) (length : Nat)
+    (h₁ : length ≤ 1024) (hlen : message.length = (length + 3) / 4) :
+    Spec (keyedHash key message length h₁) fun r env =>
+      _root_.Blake3.digest (wordsOf env r) =
+        _root_.Blake3.keyedHash (_root_.Blake3.digest (wordsOf env key))
+          (((message.map (wordOf env)).flatMap _root_.Blake3.bytesOfWord).take length) := by
+  -- The keyed hash of the bytes, from the hash of the words and the unused bytes' zeros.
+  have bytes : ∀ (env : Env) (r : Vector (Value 32) 8),
+      wordsOf env r = _root_.Blake3.hashWords (wordsOf env key) _root_.Blake3.KEYED_HASH
+        (message.map (wordOf env)) length →
+      (length % 4 ≠ 0 → ∀ i, 8 * (length % 4) ≤ i → i < 32 →
+        (message.getD (length / 4) default).term.eval env i = false) →
+      _root_.Blake3.digest (wordsOf env r) =
+        _root_.Blake3.keyedHash (_root_.Blake3.digest (wordsOf env key))
+          (((message.map (wordOf env)).flatMap _root_.Blake3.bytesOfWord).take length) := by
+    intro env r hr hz
+    have hlen' : (message.map (wordOf env)).length = (length + 3) / 4 := by simp [hlen]
+    rw [hr, _root_.Blake3.keyedHash, _root_.Blake3.keyWords_digest,
+      _root_.Blake3.wordsOfBytes_take_flatMap _ _ hlen' ?_,
+      _root_.Blake3.length_take_flatMap_bytesOfWord _ hlen']
+    intro hu i h₁ h₂
+    have hin : length / 4 < message.length := by omega
+    rw [List.getD_eq_getElem?_getD, List.getElem?_map, List.getElem?_eq_getElem hin]
+    simp only [Option.map_some, Option.getD_some, getLsbD_toWord, h₂, decide_true,
+      Bool.true_and]
+    have := hz hu i h₁ h₂
+    rwa [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hin, Option.getD_some] at this
+  -- The hash's words, with no swap.
+  have hnone : ∀ env : Env,
+      swapFirst (Swap.none.values.2.term.eval env 0) (Swap.none.values.1.term.eval env 0)
+        (message.map (wordOf env)) = swapFirst false false (message.map (wordOf env)) := by
+    intro env; simp [Swap.values, eval_constant]
+  unfold keyedHash
+  refine Spec.seq (hash_spec key message length .none h₁) fun r => ?_
+  by_cases hu : length % 4 = 0
+  · simp only [hu, ne_eq, not_true_eq_false, ↓reduceIte]
+    refine Spec.pure fun env hr => ?_
+    rw [hnone, hashWords_swapFirst_false _ _ _ h₁] at hr
+    exact bytes env r hr fun h => absurd hu h
+  · simp only [hu, ne_eq, not_false_eq_true, ↓reduceIte]
+    refine Spec.seq (assertValueZero_spec _) fun _ => Spec.pure fun env hz hr => ?_
+    rw [hnone, hashWords_swapFirst_false _ _ _ h₁] at hr
+    refine bytes env r hr fun _ i h₁ h₂ => ?_
+    have := hz (i - 8 * (length % 4)) (by omega)
+    rwa [eval_slice, show 8 * (length % 4) + (i - 8 * (length % 4)) = i by omega,
+      decide_eq_true (show i - 8 * (length % 4) < 32 - 8 * (length % 4) by omega),
+      Bool.true_and] at this
+
 theorem toList_block {words : List (BitVec 32)} (h : words.length = 16) :
     (_root_.Blake3.block words).toList = words := by
   apply List.ext_getElem (by simp [h]); intro j h₁ h₂

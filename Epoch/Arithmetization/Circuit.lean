@@ -349,6 +349,17 @@ def CircuitBuilder.equate (s : CircuitBuilder) (e : LinearExpression) (target : 
   let e := s.resolve e
   copyConstraint (normalize (e.terms ++ [Placement.whole target width])) e.constant
 
+/-- `c` constrains nothing: it has no placements and constant zero, as when a public input is
+made public as itself. -/
+def CopyConstraint.IsEmpty (c : CopyConstraint) : Bool :=
+  c.committed.isEmpty && c.publics.isEmpty && c.constant == 0
+
+/-- The copy constraints of public output `id`, equal to `e`: none if that constrains nothing. -/
+def CircuitBuilder.publicOutputConstraints (s : CircuitBuilder) (id : Nat) (e : LinearExpression) :
+    List CopyConstraint :=
+  let c := s.equate e (.publicValue id) e.width
+  if c.IsEmpty then [] else [c]
+
 /-- The copy constraint asserting `e` is zero. -/
 def CircuitBuilder.assertion (s : CircuitBuilder) (e : LinearExpression) : CopyConstraint :=
   let e := s.resolve e
@@ -404,8 +415,8 @@ def CircuitBuilder.misfits (s : CircuitBuilder) : List String :=
   s.assertions.toList.zipIdx.filterMap fun (e, k) =>
     if s.Fits e then none else some s!"assertion {k} does not fit"
 
-/-- The circuit: each call's copy constraints in call order, then each public output's, then
-each assertion's. -/
+/-- The circuit: each call's copy constraints in call order, then each public output's that
+constrains something, then each assertion's. -/
 def CircuitBuilder.finish (s : CircuitBuilder) : Circuit where
   regions := s.regions
   publicWidths := s.publicWidths
@@ -414,7 +425,7 @@ def CircuitBuilder.finish (s : CircuitBuilder) : Circuit where
   copyConstraints :=
     s.invocationOrder.toList.flatMap (fun (region, invocation) =>
       s.callConstraints region invocation) ++
-    s.publicOutputs.toList.map (fun (id, e) => s.equate e (.publicValue id) e.width) ++
+    s.publicOutputs.toList.flatMap (fun (id, e) => s.publicOutputConstraints id e) ++
     s.assertions.toList.map s.assertion
 
 /-- Each committed placement of `S`'s copy constraints reads bits inside its vector's width: what

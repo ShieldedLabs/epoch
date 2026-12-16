@@ -343,9 +343,18 @@ theorem finish_publicOutput (s : CircuitBuilder) (e : Assignment)
     {id : Nat} {x : LinearExpression} (hmem : (id, x) ∈ s.publicOutputs.toList)
     {row : Nat} (h64 : row < 64) (hw : row < x.width) :
     e.pubBits id row = x.eval (s.val e) row := by
-  refine equate_holds s e x (.publicValue id) _ (h _ ?_) h64 hw
-  simp only [CircuitBuilder.finish]
-  exact List.mem_append_left _ (List.mem_append_right _ (List.mem_map.mpr ⟨(id, x), hmem, rfl⟩))
+  refine equate_holds s e x (.publicValue id) _ ?_ h64 hw
+  by_cases hc : (s.equate x (.publicValue id) x.width).IsEmpty = true
+  · -- A constraint with nothing in it holds.
+    intro row _
+    simp only [CopyConstraint.IsEmpty, Bool.and_eq_true, List.isEmpty_iff, beq_iff_eq] at hc
+    rw [hc.1.1, hc.1.2, hc.2]
+    simp
+  · refine h _ ?_
+    simp only [CircuitBuilder.finish]
+    refine List.mem_append_left _ (List.mem_append_right _
+      (List.mem_flatMap.mpr ⟨(id, x), hmem, ?_⟩))
+    simp [CircuitBuilder.publicOutputConstraints, hc]
 
 /-- If the finished circuit's copy constraints hold, each asserted value is zero, on each of the
 64 rows. -/
