@@ -5,12 +5,12 @@ import Epoch.Arithmetization.Encoding
 /-!
 # A log holds in the environment witness generation computes
 
-From any bits for the private inputs, witness generation computes an environment call by call:
-each call's vectors are what its chip computes (`Chip.compute`) from the values passed. If each
-call's chip holds on what it computes from what the call passes (`Entry.CallsHoldAll`), the log
-holds in that environment (`holdsAll_computedEnv`): a call's inputs read only earlier calls and
-private inputs, which later calls leave alone, and a chip's computed inputs are what the call
-passes, its inputs being plain (`Chip.InputsPlain`).
+From any bits for the private inputs and the public values, witness generation computes an
+environment call by call: each call's vectors are what its chip computes (`Chip.compute`) from the
+values passed. If each call's chip holds on what it computes from what the call passes
+(`Entry.CallsHoldAll`), the log holds in that environment (`holdsAll_computedEnv`): a call's inputs
+read only earlier calls, private inputs and public values, which later calls leave alone, and a
+chip's computed inputs are what the call passes, its inputs being plain (`Chip.InputsPlain`).
 
 That obligation is the chips': a chip with no assertions holds on what it computes from any
 inputs (`TypedChip.Complete`). `CallsComplete` states of a program that every chip it calls is
@@ -358,20 +358,28 @@ end
 /-- The environment witness generation computes, from private inputs `privates`, gives each
 private input its bits there. -/
 theorem computedEnv_privateInput {α : Type} {program : CircuitM α} {c : Counters}
-    (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates : Nat → Bits) (id : Nat) :
-    computedEnv program privates (.privateInput id) = privates id :=
+    (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates publicValues : Nat → Bits)
+    (id : Nat) : computedEnv program privates publicValues (.privateInput id) = privates id :=
+  computeAll_frame _ {} c _ hnum _ fun _ _ hv => by cases hv
+
+/-- The environment witness generation computes, from public values `publicValues`, gives each
+public value its bits there. -/
+theorem computedEnv_publicValue {α : Type} {program : CircuitM α} {c : Counters}
+    (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates publicValues : Nat → Bits)
+    (id : Nat) : computedEnv program privates publicValues (.publicValue id) = publicValues id :=
   computeAll_frame _ {} c _ hnum _ fun _ _ hv => by cases hv
 
 /-- **A program's log holds in the environment witness generation computes**, from private
-inputs `privates`, if each call's chip holds there on what it computes from what the call passes
-and the log is numbered as lowering checks. -/
+inputs `privates` and public values `publicValues`, if each call's chip holds there on what it
+computes from what the call passes, and each value it asserts zero is zero there, and the log is
+numbered as lowering checks. -/
 theorem holdsAll_computedEnv {α : Type} {program : CircuitM α} {c : Counters}
-    (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates : Nat → Bits)
-    (hcalls : Entry.CallsHoldAll (computedEnv program privates) (program {}).2.2) :
-    Entry.HoldsAll (computedEnv program privates) (program {}).2.2 :=
+    (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates publicValues : Nat → Bits)
+    (hcalls : Entry.CallsHoldAll (computedEnv program privates publicValues) (program {}).2.2) :
+    Entry.HoldsAll (computedEnv program privates publicValues) (program {}).2.2 :=
   computeAll_holds _ {} c _ _ hnum hcalls (fun _ _ _ => rfl)
-    (computedEnv_privateInput hnum privates)
-    (fun _ => computeAll_frame _ {} c _ hnum _ fun _ _ hv => by cases hv)
+    (computedEnv_privateInput hnum privates publicValues)
+    (computedEnv_publicValue hnum privates publicValues)
 
 /-! ## Computing each value once -/
 
@@ -472,10 +480,11 @@ theorem Chip.lookup_computeTable (chip : Chip) (inputs : Nat → Bits) (id : Nat
 
 mutual
 /-- **Computing an entry's calls once** gives the environment `Entry.compute` does. -/
-theorem callsEnv_computeCalls (privates : Nat → Bits) : ∀ (e : Entry)
+theorem callsEnv_computeCalls (privates publicValues : Nat → Bits) : ∀ (e : Entry)
     (calls : Array (Array Memo × (Nat → Bits))) (c c' : Counters), e.numbered c = some c' →
-    calls.size = c.calls → (e.computeCalls privates calls).size = c'.calls ∧
-      callsEnv privates (e.computeCalls privates calls) = e.compute (callsEnv privates calls)
+    calls.size = c.calls → (e.computeCalls privates publicValues calls).size = c'.calls ∧
+      callsEnv privates publicValues (e.computeCalls privates publicValues calls) =
+        e.compute (callsEnv privates publicValues calls)
   | .privateInput id w, calls, c, c', h, hs => by
     simp only [Entry.numbered] at h
     split at h
@@ -504,15 +513,15 @@ theorem callsEnv_computeCalls (privates : Nat → Bits) : ∀ (e : Entry)
     · cases h; exact ⟨hs, rfl⟩
     · cases h
   | .composite _ entries, calls, c, c', h, hs =>
-    callsEnv_computeCallsAll privates entries calls c c' h hs
+    callsEnv_computeCallsAll privates publicValues entries calls c c' h hs
 
 /-- `callsEnv_computeCalls`, over a list. -/
-theorem callsEnv_computeCallsAll (privates : Nat → Bits) : ∀ (es : List Entry)
+theorem callsEnv_computeCallsAll (privates publicValues : Nat → Bits) : ∀ (es : List Entry)
     (calls : Array (Array Memo × (Nat → Bits))) (c c' : Counters),
     Entry.numberedAll c es = some c' → calls.size = c.calls →
-      (Entry.computeCallsAll privates calls es).size = c'.calls ∧
-      callsEnv privates (Entry.computeCallsAll privates calls es) =
-        Entry.computeAll (callsEnv privates calls) es
+      (Entry.computeCallsAll privates publicValues calls es).size = c'.calls ∧
+      callsEnv privates publicValues (Entry.computeCallsAll privates publicValues calls es) =
+        Entry.computeAll (callsEnv privates publicValues calls) es
   | [], calls, c, c', h, hs => by
     simp only [Entry.numberedAll, Option.some.injEq] at h
     subst h; exact ⟨hs, rfl⟩
@@ -522,17 +531,18 @@ theorem callsEnv_computeCallsAll (privates : Nat → Bits) : ∀ (es : List Entr
     | none => rw [h₁] at h; cases h
     | some c₁ =>
       rw [h₁, Option.bind_some] at h
-      obtain ⟨hs₁, henv₁⟩ := callsEnv_computeCalls privates e calls c c₁ h₁ hs
-      obtain ⟨hs₂, henv₂⟩ := callsEnv_computeCallsAll privates es _ c₁ c' h hs₁
+      obtain ⟨hs₁, henv₁⟩ := callsEnv_computeCalls privates publicValues e calls c c₁ h₁ hs
+      obtain ⟨hs₂, henv₂⟩ := callsEnv_computeCallsAll privates publicValues es _ c₁ c' h hs₁
       exact ⟨hs₂, by simp only [Entry.computeCallsAll, Entry.computeAll, henv₂, henv₁]⟩
 end
 
 /-- **The environment computed once is `computedEnv`**, for a log numbered as lowering checks. -/
 theorem callsEnv_computeCallsAll_eq {α : Type} {program : CircuitM α} {c : Counters}
-    (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates : Nat → Bits) :
-    callsEnv privates (Entry.computeCallsAll privates #[] (program {}).2.2) =
-      computedEnv program privates := by
-  rw [(callsEnv_computeCallsAll privates _ #[] {} c hnum rfl).2]
+    (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates publicValues : Nat → Bits) :
+    callsEnv privates publicValues
+        (Entry.computeCallsAll privates publicValues #[] (program {}).2.2) =
+      computedEnv program privates publicValues := by
+  rw [(callsEnv_computeCallsAll privates publicValues _ #[] {} c hnum rfl).2]
   unfold computedEnv
   congr 1
 

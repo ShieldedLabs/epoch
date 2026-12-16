@@ -128,10 +128,11 @@ def privatesOf {n : Nat} (w : PathWitness n) : Nat → Bits := fun id =>
 
 open Transaction in
 /-- The reduction from the statement to the chip system `C`. A witness is encoded as witness
-generation computes it from the private inputs the statement's witness gives. -/
+generation computes it from the private inputs the statement's witness gives; no call reads a
+public value. -/
 def reduction (n : Nat) (C : ChipSystem) : Reduction C.toSystem Digest (PathWitness n) where
   encodePublic  := encodePublic C
-  encodeWitness := fun _ w => assembledWitness (program n) publics C (privatesOf w)
+  encodeWitness := fun _ w => assembledWitness (program n) publics C (privatesOf w) fun _ _ => false
   decodeWitness := fun root W => some (extract n C (encodePublic C root) W)
 
 end Examples.MerklePath

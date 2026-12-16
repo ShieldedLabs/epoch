@@ -113,19 +113,21 @@ satisfies `C` on the public input of `root`. -/
 theorem complete (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C) :
     (reduction n C).Complete (Relation n) := by
   intro root w hrel
-  have hcalls : Entry.CallsHoldAll (computedEnv (program n) (privatesOf w)) (program n {}).2.2 :=
+  have hcalls : Entry.CallsHoldAll (computedEnv (program n) (privatesOf w) fun _ _ => false)
+      (program n {}).2.2 :=
     callsHoldAll_of_complete _ _ (program_calls n {})
-  have hsat := assemble_complete (program n) publics hC (privatesOf w) hcalls
+  have hsat := assemble_complete (program n) publics hC (privatesOf w) (fun _ _ => false) hcalls
   show C.toSystem.Satisfies (encodePublic C root)
-    (assembledWitness (program n) publics C (privatesOf w))
-  suffices hpub : assembledPublic (program n) publics C (privatesOf w) = encodePublic C root by
+    (assembledWitness (program n) publics C (privatesOf w) fun _ _ => false)
+  suffices hpub : assembledPublic (program n) publics C (privatesOf w) (fun _ _ => false) =
+      encodePublic C root by
     rw [← hpub]; exact hsat
   obtain ⟨c, hnum, -⟩ := log_of_lower hC
   -- The environment witness generation computes: its private inputs are the witness's.
-  let env := computedEnv (program n) (privatesOf w)
-  have hlog := holdsAll_computedEnv hnum (privatesOf w) hcalls
+  let env := computedEnv (program n) (privatesOf w) fun _ _ => false
+  have hlog := holdsAll_computedEnv hnum (privatesOf w) (fun _ _ => false) hcalls
   have hpriv : ∀ id, env (.privateInput id) = privatesOf w id :=
-    computedEnv_privateInput hnum (privatesOf w)
+    computedEnv_privateInput hnum (privatesOf w) fun _ _ => false
   obtain ⟨hleaf, hpath⟩ := handles_terms n
   have hword : ∀ (id : Nat) (x : BitVec 32), privatesOf w id = (fun i => x.getLsbD i) →
       ∀ (v : Value 32), v.term = Linear.whole 32 (.privateInput id) → wordOf env v = x := by

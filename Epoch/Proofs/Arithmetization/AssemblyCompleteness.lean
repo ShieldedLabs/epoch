@@ -779,17 +779,19 @@ theorem assemblyFacts_of_lower {α : Type} {program : CircuitM α} {publics : α
 /-! ## Assembling is complete -/
 
 /-- **Assembling is complete.** If the circuit a program assembles lowers to `C`, then from
-private inputs `privates` under which each call's chip holds on what it computes from what the
-call passes (`Entry.CallsHoldAll`, which `CallsComplete` gives for any private inputs), the
-witness generation computes satisfies `C` on the public input of its public terms' bits. -/
+private inputs `privates` and public values `publicValues` under which each call's chip holds on
+what it computes from what the call passes, and each asserted value is zero
+(`Entry.CallsHoldAll`, which `CallsComplete` gives for any bits), the witness generation computes
+satisfies `C` on the public input of its public terms' bits: for a public input, public value `j`
+made public as itself, `publicValues j` below its width. -/
 theorem assemble_complete {α : Type} (program : CircuitM α) (publics : α → List Term)
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
-    (privates : Nat → Bits)
-    (hcalls : Entry.CallsHoldAll (computedEnv program privates) (program {}).2.2) :
-    C.Satisfies (assembledPublic program publics C privates)
-      (assembledWitness program publics C privates) := by
+    (privates publicValues : Nat → Bits)
+    (hcalls : Entry.CallsHoldAll (computedEnv program privates publicValues) (program {}).2.2) :
+    C.Satisfies (assembledPublic program publics C privates publicValues)
+      (assembledWitness program publics C privates publicValues) := by
   obtain ⟨cnt, hf, hpfit, hw⟩ := assemblyFacts_of_lower hC
-  have hlog := holdsAll_computedEnv hf.num privates hcalls
+  have hlog := holdsAll_computedEnv hf.num privates publicValues hcalls
   have hholds := hf.holds hlog
   -- The assembled circuit is the builder's, finished, with more errors that lowering ruled out.
   have hregions : (assemble program publics).regions = (assembled program publics).1.regions :=
@@ -869,9 +871,9 @@ theorem assignmentOfMaps_eq (F : CircuitBuilder) (H : Homes) (env : Env) (ts : L
 `assembledWitness`, which `assemble_complete` proves satisfies the lowered circuit. -/
 theorem assembledWords_eq {α : Type} {program : CircuitM α} {publics : α → List Term}
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
-    (privates : Nat → Bits) :
-    assembledWords program publics C (assembledAssignment program publics privates) =
-      Array.ofFn (assembledWitness program publics C privates) := by
+    (privates publicValues : Nat → Bits) :
+    assembledWords program publics C (assembledAssignment program publics privates publicValues) =
+      Array.ofFn (assembledWitness program publics C privates publicValues) := by
   obtain ⟨c, hnum, -⟩ := log_of_lower hC
   simp only [assembledWords, assembledAssignment, assembledWitness, assignmentOfMaps_eq,
     callsEnv_computeCallsAll_eq hnum]
@@ -879,9 +881,9 @@ theorem assembledWords_eq {α : Type} {program : CircuitM α} {publics : α → 
 /-- The public words computed once are `assembledPublic`. -/
 theorem assembledPublicWords_eq {α : Type} {program : CircuitM α} {publics : α → List Term}
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
-    (privates : Nat → Bits) :
-    assembledPublicWords C (assembledAssignment program publics privates) =
-      Array.ofFn (assembledPublic program publics C privates) := by
+    (privates publicValues : Nat → Bits) :
+    assembledPublicWords C (assembledAssignment program publics privates publicValues) =
+      Array.ofFn (assembledPublic program publics C privates publicValues) := by
   obtain ⟨c, hnum, -⟩ := log_of_lower hC
   simp only [assembledPublicWords, assembledAssignment, assembledPublic, assignmentOfMaps_eq,
     callsEnv_computeCallsAll_eq hnum]

@@ -260,12 +260,12 @@ Lean, which are checked by compiled code, and which do not exist yet.
     compression chip does (`compressionChip_holds_compute`). That it is the only one below each
     vector's width is not proved: it would also need each witness source to read its operands
     no wider than its vector, which well-formedness does not check.
-  - *Logs*: witness generation's environment, computed call by call from private inputs
-    (`computedEnv`), holds a numbered log in which each call's chip holds on what it computes
-    from what the call passes (`holdsAll_computedEnv`). That obligation is the chips': a chip
-    with no assertions meets it on any inputs (`TypedChip.Complete`, and `CallsComplete` of a
-    program, which composes); a chip with assertions meets it only on inputs that satisfy them,
-    which the statement's relation must give.
+  - *Logs*: witness generation's environment, computed call by call from private inputs and the
+    public values calls read (`computedEnv`), holds a numbered log in which each call's chip holds
+    on what it computes from what the call passes (`holdsAll_computedEnv`). That obligation is the
+    chips': a chip with no assertions meets it on any inputs (`TypedChip.Complete`, and
+    `CallsComplete` of a program, which composes); a chip with assertions meets it only on inputs
+    that satisfy them, which the statement's relation must give.
   - *Assembly*: the replay places each call and private input so that the assignment giving each
     invocation its call's vectors satisfies the assembled circuit (`AssemblyFacts.holds`).
   - *Lowering*: an assignment that satisfies a circuit encodes to a witness and public input that

@@ -51,7 +51,7 @@ def merklePath (n : Nat) : Out Unit := do
     { leaf, bits := Vector.ofFn fun l => position.testBit l.val
       sib := Vector.ofFn fun l => siblings[l.val]! }
   let privates := MerklePath.privatesOf w
-  let a := assembledAssignment (MerklePath.program n) MerklePath.publics privates
+  let a := assembledAssignment (MerklePath.program n) MerklePath.publics privates fun _ _ => false
   let words := assembledWords (MerklePath.program n) MerklePath.publics C a
   let pub := publicInput C (assembledPublicWords C a)
   if (List.finRange C.publicWords).any fun j => pub j != MerklePath.encodePublic C root j then
