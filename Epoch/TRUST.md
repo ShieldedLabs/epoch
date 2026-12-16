@@ -142,6 +142,14 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **Extraction.** `Reduction.Sound.decode_extracted` and `badEvent_imp` are one-line
   logical steps: there is no model of an extractor, its probability of success, or its running
   time.
+- **A circuit's private witness is laid out by hand.** A reduction encodes its witness from
+  bits for each private input (the Merkle path's `privatesOf`), numbered as its program takes
+  them, and proves that numbering with lemmas about its own program. A generic encoding, reading
+  each handle's private input off its term with one lemma about programs built from
+  `privateInput`, would save each circuit that work. And `Chip.compute`, which `Encoding`'s witness
+  rests on, recomputes earlier positions rather than storing them, so evaluating that witness is
+  too slow to test; memoizing it, with a lemma that it equals the present definition, would let
+  CI check the proved encoding directly.
 
 ## Conventions for extending it
 
