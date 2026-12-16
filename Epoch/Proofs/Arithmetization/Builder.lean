@@ -69,19 +69,22 @@ variable {chip : Chip} (h : chip.WellFormed = true)
 include h
 
 theorem Chip.WellFormed.readsEarlier : readsEarlierFrom 0 chip.expressions = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.1
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.1.1
 
 theorem Chip.WellFormed.inputsNodup : decide (chip.inputs.map (·.name)).Nodup = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.2
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.1.2
 
 theorem Chip.WellFormed.outputsNodup : decide (chip.outputs.map (·.name)).Nodup = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.2
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.2
 
 theorem Chip.WellFormed.sourcesReadEarlier :
     sourcesReadEarlierFrom chip.witnessSources 0 chip.expressions = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.2
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.2
 
 theorem Chip.WellFormed.widthsFit : chip.WidthsFit = true := by
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.2
+
+theorem Chip.WellFormed.inputsPlain : chip.InputsPlain = true := by
   simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.2
 
 end WellFormed
@@ -551,7 +554,8 @@ theorem BuildState.Input.val_eq {w : Nat} {s : BuildState} {v : Nat → Bits} {n
     (h : s.Input v name x) (hwf : s.finish.WellFormed = true) :
     s.val v x.expr = v (s.finish.input name) := by
   obtain ⟨id, hmem, hval⟩ := h
-  rw [hval, Chip.input, NamedVector.lookup_of_mem (of_decide_eq_true (Chip.WellFormed.inputsNodup hwf))
+  rw [hval, Chip.input,
+    NamedVector.lookup_of_mem (of_decide_eq_true (Chip.WellFormed.inputsNodup hwf))
     (by simpa [BuildState.finish] using hmem)]
 
 /-- In a well-formed finished state, output `name` is the chip's output of that name. -/

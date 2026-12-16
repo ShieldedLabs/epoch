@@ -199,13 +199,20 @@ def Chip.WidthsFit (chip : Chip) : Bool :=
   | some widths => constraintsFit widths chip.andConstraints
   | none => false
 
+/-- The chip's inputs are distinct committed vectors, each with source `input`: witness
+generation stores what the call passes. -/
+def Chip.InputsPlain (chip : Chip) : Bool :=
+  (chip.inputs.map (·.id)).Nodup &&
+    chip.inputs.all fun n => chip.witnessSources.getD n.id .input == .input
+
 /-- The chip is well formed: every expression reads only earlier ones, and its inputs, and its
 outputs, have distinct names, every committed vector's witness source reads only positions
-before it, and it reads only bits below the widths of what it reads. -/
+before it, it reads only bits below the widths of what it reads, and its inputs are plain. -/
 def Chip.WellFormed (chip : Chip) : Bool :=
   readsEarlierFrom 0 chip.expressions &&
     (chip.inputs.map (·.name)).Nodup && (chip.outputs.map (·.name)).Nodup &&
-    sourcesReadEarlierFrom chip.witnessSources 0 chip.expressions && chip.WidthsFit
+    sourcesReadEarlierFrom chip.witnessSources 0 chip.expressions && chip.WidthsFit &&
+    chip.InputsPlain
 
 /-! ## Meaning -/
 
