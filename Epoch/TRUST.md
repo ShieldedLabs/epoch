@@ -70,7 +70,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
    it satisfies `C`, as `System.check` (`Epoch/R1CS.lean`) decides, on the public input of the
    specification's root. CI runs this check at depths 32, 5 and 1. At those depths it shows `C`
    is satisfiable, so step 2 is not vacuous there, and that the circuit computes the
-   specification's root on that input. `lake exe check-transaction` does the same for the
+   specification's root on that input. It also checks that the same witness satisfies `C` on no
+   public input with one word changed, in its lowest or highest bit
+   (`checkRejectsChangedPublic`): every public word is bound to the witness, and its high bits
+   are pinned. `lake exe check-transaction` does the same for the
    transaction circuit with 2, 4, 8 and 16 Actions, on the specification's test vectors for 2 and
    4 and on that of 2 repeated for 8 and 16, with the vector's public inputs as the public values
    its calls read, and also checks that the public input it computes is the vector's public input
@@ -122,6 +125,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
   with.
 - The CI workflow and the actions it pins: `lean-action` and the `axiom-audit` tool, which
   checks that every theorem uses only the standard axioms.
+- `lake comparator`, which ships with Lean, for the top-level theorems being the statements in
+  `Statements.lean`: it checks that `Epoch.Theorems` proves each with exactly that statement, using
+  only the standard axioms, and replays them through Lean's kernel and the independent checkers
+  bundled with Lean, in a sandbox.
 
 ## What the proofs do not cover yet
 
@@ -221,6 +228,13 @@ Lean, which are checked by compiled code, and which do not exist yet.
   operation states what it needs in its types where it can, and otherwise adds its rule here, with
   its test. And a specification's hypotheses should exclude only what no caller needs: `hash_spec`
   once assumed a non-empty message, which hid that the gadget hashed the empty one wrongly.
+- **A specification's hypotheses are about how a call is built, never about witness values.** Each
+  hypothesis is an obligation every caller meets when it builds the call: a length, a width, how
+  a message is laid out (`hash_spec`'s `length ≤ 1024`, `keyedHash_spec`'s message length). The
+  prover chooses the witness, so a hypothesis on a value it chooses could never be met by the
+  circuit's soundness theorem; one found while proving soundness is a missing constraint, and
+  the fix is the constraint. A gadget's doc comment names any hypothesis that is not plainly of
+  this kind.
 - **Public inputs are decoded generically where they can be.** A circuit whose public values are
   words of one width uses `encodeWords` and `decodeWords`, and `Circuit.encodeWords_decodeWords`
   proves its round trip; the transaction's, of several widths, has its own

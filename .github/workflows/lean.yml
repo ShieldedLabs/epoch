@@ -28,11 +28,34 @@ jobs:
         with:
           build-args: --wfail
 
+      # `Statements.lean`, the statements `lake comparator` checks (see the statements job), is
+      # the one Lean file outside the library.
       - name: Check all modules are in the Epoch library
         run: |
-          stray=$(git ls-files -- '*.lean' ':!Epoch/**')
+          stray=$(git ls-files -- '*.lean' ':!Epoch/**' ':!Statements.lean')
           if [ -n "$stray" ]; then
             echo "Lean files outside the Epoch library: $stray"
+            exit 1
+          fi
+
+      # The axiom audit sees what a proof depends on, but not code that changes what compiled
+      # programs compute (the check programs run compiled), nor an `axiom` a module declares but no
+      # theorem uses yet. None of these is used; this keeps it so. Raising `maxHeartbeats` hides a
+      # proof that grows with a circuit, which the time budget below is meant to catch.
+      - name: Check for forbidden constructs
+        run: |
+          pattern='@\[(csimp|implemented_by|extern)|^\s*(private |protected |noncomputable )*(unsafe|partial|opaque|axiom)\b|native_decide|bv_decide|\bsorry\b|\badmit\b|maxHeartbeats|maxRecDepth'
+          if git grep -nE "$pattern" -- 'Epoch/*.lean' | grep -vE ':[0-9]+:\s*--'; then
+            echo "::error::forbidden construct (see the list in this step)"
+            exit 1
+          fi
+
+      # Chained anonymous projections (`h.2.2.1`) break when a conjunction gains a part, and hide
+      # what each part means: name the parts with `obtain ⟨…⟩` instead.
+      - name: Check for chained projections
+        run: |
+          if git grep -nE '\.[0-9]+\.[0-9]+\.[0-9]+' -- 'Epoch/*.lean' | grep -vE ':[0-9]+:\s*--'; then
+            echo "::error::a projection chained three or more deep"
             exit 1
           fi
 
@@ -117,3 +140,31 @@ jobs:
           for actions in 2 16; do
             lake exe check-transaction "$actions"
           done
+
+  # Checks that `Epoch.Theorems` proves each theorem `Statements.lean` states, with exactly that
+  # statement and only the standard axioms (`comparator.json`), and that Lean's kernel and the
+  # independent checkers bundled with Lean (`--paranoid`) accept it, in a sandbox. So a change
+  # that weakens a top-level theorem fails here unless `Statements.lean` changes with it.
+  # A separate job, since the extra checkers take about ten minutes.
+  statements:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # leanprover/lean-action v1.7.1
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
+        with:
+          build-args: --wfail
+
+      # comparator sandboxes the build with bubblewrap, which needs unprivileged user namespaces;
+      # Ubuntu's AppArmor restricts them by default.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Check the top-level statements
+        run: lake comparator --paranoid
