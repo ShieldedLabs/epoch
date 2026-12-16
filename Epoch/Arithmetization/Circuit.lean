@@ -149,21 +149,6 @@ structure Region where
 /-- The width of committed vector `id` of `chip`. -/
 def Chip.committedWidth (chip : Chip) (id : Nat) : Nat := chip.committedWidths.getD id 0
 
-/-- How far a circuit has been built: its calls, its public outputs and each region's
-invocations. -/
-structure Extent where
-  calls             : Nat
-  publicOutputs     : Nat
-  regionInvocations : Array Nat
-  deriving DecidableEq, Repr, Inhabited
-
-/-- One run of a composite chip: its name, and the circuit's extent before and after it. -/
-structure Scope where
-  name   : String
-  before : Extent
-  after  : Extent
-  deriving DecidableEq, Repr, Inhabited
-
 /-- The circuit built so far. -/
 structure CircuitBuilder where
   regions         : Array Region := #[]
@@ -174,8 +159,6 @@ structure CircuitBuilder where
   invocationOrder : Array (Nat × Nat) := #[]
   /-- What the program asked that the circuit cannot mean. -/
   errors          : Array String := #[]
-  /-- Each composite chip's run, as it returned: nothing the circuit means reads them. -/
-  scopes          : Array Scope := #[]
 
 /-- Assembling a circuit: the circuit builder's state. -/
 abbrev AssemblyM := StateM CircuitBuilder
@@ -292,23 +275,6 @@ def regionOf (T : TypedChip) : AssemblyM Nat := modifyGet fun s =>
   match s.regionOf? T with
   | some region => (region, s)
   | none => (s.regions.size, { s with regions := s.regions.push ⟨T.name, T.chip, 0, #[]⟩ })
-
-/-! ## Composite chips
-
-A composite chip's run in the log is replayed under its name: `Internal.composite name body` runs
-`body` and records the calls and public outputs it made (`Scope`), so the circuit can be
-described one composite at a time, in the order the composites return. The description groups
-runs by name and then by shape, so a name only groups: runs that differ get definitions of their
-own. -/
-
-/-- How far `s` has been built. -/
-def CircuitBuilder.extent (s : CircuitBuilder) : Extent :=
-  ⟨s.invocationOrder.size, s.publicOutputs.size, s.regions.map (·.invocations)⟩
-
-/-- Runs `body` as the composite chip `name`. -/
-def Internal.composite {α : Type} (name : String) (body : AssemblyM α) : AssemblyM α := fun s =>
-  let r := body.run s
-  (r.1, { r.2 with scopes := r.2.scopes.push ⟨name, s.extent, r.2.extent⟩ })
 
 /-- Makes `x` the next public value. -/
 def Internal.publish (x : LinearExpression) : AssemblyM Unit := modify fun s =>

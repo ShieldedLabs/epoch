@@ -170,7 +170,7 @@ def Entry.replay (homes : Homes) : Entry → AssemblyM Homes
   | .call T _ inputs => do
     let home ← replayCall T (inputs.terms.map (·.rename homes.origin))
     pure (homes.push home)
-  | .composite name entries => Internal.composite name (Entry.replayAll homes entries)
+  | .composite _ entries => Entry.replayAll homes entries
 
 /-- `Entry.replay`, over a list. -/
 def Entry.replayAll (homes : Homes) : List Entry → AssemblyM Homes
@@ -185,11 +185,9 @@ def publishAll (homes : Homes) : List Term → AssemblyM Unit
     Internal.publish (t.rename homes.origin)
     publishAll homes ts
 
-/-- The log replayed, then the public values made public, as the circuit's root composite chip.
-Returns where each call lives. -/
+/-- The log replayed, then the public values made public. Returns where each call lives. -/
 def replayProgram (log : List Entry) (publics : List Term) : AssemblyM Homes :=
-  Internal.composite "circuit" <|
-    Entry.replayAll #[] log >>= fun homes => publishAll homes publics >>= fun _ => pure homes
+  Entry.replayAll #[] log >>= fun homes => publishAll homes publics >>= fun _ => pure homes
 
 /-- The circuit builder's circuit for program `program`, whose public values are `publics` of
 its result, in order, and where each call lives. -/

@@ -173,8 +173,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
   so no program names a region.
 - **A gadget that calls chips is a composite chip.** It runs its body under `composite name`, a
   node of the log, so the circuit can be described one composite at a time; its specification is
-  its body's (`composite_spec`). The circuit is one root composite, `circuit`: the program's log,
-  then its public values. The description gives a definition per name and shape: runs of one name
+  its body's (`composite_spec`). Assembly places calls with no regard for composites; the
+  description reads the runs off the log, with the whole program as the root, `circuit`, which
+  alone holds the copy constraints of the public values. It gives a definition per name and
+  shape: runs of one name
   whose copy constraints differ beyond their invocations, outside values and constants (as when a
   private input lives in one run's call and reaches the next by a copy constraint) get a
   definition each, and a constant that differs between runs of one definition becomes an argument

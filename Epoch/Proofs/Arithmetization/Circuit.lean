@@ -385,11 +385,6 @@ theorem CircuitBuilder.Grows.trans {s t u : CircuitBuilder} (h₁ : s.Grows t) (
   obtain ⟨c₂, i₂, p₂⟩ := h₂.region r (Nat.lt_of_lt_of_le hr h₁.regions)
   exact ⟨c₂.trans c₁, Nat.le_trans i₁ i₂, p₁.trans p₂⟩
 
-/-- Recording scopes changes nothing growing looks at. -/
-theorem grows_scopes (s : CircuitBuilder) (x : Array Scope) : s.Grows { s with scopes := x } :=
-  ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩, List.prefix_refl _,
-    fun _ _ h => h, List.prefix_refl _⟩
-
 /-! ## Specifications -/
 
 /-- The circuit builder's states, as specifications see them, with assignments of bits. -/
@@ -496,18 +491,6 @@ theorem regionOf_spec (T : TypedChip) :
       · rw [hold r hlt]; exact hs r hlt
       · rw [hnew r (by omega) hr]; simp
     · rw [hold r hr]; exact ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩
-
-/-- **A composite chip.** Its specification is its body's, for a relation that the scopes it
-records do not change. -/
-theorem Internal.composite_spec {α : Type} {pre : CircuitBuilder → Prop} {name : String}
-    {body : AssemblyM α} {R : CircuitBuilder → α → CircuitBuilder → Prop}
-    {φ : α → CircuitBuilder → Assignment → Prop}
-    (hR : ∀ s a t (scopes : Array Scope), R s a t → R s a { t with scopes := scopes })
-    (h : AssemblySpec pre body R φ) : AssemblySpec pre (Internal.composite name body) R φ := by
-  intro s hs hp
-  obtain ⟨wf, g, r, sem⟩ := h s hs hp
-  exact ⟨wf, g.trans (grows_scopes _ _), hR _ _ _ _ r,
-    fun F e hG => sem F e ((grows_scopes _ _).trans hG)⟩
 
 theorem run_publish (x : LinearExpression) (s : CircuitBuilder) :
     (Internal.publish x).run s =

@@ -608,13 +608,10 @@ theorem replay_spec : ∀ (entry : Entry) (homes : Homes) (c c' : Counters),
       (List.getElem_mem (l := inputs.terms) (by simpa using h₂))
     rw [hc] at hr
     exact eval_of_prefix F a hpre hr row
-  | .composite name entries, homes, c, c', h => by
+  | .composite _ entries, homes, c, c', h => by
     simp only [Entry.numbered] at h
     simp only [Entry.replay]
-    refine Internal.composite_spec ?_ (replayAll_spec entries homes c c' h)
-    exact fun _ _ t x ⟨h₁, h₂, h₃, h₄, hinv, hpo, hpl⟩ =>
-      ⟨h₁, h₂, h₃, h₄, hinv.congr rfl rfl fun _ _ h => h, hpo,
-        Entry.PlacedAll.grow (grows_scopes t x) (List.prefix_refl _) entries hpl⟩
+    exact replayAll_spec entries homes c c' h
 
 /-- `replay_spec`, over a list. -/
 theorem replayAll_spec : ∀ (entries : List Entry) (homes : Homes) (c c' : Counters),
@@ -740,10 +737,7 @@ theorem replayProgram_spec (log : List Entry) (ts : List Term) {c : Counters}
         ∀ j (h : j < ts.length), toWord ts[j].width (a.pubBits j) =
           toWord ts[j].width (F.eval a (ts[j].rename homes.origin))) := by
   unfold replayProgram
-  refine Internal.composite_spec (fun _ _ t x ⟨h₁, h₂, h₃, h₄, hinv, hpl⟩ =>
-    ⟨h₁, h₂, h₃, h₄, hinv.congr rfl rfl fun _ _ h => h,
-      Entry.PlacedAll.grow (grows_scopes t x) (List.prefix_refl _) log hpl⟩)
-    (Logic.Spec.intro fun s wf hs => ?_)
+  refine Logic.Spec.intro fun s wf hs => ?_
   subst hs
   refine Logic.step (replayAll_spec log #[] {} c hnum) wf ⟨rfl, rfl, replayInv_empty⟩
     fun homes t wf _ ⟨hc, hp, _, hpw, hinv, hpo, hpl⟩ => ?_

@@ -28,7 +28,7 @@ def constantArguments (call : DefinitionCall) : List Nat :=
 root composite's calls name, and whether its second and third calls pass the layer keys, which
 differ, as constants. -/
 def merkleDescription : Except String (List String × List Nat × Bool) := do
-  let D ← describe (MerklePath.built 3)
+  let D ← describe (MerklePath.program 3) MerklePath.publics
   let calls := ((D.definitions.toList.find? (·.name == "merkle root")).map (·.calls)).getD #[]
   let keys := calls.toList.map constantArguments
   pure (D.definitions.toList.map (·.name), calls.toList.map (·.definition),
@@ -40,16 +40,16 @@ def merkleDescription : Except String (List String × List Nat × Bool) := do
 /-- A call of `idChip` on the constant 3. -/
 def callIdOnThree : CircuitM Unit := do let _ ← callTyped idTyped (#v[Value.constant 8 3], ())
 
-/-- The circuit `program` assembles, with no public values, as the builder holds it. -/
-def builtOf (program : CircuitM Unit) : CircuitBuilder := (assembled program fun _ => []).1
+/-- The description of `program`, with no public values. -/
+def describeOf (program : CircuitM Unit) : Except String Description :=
+  describe program fun _ => []
 
 -- Runs of one name nested in each other: `x` within `x`.
-#guard (describe (builtOf do callIdOnThree; composite "x" (composite "x" callIdOnThree))) matches
-  .ok _
+#guard (describeOf do callIdOnThree; composite "x" (composite "x" callIdOnThree)) matches .ok _
 
 -- A composite whose first run calls no `y`, and whose later run does.
-#guard (describe (builtOf do
+#guard (describeOf do
   composite "x" callIdOnThree
-  composite "x" (composite "y" callIdOnThree))) matches .ok _
+  composite "x" (composite "y" callIdOnThree)) matches .ok _
 
 end Arithmetization.Tests

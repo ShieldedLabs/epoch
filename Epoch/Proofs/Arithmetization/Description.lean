@@ -10,10 +10,12 @@ what the circuit means: every theorem about the circuit's copy constraints, such
 
 namespace Arithmetization
 
-theorem expand_of_describe {s : CircuitBuilder} {D : Description} (h : describe s = .ok D) :
-    D.expand = some s.finish.copyConstraints := by
+theorem expand_of_describe {α : Type} {program : CircuitM α} {publics : α → List Term}
+    {D : Description} (h : describe program publics = .ok D) :
+    D.expand = some (assemble program publics).copyConstraints := by
   unfold describe at h
-  cases hd : describeRuns s with
+  cases hd : describeRuns (program {}).2.2 (assembled program publics).2
+    (assembled program publics).1 with
   | error e => rw [hd] at h; cases h
   | ok D' =>
     rw [hd] at h

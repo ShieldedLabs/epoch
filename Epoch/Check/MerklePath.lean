@@ -38,7 +38,7 @@ def merklePath (n : Nat) : Out Unit := do
       let reasons := c.errors ++
         (if c.privatesHomed then [] else ["a private input lives in no call input"])
       throw s!"the circuit does not lower to a chip system: {reasons}"
-  if let .error e := describe (MerklePath.built n) then
+  if let .error e := describe (MerklePath.program n) MerklePath.publics then
     fail s!"the circuit has no nested description: {e}"
   let leaf := TreeVector.leaf
   let siblings := TreeVector.siblings.take n
