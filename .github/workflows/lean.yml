@@ -37,7 +37,9 @@ jobs:
           fi
 
       # Fails if any declaration depends on an axiom outside the allowlist,
-      # which catches `sorry`, `native_decide` and declared axioms.
+      # which catches `sorry`, `native_decide` and declared axioms. Each check program defines a
+      # root-level `main`, so two cannot be imported together: the modules without one are audited
+      # in one run, and each check program's module in a run of its own.
       - name: Audit axioms
         env:
           AXIOM_AUDIT_TAG: v0.1.2
@@ -48,9 +50,16 @@ jobs:
           test "$(git -C "$tool" rev-parse HEAD)" = "$AXIOM_AUDIT_SHA"
           cp lean-toolchain "$tool/"
           (cd "$tool" && lake build)
-          lake env "$tool/.lake/build/bin/axiom-audit" \
-            --allow propext,Classical.choice,Quot.sound \
-            --root Epoch --modules-from Epoch
+          audit() {
+            lake env "$tool/.lake/build/bin/axiom-audit" \
+              --allow propext,Classical.choice,Quot.sound --root Epoch --modules "$1"
+          }
+          mains=$(git grep -l '^def main' -- 'Epoch/*.lean' | sed 's|\.lean$||; s|/|.|g')
+          audit "$(git ls-files -- 'Epoch/*.lean' | sed 's|\.lean$||; s|/|.|g' |
+            grep -vxF "$mains" | paste -sd, -)"
+          for module in $mains; do
+            audit "$module"
+          done
 
       # Elaborates each module again, timed, and fails if one takes over 45 s, about four times
       # the slowest today: no proof should grow with the size of a circuit, and a proof that
@@ -92,3 +101,8 @@ jobs:
           for depth in 32 5 1; do
             lake exe check-merkle-path "$depth"
           done
+
+      # The keyed hash gadget, run as a circuit, at the lengths around a block's end: its witness
+      # satisfies the lowered system, and the digests it makes public are BLAKE3's.
+      - name: Check the hash gadget against BLAKE3
+        run: lake exe check-hash-gadget

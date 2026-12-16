@@ -9,3 +9,7 @@ globs = ["Epoch.+"]
 [[lean_exe]]
 name = "check-merkle-path"
 root = "Epoch.Check.MerklePath"
+
+[[lean_exe]]
+name = "check-hash-gadget"
+root = "Epoch.Check.HashGadget"
