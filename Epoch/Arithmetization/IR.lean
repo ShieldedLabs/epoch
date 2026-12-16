@@ -30,6 +30,8 @@ inductive Op where
   | shiftLeft (input amount : Nat)
   /-- Every bit is bit 0 of the input, which has width 1. -/
   | broadcast (input : Nat)
+  /-- Bit `i` is bit `i + low` of the input. -/
+  | slice (input low : Nat)
   deriving DecidableEq, Repr
 
 /-- An expression with its width. -/
@@ -64,6 +66,12 @@ inductive WitnessSource where
   /-- The sum of two expressions as integers, modulo `2 ^ width`, XORed with a mask if there is
   one. -/
   | sum (x y : Nat) (mask : Option Nat)
+  /-- The sum of two expressions and bit 0 of a third, the carry in, as integers, modulo
+  `2 ^ width`. -/
+  | sumWithCarry (x y carryIn : Nat)
+  /-- The carry out of the sum of two expressions of `width` bits and bit 0 of a third, the carry
+  in: one bit. -/
+  | carryOut (x y carryIn : Nat) (width : Nat)
   /-- The value of an expression, stored so that a copy constraint can read it. -/
   | expression (x : Nat)
   deriving DecidableEq, Repr
@@ -97,6 +105,7 @@ def Op.readsBelow (j : Nat) : Op → Bool
   | .rotateRight x _   => x < j
   | .shiftLeft x _     => x < j
   | .broadcast x       => x < j
+  | .slice x _         => x < j
 
 /-- Every expression from position `j` on reads only earlier positions. -/
 def readsEarlierFrom : Nat → List Expression → Bool
@@ -108,6 +117,8 @@ def WitnessSource.readsBelow (j : Nat) : WitnessSource → Bool
   | .input          => true
   | .and x y        => x < j && y < j
   | .sum x y mask   => x < j && y < j && mask.all (· < j)
+  | .sumWithCarry x y c => x < j && y < j && c < j
+  | .carryOut x y c _ => x < j && y < j && c < j
   | .expression x   => x < j
 
 /-- From position `j` on, each expression that reads a committed vector comes after every
@@ -167,7 +178,8 @@ def NatMap.width (widths : NatMap) (x : Nat) : Nat := (widths.get? x).getD 0
 
 /-- An operation of width `w` reads only bits below the widths of what it reads, given the
 widths of the committed vectors and `widthOf` each position: a committed vector is at least `w`
-wide, and so is an operand, except that a broadcast reads one bit. -/
+wide, and so is an operand, except that a broadcast reads one bit and a slice from `low` reads
+`low + w`. -/
 def Op.widthsFit (committedWidths : List Nat) (widthOf : Nat → Nat) (w : Nat) : Op → Bool
   | .committed id      => w ≤ committedWidths.getD id 0
   | .constant _        => true
@@ -175,6 +187,7 @@ def Op.widthsFit (committedWidths : List Nat) (widthOf : Nat → Nat) (w : Nat) 
   | .rotateRight x _   => w ≤ widthOf x
   | .shiftLeft x _     => w ≤ widthOf x
   | .broadcast x       => w == 0 || 1 ≤ widthOf x
+  | .slice x low       => w == 0 || low + w ≤ widthOf x
 
 /-- From position `j` on, every expression reads only bits below the widths of what it reads,
 with `widths` the widths of the positions before `j`. Returns the widths of every position, or
@@ -228,6 +241,7 @@ def Op.eval (v : Nat → Bits) (prior : Nat → Bits) (width : Nat) : Op → Bit
   | .rotateRight x n   => fun i => prior x ((i + n) % width)
   | .shiftLeft x n     => fun i => if n ≤ i then prior x (i - n) else false
   | .broadcast x       => fun _ => prior x 0
+  | .slice x low       => fun i => prior x (i + low)
 
 
 /-- The bits of the expression at each position of a list given in reverse, last expression
@@ -259,6 +273,11 @@ def WitnessSource.Holds (val : Nat → Bits) (w : Nat) (out : Bits) : WitnessSou
   | .and x y => ∀ i < w, out i = (val x i && val y i)
   | .sum x y mask => toWord w out =
       (toWord w (val x) + toWord w (val y)) ^^^ ((mask.map fun m => toWord w (val m)).getD 0)
+  | .sumWithCarry x y c => toWord w out =
+      toWord w (val x) + toWord w (val y) + BitVec.ofNat w (val c 0).toNat
+  | .carryOut x y c width => ∀ i < w, out i =
+      (decide (i = 0) && ((toWord width (val x)).toNat + (toWord width (val y)).toNat +
+        (val c 0).toNat).testBit width)
   | .expression x => ∀ i < w, out i = val x i
 
 /-- What source `source` computes for a committed vector of width `w`, given the bits `val` of
@@ -270,6 +289,11 @@ def WitnessSource.compute (val : Nat → Bits) (w : Nat) (input : Bits) : Witnes
   | .sum x y mask => fun i =>
     ((toWord w (val x) + toWord w (val y)) ^^^
       ((mask.map fun m => toWord w (val m)).getD 0)).getLsbD i
+  | .sumWithCarry x y c => fun i =>
+    (toWord w (val x) + toWord w (val y) + BitVec.ofNat w (val c 0).toNat).getLsbD i
+  | .carryOut x y c width => fun i =>
+    decide (i = 0) && ((toWord width (val x)).toNat + (toWord width (val y)).toNat +
+      (val c 0).toNat).testBit width
   | .expression x => val x
 
 /-- The bits of each position of a list of expressions given in reverse, as witness generation

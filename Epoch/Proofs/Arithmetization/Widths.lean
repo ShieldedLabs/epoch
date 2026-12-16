@@ -67,7 +67,7 @@ theorem Op.widthsFit_congr {op : Op} {j : Nat} (h : op.readsBelow j = true)
   | xor a b =>
     simp only [Op.readsBelow, Bool.and_eq_true, decide_eq_true_eq] at h
     simp only [Op.widthsFit, hfg a h.1, hfg b h.2]
-  | rotateRight x _ | shiftLeft x _ | broadcast x =>
+  | rotateRight x _ | shiftLeft x _ | broadcast x | slice x _ =>
     simp only [Op.readsBelow, decide_eq_true_eq] at h
     simp only [Op.widthsFit, hfg x h]
 
@@ -216,6 +216,12 @@ theorem value_congr {chip : Chip} (hwf : chip.WellFormed = true) {v v' : Nat →
         Nat.zero_add] at hfit hreads
       simp only [Op.eval]
       exact ih x hreads 0 (by omega)
+    | slice x low =>
+      rw [hop] at hfit hreads
+      simp only [Op.widthsFit, Op.readsBelow, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq,
+        Nat.zero_add] at hfit hreads
+      simp only [Op.eval]
+      exact ih x hreads (i + low) (by omega)
 
 /-- **A well-formed chip's constraints read only bits below widths**: they hold on two
 assignments that agree below each committed vector's width alike. -/

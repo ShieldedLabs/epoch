@@ -186,7 +186,7 @@ theorem Op.eval_congr {op : Op} {j : Nat} (h : op.readsBelow j = true) (v : Nat 
   | xor a b =>
     simp only [Op.readsBelow, Bool.and_eq_true, decide_eq_true_eq] at h
     simp only [Op.eval, hpq a h.1, hpq b h.2]
-  | rotateRight x _ | shiftLeft x _ | broadcast x =>
+  | rotateRight x _ | shiftLeft x _ | broadcast x | slice x _ =>
     simp only [Op.readsBelow, decide_eq_true_eq] at h
     simp only [Op.eval, hpq x h]
 
@@ -320,6 +320,16 @@ theorem broadcast_spec (a : Vec 1) (w : Nat) :
     ChipSpec (broadcast a w) (fun r F v => F.val v r.expr = fun _ => F.val v a.expr 0) :=
   addExpression_spec _ _
 
+theorem shiftLeft_spec (a : Vec w) (n : Nat) :
+    ChipSpec (shiftLeft a n)
+      (fun r F v => F.val v r.expr = fun i => if n ≤ i then F.val v a.expr (i - n) else false) :=
+  addExpression_spec _ _
+
+theorem slice_spec (a : Vec w) (low width : Nat) :
+    ChipSpec (slice a low width)
+      (fun r F v => F.val v r.expr = fun i => F.val v a.expr (i + low)) :=
+  addExpression_spec _ _
+
 theorem run_addCommitted (w : Nat) (source : WitnessSource) (s : BuildState) :
     (addCommitted w source).run s =
       (⟨s.numExpressions⟩,
@@ -387,6 +397,44 @@ theorem and_spec (x y : Vec w) :
     fun h => ⟨by simp [h.1], by simp [h.2]⟩⟩, fun F v hG _ hS i hi => ?_⟩
   obtain ⟨-, ⟨ys, hy⟩, -, -, -⟩ := hG
   exact (hS ⟨x.expr, y.expr, s.numExpressions, w⟩ (by rw [hy]; simp) i hi).symm
+
+theorem run_pushConstraint (a b c : Vec w) (s : BuildState) :
+    (pushConstraint a b c).run s =
+      ((), { s with constraints := ⟨a.expr, b.expr, c.expr, w⟩ :: s.constraints }) := rfl
+
+/-- A constraint holds on each of its rows. -/
+theorem pushConstraint_spec (a b c : Vec w) :
+    ChipSpec (pushConstraint a b c)
+      (fun _ F v => ∀ i < w, (F.val v a.expr i && F.val v b.expr i) = F.val v c.expr i) := by
+  refine ChipSpec.ofRun fun s _ => ?_
+  rw [run_pushConstraint]
+  refine ⟨⟨⟨[], rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, fun h => h⟩, fun F v hG _ hS i hi => ?_⟩
+  obtain ⟨-, ⟨ys, hy⟩, -, -, -⟩ := hG
+  exact hS ⟨a.expr, b.expr, c.expr, w⟩ (by rw [hy]; simp) i hi
+
+theorem run_assertAndZero (x y : Vec w) (s : BuildState) :
+    (assertAndZero x y).run s =
+      ((), { s with
+        expressions := ⟨w, .constant 0⟩ :: s.expressions
+        numExpressions := s.numExpressions + 1
+        constraints := ⟨x.expr, y.expr, s.numExpressions, w⟩ :: s.constraints
+        assertions := ⟨x.expr, y.expr, s.numExpressions, w⟩ :: s.assertions }) := rfl
+
+/-- No bit is set in both `x` and `y`. -/
+theorem assertAndZero_spec (x y : Vec w) :
+    ChipSpec (assertAndZero x y)
+      (fun _ F v => ∀ i < w, (F.val v x.expr i && F.val v y.expr i) = false) := by
+  refine ChipSpec.ofRun fun s hs => ?_
+  rw [run_assertAndZero]
+  refine ⟨⟨⟨[_], rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩,
+    fun h => ⟨by simp [h.1], h.2⟩⟩, fun F v hG hR hS i hi => ?_⟩
+  have v₀ := val_at (v := v) hR
+    (at_block (ys := [⟨w, .constant 0⟩]) hs rfl hG (k := 0) (by simp))
+  obtain ⟨-, ⟨ys, hy⟩, -, -, -⟩ := hG
+  have row := hS ⟨x.expr, y.expr, s.numExpressions, w⟩ (by rw [hy]; simp) i hi
+  simp only [List.reverse_cons, List.reverse_nil, List.nil_append, List.getElem_cons_zero,
+    Nat.add_zero, Op.eval] at v₀
+  rw [row, v₀]; simp
 
 theorem run_output_committed (name : String) (value : Vec w) (s : BuildState) {id : Nat}
     (h : committedId? s value = some id) :
@@ -663,5 +711,119 @@ theorem wrappingAddXor_spec {w : Nat} (x y mask : Vec w) (hw : 2 ≤ w) :
   -- The sum is the stored vector XOR the mask, so the stored vector is the sum XOR it.
   show toWord w (F.val v stored.expr) = _
   rw [← e, hsum, toWord_xor, BitVec.xor_assoc, BitVec.xor_self, BitVec.xor_zero]
+
+/-! ## Guarded equality and additions with carries -/
+
+/-- `assertEqualWhere guard x y` makes `x` and `y` equal where `guard` is 1. -/
+theorem assertEqualWhere_spec {w : Nat} (guard : Vec 1) (x y : Vec w) :
+    ChipSpec (assertEqualWhere guard x y)
+      (fun _ F v => F.val v guard.expr 0 = true →
+        ∀ i < w, F.val v x.expr i = F.val v y.expr i) := by
+  refine Logic.Spec.intro fun s wf _ => ?_
+  unfold assertEqualWhere
+  refine ChipSpec.step (broadcast_spec guard w) wf fun spread s wf => ?_
+  refine ChipSpec.step (xor_spec x y) wf fun difference s wf => ?_
+  refine ChipSpec.last (assertAndZero_spec spread difference) wf
+    fun _ F v hspread hdiff hzero hg i hi => ?_
+  have := hzero i hi
+  simp only [hspread, hdiff, hg, Bool.true_and] at this
+  revert this
+  cases F.val v x.expr i <;> cases F.val v y.expr i <;> simp
+
+/-- `clearTopBit v` is `v` below its top bit, and 0 at it. -/
+theorem clearTopBit_spec {w : Nat} (a : Vec w) :
+    ChipSpec (clearTopBit a)
+      (fun r F v => ∀ i < w, F.val v r.expr i = if i < w - 1 then F.val v a.expr i else false) := by
+  refine Logic.Spec.intro fun s wf _ => ?_
+  unfold clearTopBit
+  refine ChipSpec.step (shiftLeft_spec a 1) wf fun shifted s wf => ?_
+  refine ChipSpec.last (rotateRight_spec shifted 1) wf fun r F v hshift hrot i hi => ?_
+  rw [hrot, hshift]
+  by_cases htop : i < w - 1
+  · simp only [Nat.mod_eq_of_lt (show i + 1 < w by omega), htop, ↓reduceIte,
+      show 1 ≤ i + 1 by omega, Nat.add_sub_cancel]
+  · have : (i + 1) % w = 0 := by rw [show i + 1 = w by omega, Nat.mod_self]
+    simp [this, htop]
+
+/-- The rows of `pushCarryAdditionRows` are the addition rows with the carry in. -/
+theorem pushCarryAdditionRows_spec {w : Nat} (x y sum : Vec w) (carryIn : Vec 1) :
+    ChipSpec (pushCarryAdditionRows x y sum carryIn)
+      (fun r F v => AdditionRowsCarry w (F.val v x.expr) (F.val v y.expr) (F.val v sum.expr)
+          (F.val v carryIn.expr 0) ∧
+        F.val v r.1.expr = (fun i => F.val v x.expr i ^^ F.val v y.expr i) ∧
+        F.val v r.2.expr = (fun i => F.val v y.expr i ^^ F.val v sum.expr i)) := by
+  refine Logic.Spec.intro fun s wf _ => ?_
+  unfold pushCarryAdditionRows
+  refine ChipSpec.step (xor_spec x y) wf fun xY s wf => ?_
+  refine ChipSpec.step (xor_spec xY sum) wf fun carry s wf => ?_
+  refine ChipSpec.step (xor_spec y sum) wf fun ySum s wf => ?_
+  refine ChipSpec.step (clearTopBit_spec ySum) wf fun bSide s wf => ?_
+  refine ChipSpec.step (rotateRight_spec carry 1) wf fun next s wf => ?_
+  refine ChipSpec.step (clearTopBit_spec x) wf fun xBelowTop s wf => ?_
+  refine ChipSpec.step (xor_spec next xBelowTop) wf fun cSide s wf => ?_
+  refine ChipSpec.step (broadcast_spec carryIn w) wf fun spread s wf => ?_
+  refine ChipSpec.step (shiftLeft_spec spread (w - 1)) wf fun atTop s wf => ?_
+  refine ChipSpec.step (xor_spec cSide atTop) wf fun cSideCarry s wf => ?_
+  refine ChipSpec.step (pushConstraint_spec xY bSide cSideCarry) wf fun _ s wf => ?_
+  refine ChipSpec.done wf fun F v hxY hcarry hySum hb hnext hxb hc hspread hat hcc hrows => ?_
+  refine ⟨fun i hi => ?_, hxY, hySum⟩
+  have row := hrows i hi
+  simp only [hxY, hb i hi, hcc, hc, hnext, hcarry, hxb i hi, hat, hspread, hySum] at row
+  rw [row]
+  by_cases htop : i < w - 1
+  · simp only [htop, ↓reduceIte, show ¬ (w - 1 ≤ i) by omega, Bool.xor_false]
+  · simp only [htop, ↓reduceIte, show w - 1 ≤ i by omega]
+    cases F.val v x.expr ((i + 1) % w) <;> cases F.val v y.expr ((i + 1) % w) <;>
+      cases F.val v sum.expr ((i + 1) % w) <;> rfl
+
+/-- `addWithCarry x y c` is `x + y + c` modulo `2 ^ w`. -/
+theorem addWithCarry_spec {w : Nat} (x y : Vec w) (carryIn : Vec 1) (hw : 2 ≤ w) :
+    ChipSpec (addWithCarry x y carryIn)
+      (fun r F v => (F.word v r).toNat =
+        ((F.word v x).toNat + (F.word v y).toNat + (F.val v carryIn.expr 0).toNat) % 2 ^ w) := by
+  refine Logic.Spec.intro fun s wf _ => ?_
+  unfold addWithCarry
+  refine ChipSpec.step (addCommitted_spec _ _) wf fun sum s wf => ?_
+  refine ChipSpec.step (pushCarryAdditionRows_spec x y sum carryIn) wf fun _ s wf => ?_
+  refine ChipSpec.done wf fun F v _ ⟨hrows, _, _⟩ => ?_
+  have h := toNat_of_additionRowsCarry hw _ _ _ _ hrows
+  have hlt := (toWord w (F.val v sum.expr)).isLt
+  show (toWord w (F.val v sum.expr)).toNat = _
+  rw [← h, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hlt]
+
+/-- `addWithCarryOut x y c` is `x + y + c` modulo `2 ^ w`, and the carry out of it: together
+they make up `x + y + c`. -/
+theorem addWithCarryOut_spec {w : Nat} (x y : Vec w) (carryIn : Vec 1) (hw : 2 ≤ w) :
+    ChipSpec (addWithCarryOut x y carryIn)
+      (fun r F v => (F.word v r.1).toNat + 2 ^ w * (F.val v r.2.expr 0).toNat =
+        (F.word v x).toNat + (F.word v y).toNat + (F.val v carryIn.expr 0).toNat) := by
+  refine Logic.Spec.intro fun s wf _ => ?_
+  unfold addWithCarryOut
+  refine ChipSpec.step (addCommitted_spec _ _) wf fun sum s wf => ?_
+  refine ChipSpec.step (pushCarryAdditionRows_spec x y sum carryIn) wf fun r s wf => ?_
+  refine ChipSpec.step (addCommitted_spec _ _) wf fun carryOut s wf => ?_
+  refine ChipSpec.step (slice_spec r.1 (w - 1) 1) wf fun a s wf => ?_
+  refine ChipSpec.step (slice_spec r.2 (w - 1) 1) wf fun b s wf => ?_
+  refine ChipSpec.step (slice_spec x (w - 1) 1) wf fun xTop s wf => ?_
+  refine ChipSpec.step (xor_spec carryOut xTop) wf fun c s wf => ?_
+  refine ChipSpec.step (pushConstraint_spec a b c) wf fun _ s wf => ?_
+  refine ChipSpec.done wf fun F v _ ⟨hrows, hxY, hySum⟩ _ ha hb hxTop hc hrow => ?_
+  have h := toNat_of_additionRowsCarry hw _ _ _ _ hrows
+  have hcs := carries_of_additionRowsCarry hw _ _ _ _ hrows (w - 1) (by omega)
+  -- The carry row: the carry out is the carry out of the top position.
+  have row := hrow 0 (by decide)
+  simp only [ha, hb, hc, hxY, hySum, hxTop, Nat.zero_add] at row
+  have hsucc := BitVec.carry_succ (w - 1) (toWord w (F.val v x.expr))
+    (toWord w (F.val v y.expr)) (F.val v carryIn.expr 0)
+  rw [Nat.sub_add_cancel (show 1 ≤ w by omega)] at hsucc
+  have hk : F.val v carryOut.expr 0 = BitVec.carry w (toWord w (F.val v x.expr))
+      (toWord w (F.val v y.expr)) (F.val v carryIn.expr 0) := by
+    rw [hsucc, ← hcs]
+    simp only [getLsbD_toWord, show w - 1 < w by omega, decide_true, Bool.true_and]
+    revert row
+    cases F.val v carryOut.expr 0 <;> cases F.val v x.expr (w - 1) <;>
+      cases F.val v y.expr (w - 1) <;> cases F.val v sum.expr (w - 1) <;> decide
+  show (toWord w (F.val v sum.expr)).toNat + 2 ^ w * (F.val v carryOut.expr 0).toNat = _
+  rw [hk, h]
 
 end Arithmetization

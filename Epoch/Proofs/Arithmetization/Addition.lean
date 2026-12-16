@@ -108,4 +108,79 @@ theorem additionRows_iff {w : Nat} (hw : 2 ≤ w) (x y s : Bits) :
       simp only [htop, ite_false, Bool.and_false, Bool.xor_false, hmod]
       rw [bit 0 (by omega), hc0]
 
+/-! ## Addition with a carry in -/
+
+/-- The addition rows of `s = x + y + c` on bits of width `w`, with carry `c` into position 0:
+the top row says `carry[0] = c`. -/
+def AdditionRowsCarry (w : Nat) (x y s : Bits) (c : Bool) : Prop :=
+  ∀ i < w, ((x i ^^ y i) && (if i < w - 1 then y i ^^ s i else false)) =
+    ((x ((i + 1) % w) ^^ y ((i + 1) % w) ^^ s ((i + 1) % w)) ^^
+      (if i < w - 1 then x i else c))
+
+theorem carry_step' (a b c : Bool) :
+    (a ^^ ((a ^^ b) && (b ^^ (a ^^ b ^^ c)))) = a.atLeastTwo b c := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+/-- If the addition rows with carry `c` hold, `x ⊕ y ⊕ s` is the carry into each position of
+`x + y + c`. -/
+theorem carries_of_additionRowsCarry {w : Nat} (hw : 2 ≤ w) (x y s : Bits) (c : Bool)
+    (rows : AdditionRowsCarry w x y s c) :
+    ∀ i < w, (x i ^^ y i ^^ s i) = BitVec.carry i (toWord w x) (toWord w y) c := by
+  have hcarry : ∀ i < w, BitVec.carry (i + 1) (toWord w x) (toWord w y) c =
+      (x i).atLeastTwo (y i) (BitVec.carry i (toWord w x) (toWord w y) c) := by
+    intro i hi
+    simp only [BitVec.carry_succ, getLsbD_toWord, hi, decide_true, Bool.true_and]
+  intro i
+  induction i with
+  | zero =>
+    intro h0
+    have top := rows (w - 1) (by omega)
+    have hmod : (w - 1 + 1) % w = 0 := by rw [Nat.sub_add_cancel (by omega), Nat.mod_self]
+    simp only [hmod, show ¬ (w - 1 < w - 1) from by omega, ite_false, Bool.and_false] at top
+    rw [BitVec.carry_zero]
+    revert top
+    cases x 0 <;> cases y 0 <;> cases s 0 <;> cases c <;> decide
+  | succ i ih =>
+    intro hi
+    have prev := ih (by omega)
+    have row := rows i (by omega)
+    have hmod : (i + 1) % w = i + 1 := Nat.mod_eq_of_lt hi
+    simp only [hmod, show i < w - 1 from by omega, ite_true] at row
+    rw [hcarry i (by omega)]
+    have hs : s i = (x i ^^ y i ^^ BitVec.carry i (toWord w x) (toWord w y) c) := by
+      rw [← prev]; cases x i <;> cases y i <;> cases s i <;> rfl
+    rw [hs] at row
+    rw [← carry_step']
+    cases hx : x i <;> cases hy : y i <;>
+      cases hci : BitVec.carry i (toWord w x) (toWord w y) c <;>
+      cases hx1 : x (i + 1) <;> cases hy1 : y (i + 1) <;> cases hs1 : s (i + 1) <;>
+      simp_all
+
+/-- If the addition rows with carry `c` hold, `s` is `x + y + c` modulo `2 ^ w`, and the carry
+out of the top position makes up the rest. -/
+theorem toNat_of_additionRowsCarry {w : Nat} (hw : 2 ≤ w) (x y s : Bits) (c : Bool)
+    (rows : AdditionRowsCarry w x y s c) :
+    (toWord w s).toNat + 2 ^ w * (BitVec.carry w (toWord w x) (toWord w y) c).toNat =
+      (toWord w x).toNat + (toWord w y).toNat + c.toNat := by
+  have hc := carries_of_additionRowsCarry hw x y s c rows
+  have hsum : toWord w s = toWord w x + toWord w y + BitVec.setWidth w (BitVec.ofBool c) := by
+    apply BitVec.eq_of_getLsbD_eq; intro i hi
+    rw [BitVec.getLsbD_add_add_bool hi, ← hc i hi]
+    simp only [getLsbD_toWord, hi, decide_true, Bool.true_and]
+    cases x i <;> cases y i <;> cases s i <;> rfl
+  have h1 : 1 < 2 ^ w := Nat.one_lt_two_pow (by omega)
+  have hcw : (BitVec.setWidth w (BitVec.ofBool c)).toNat = c.toNat := by
+    cases c <;> simp [Nat.mod_eq_of_lt h1]
+  rw [hsum, BitVec.toNat_add, BitVec.toNat_add, hcw, BitVec.carry_width]
+  have hx := (toWord w x).isLt
+  have hy := (toWord w y).isLt
+  have hc1 : c.toNat ≤ 1 := by cases c <;> simp
+  rw [Nat.mod_add_mod]
+  by_cases hge : (toWord w x).toNat + (toWord w y).toNat + c.toNat ≥ 2 ^ w
+  · simp only [hge, decide_true, Bool.toNat_true, Nat.mul_one]
+    rw [Nat.mod_eq_sub_mod hge, Nat.mod_eq_of_lt (by omega)]
+    omega
+  · simp only [hge, decide_false, Bool.toNat_false, Nat.mul_zero, Nat.add_zero]
+    exact Nat.mod_eq_of_lt (by omega)
+
 end Arithmetization

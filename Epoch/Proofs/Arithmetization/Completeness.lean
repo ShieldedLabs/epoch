@@ -494,6 +494,8 @@ theorem WitnessSource.holds_compute (val : Nat → Bits) (w : Nat) (input : Bits
   | .input => trivial
   | .and _ _ => fun _ _ => rfl
   | .sum _ _ _ => (toWord_eq_iff _ _).mpr fun _ _ => rfl
+  | .sumWithCarry _ _ _ => (toWord_eq_iff _ _).mpr fun _ _ => rfl
+  | .carryOut _ _ _ _ => fun _ _ => rfl
   | .expression _ => fun _ _ => rfl
 
 theorem WitnessSource.compute_congr {j : Nat} {source : WitnessSource}
@@ -511,6 +513,9 @@ theorem WitnessSource.compute_congr {j : Nat} {source : WitnessSource}
     | some m =>
       simp only [Option.all_some, decide_eq_true_eq] at h
       simp only [WitnessSource.compute, hv x h.1.1, hv y h.1.2, Option.map_some, hv m h.2]
+  | sumWithCarry x y c | carryOut x y c _ =>
+    simp only [WitnessSource.readsBelow, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [WitnessSource.compute, hv x h.1.1, hv y h.1.2, hv c h.2]
   | expression x =>
     simp only [WitnessSource.readsBelow, decide_eq_true_eq] at h
     simp only [WitnessSource.compute, hv x h]
@@ -603,7 +608,7 @@ theorem valueRev_eq_computeRev (sources : List WitnessSource) (widths : List Nat
         simp only [Op.eval]
         rw [hv id]
         exact WitnessSource.compute_congr (hS _ e id hlast hop) hpos' _ _
-      | constant _ | xor _ _ | rotateRight _ _ | shiftLeft _ _ | broadcast _ => rfl
+      | constant _ | xor _ _ | rotateRight _ _ | shiftLeft _ _ | broadcast _ | slice _ _ => rfl
     · next hj =>
       exact ih k (by simp at hk; omega)
 
