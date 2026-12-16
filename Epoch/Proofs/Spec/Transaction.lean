@@ -6,6 +6,11 @@ import Epoch.Proofs.Spec.Blake3
 
 A circuit holds a 64-bit value as one word, and a hash message holds it as `LE_8(v)`: the
 little-endian bytes of its two 32-bit halves (`littleEndian_eight`).
+
+A verifier is given the public input as the statement's byte string. `PublicInput.decode?` and
+`PublicInput.encode` are inverse (`decode?_encode`, `encode_of_decode?`), so a verifier that
+decodes the string and checks the circuit on the result checks exactly the statement the string
+states. No verifier exists yet to do so (`Epoch/TRUST.md`, step 4).
 -/
 
 namespace Transaction

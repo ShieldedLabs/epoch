@@ -6,11 +6,17 @@ import Epoch.Spec.Transaction.Tree
 import Epoch.Proofs.Spec.Blake3
 
 /-!
-# Soundness of the BLAKE3 compression chip
+# Soundness of the BLAKE3 compression chip and its gadgets
 
 If every constraint of `compressionChip` holds, its outputs are the BLAKE3 chaining value of its
 inputs, with the block swapped as the swap bits say (`compression_sound`). Each part of the
 builder program has a `ChipSpec`, proved by walking the part step by step.
+
+In a circuit, a call of the chip outputs that chaining value of the values passed
+(`compress_spec`), and the gadgets built of such calls compute what the specification does: a
+hash of words (`hash_spec`), a keyed hash of a message's bytes, whose last word's unused bytes it
+asserts are zero (`keyedHash_spec`), a Merkle node (`merkleNode_spec`) and a Merkle root
+(`merkleRoot_spec`).
 -/
 
 namespace Gadgets.Blake3

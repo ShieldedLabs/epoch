@@ -12,12 +12,13 @@ values passed. If each call's chip holds on what it computes from what the call 
 read only earlier calls, private inputs and public values, which later calls leave alone, and a
 chip's computed inputs are what the call passes, its inputs being plain (`Chip.InputsPlain`).
 
-That obligation is the chips': a chip with no assertions holds on what it computes from any
-inputs (`TypedChip.Complete`). `CallsComplete` states of a program that every chip it calls is
-complete, which discharges the obligation in every environment (`callsHoldAll_of_complete`), and
-composes as specifications do, with nothing evaluated. A chip with assertions holds only on
-inputs that meet them, so a program that calls one discharges the obligation from what the
-statement's relation says of its inputs.
+That obligation is the chips' and the assertions': a chip with no assertions holds on what it
+computes from any inputs (`TypedChip.Complete`). `CallsComplete` states of a program that every
+chip it calls is complete and that it asserts nothing, which discharges the obligation in every
+environment (`callsHoldAll_of_complete`), and composes as specifications do, with nothing
+evaluated. A chip with assertions holds only on inputs that meet them, and an assertion only where
+its value is zero, so a program that calls such a chip or asserts discharges the obligation from
+what the statement's relation says.
 -/
 
 namespace Arithmetization
@@ -296,8 +297,8 @@ theorem compute_inputs {T : TypedChip} {env envF : Env} {k : Nat} {c : Counters}
 
 mutual
 /-- **An entry holds in the computed environment**: in every environment that agrees with
-it on the calls so far and on the private inputs, if each call's chip holds there on what it
-computes from what the call passes. -/
+it on the calls so far, the private inputs and the public values, if each call's chip holds there
+on what it computes from what the call passes and each value it asserts is zero there. -/
 theorem compute_holds : ∀ (e : Entry) (c c' : Counters) (env envF : Env),
     e.numbered c = some c' → e.CallsHold envF →
     (∀ k id, k < c'.calls → envF (.call k id) = e.compute env (.call k id)) →

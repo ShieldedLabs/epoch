@@ -8,10 +8,10 @@ it from a program's log. A circuit is calls to regions, each region one chip sta
 invocations, and its values are GF(2)-linear expressions over the regions' committed vectors,
 the public values and the private inputs. Each call input becomes one copy constraint, the input
 vector XOR its expression, except the first input to take a private input whole: the private
-input lives there, with no constraint. `finish` turns the calls and public outputs into copy
-constraints, with every private input read where it lives, and finds what no circuit can mean: a
-value placed outside its source or its width, or a private input no call takes. A circuit with
-an error does not lower (`Circuit.lower`). Lowering also checks what assembly ensures, since a
+input lives there, with no constraint. `finish` turns the calls, public outputs and assertions into
+copy constraints, with every private input read where it lives, and finds what no circuit can mean:
+a value placed outside its source or its width, or a private input no call takes. A circuit with an
+error does not lower (`Circuit.lower`). Lowering also checks what assembly ensures, since a
 `Circuit` is data.
 
 The operations here are internal: a program writes a log (`Arithmetization.Log`), and assembly

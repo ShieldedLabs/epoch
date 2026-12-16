@@ -7,12 +7,13 @@ import Epoch.Proofs.Arithmetization.Lowering
 
 An environment gives each variable its bits; a value's bits are its term's, and a log means that
 each entry holds: a call's chip constraints hold on its vectors and its input vectors equal the
-values passed. A program's specification says what its result means in every environment its
-log holds in (`Spec`), so specifications compose by appending logs (`Spec.seq`), with no state.
+values passed, and an asserted value is zero. A program's specification says what its result means
+in every environment its log holds in (`Spec`), so specifications compose by appending logs
+(`Spec.seq`), with no state.
 
 Assembly replays a log into the circuit builder. Its specifications say what the replay builds
-(`ReplayInv`, `Entry.Placed`), which completeness reads, and that the circuit's constraints make
-the log hold where the replay placed each call (`assemble_sound`).
+(`ReplayInv`, `Entry.Placed`, `Entry.assertions`), which completeness reads, and that the circuit's
+constraints make the log hold where the replay placed each call (`assemble_sound`).
 -/
 
 namespace Arithmetization

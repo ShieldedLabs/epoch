@@ -5,7 +5,7 @@ import Epoch.Arithmetization.Log
 # The value checks
 
 The anchor and flag rules of each Action, and the balance across all of them, as one chip with
-one invocation per Action.
+one call per Action.
 
 The inputs are `value_old` and `value_new` (64 bits each), `root_xor_anchor` (8 words: the
 spent note's root XOR the anchor), `enable_spends` and `enable_outputs` (1 bit each), and the
