@@ -53,6 +53,7 @@ def Entry.Holds (env : Env) : Entry → Prop
   | .privateInput .. => True
   | .call T k inputs =>
     T.chip.Holds (fun id => env (.call k id)) ∧ InputsAre env k T.interface.inputs inputs
+  | .assertZero value => ∀ row < value.width, value.eval env row = false
   | .composite _ entries => Entry.HoldsAll env entries
 
 /-- Every entry of `entries` holds in `env`. -/
@@ -104,6 +105,11 @@ theorem callTyped_spec (T : TypedChip) (inputs : Values T.interface.inputs) :
     Spec (callTyped T inputs) fun outs env => ∃ k, outs = Values.of T.interface.outputs k ∧
       T.chip.Holds (fun id => env (.call k id)) ∧ InputsAre env k T.interface.inputs inputs :=
   fun c _ h => ⟨c.calls, rfl, h.1.1, h.1.2⟩
+
+/-- **An assertion**: the value is zero below its width. -/
+theorem assertValueZero_spec {w : Nat} (value : Value w) :
+    Spec (assertValueZero value) fun _ env => ∀ row < w, value.term.eval env row = false :=
+  fun _ _ h => by have := h.1; simp only [Entry.Holds, value.width_eq] at this; exact this
 
 /-- **A composite chip**: its specification is its body's. -/
 theorem composite_spec {α : Type} {name : String} {body : CircuitM α} {φ : α → Env → Prop}
@@ -192,6 +198,145 @@ theorem wordsOf_outputs (env : Env) (k w n : Nat) (ids : Fin n → Nat) :
   simp only [wordsOf, wordOf, Vector.getElem_ofFn, Fin.getElem_fin]
   exact toWord_congr fun j hj => by rw [Value.eval_whole _ _ _ hj]
 
+
+/-! ## Operations on values -/
+
+/-- A placement's slice holds its bits at the sliced rows. -/
+theorem Placement.bitAt_slice {S : Type} (val : S → Bits) {p q : Placement S} {low width : Nat}
+    (h : p.slice low width = some q) (row : Nat) :
+    q.bitAt val row = (decide (row < width) && p.bitAt val (low + row)) := by
+  obtain ⟨source, sl, dl, len⟩ := p
+  simp only [Placement.slice] at h
+  generalize hstart : max dl low = start at h
+  generalize hstop : min (dl + len) (low + width) = stop at h
+  have hs₁ := Nat.le_max_left dl low
+  have hs₂ := Nat.le_max_right dl low
+  have hs₃ : max dl low = dl ∨ max dl low = low := by
+    rw [Nat.max_def]; split <;> simp
+  have ht₁ := Nat.min_le_left (dl + len) (low + width)
+  have ht₂ := Nat.min_le_right (dl + len) (low + width)
+  have ht₃ : min (dl + len) (low + width) = dl + len ∨ min (dl + len) (low + width) = low + width :=
+    by rw [Nat.min_def]; split <;> simp
+  rw [hstart] at hs₁ hs₂ hs₃
+  rw [hstop] at ht₁ ht₂ ht₃
+  split at h
+  · cases h
+    simp only [Placement.bitAt]
+    by_cases hr : start - low ≤ row ∧ row < start - low + (stop - start)
+    · have h₁ : row < width := by omega
+      have h₂ : dl ≤ low + row ∧ low + row < dl + len := by omega
+      simp only [hr, h₁, h₂, decide_true, Bool.true_and]
+      rw [show sl + (start - dl) + (row - (start - low)) = sl + (low + row - dl) by omega]
+    · simp only [hr, decide_false, Bool.false_and]
+      by_cases h₁ : row < width
+      · have h₂ : ¬ (dl ≤ low + row ∧ low + row < dl + len) := by omega
+        simp [h₂]
+      · simp [h₁]
+  · cases h
+
+/-- A placement with no slice has no bits at the sliced rows. -/
+theorem Placement.bitAt_of_slice_none {S : Type} (val : S → Bits) {p : Placement S}
+    {low width : Nat} (h : p.slice low width = none) {row : Nat} (hr : row < width) :
+    p.bitAt val (low + row) = false := by
+  obtain ⟨source, sl, dl, len⟩ := p
+  simp only [Placement.slice] at h
+  split at h
+  · cases h
+  · have : ¬ (dl ≤ low + row ∧ low + row < dl + len) := by omega
+    simp [Placement.bitAt, this]
+
+/-- The terms of a slice hold the terms' bits at the sliced rows. -/
+theorem termsAt_slice {S : Type} (val : S → Bits) (terms : List (Placement S))
+    (low width row : Nat) :
+    termsAt val (terms.filterMap (·.slice low width)) row =
+      (decide (row < width) && termsAt val terms (low + row)) := by
+  induction terms with
+  | nil => simp
+  | cons p ps ih =>
+    rw [List.filterMap_cons, termsAt_cons]
+    cases h : p.slice low width with
+    | none =>
+      simp only [ih]
+      by_cases hr : row < width
+      · simp [hr, Placement.bitAt_of_slice_none val h hr]
+      · simp [hr]
+    | some q =>
+      rw [termsAt_cons, ih, Placement.bitAt_slice val h]
+      cases decide (row < width) <;> simp
+
+/-- A slice holds its value's bits from `low`. -/
+theorem eval_slice (env : Env) {w : Nat} (v : Value w) (low width row : Nat) :
+    (v.slice low width).term.eval env row =
+      (decide (row < width) && v.term.eval env (low + row)) := by
+  simp only [Linear.eval, Value.slice, termsAt_slice, Nat.testBit_mod_two_pow,
+    Nat.testBit_div_two_pow, Nat.add_comm row low]
+  cases decide (row < width) <;> simp
+
+/-- A slice's word is its value's word's bits from `low`. -/
+theorem wordOf_slice (env : Env) {w : Nat} (v : Value w) {low width : Nat}
+    (h : low + width ≤ w) :
+    wordOf env (v.slice low width) = (wordOf env v).extractLsb' low width := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [wordOf, getLsbD_toWord, eval_slice, BitVec.getLsbD_extractLsb', hi,
+    decide_true, Bool.true_and, show low + i < w by omega]
+
+/-- A XOR of values holds the XOR of their bits. -/
+theorem eval_xor (env : Env) {w : Nat} (a b : Value w) (row : Nat) :
+    (a.xor b).term.eval env row = (a.term.eval env row ^^ b.term.eval env row) := by
+  simp only [Value.xor, Linear.eval, termsAt_append, Nat.testBit_xor]
+  cases termsAt env a.term.terms row <;> cases termsAt env b.term.terms row <;>
+    cases a.term.constant.testBit row <;> cases b.term.constant.testBit row <;> rfl
+
+theorem wordOf_xor (env : Env) {w : Nat} (a b : Value w) :
+    wordOf env (a.xor b) = wordOf env a ^^^ wordOf env b := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp [wordOf, eval_xor, hi]
+
+/-- A broadcast holds bit 0 of its bit on each of its rows. -/
+theorem eval_broadcast (env : Env) (bit : Value 1) (w row : Nat) :
+    (bit.broadcast w).term.eval env row = (decide (row < w) && bit.term.eval env 0) := by
+  have hterms : ∀ terms : List (Placement Var),
+      termsAt env (terms.flatMap fun p =>
+        if p.destinationLow = 0 ∧ 0 < p.length then
+          (List.range w).map fun r => (⟨p.source, p.sourceLow, r, 1⟩ : Placement Var)
+        else []) row = (decide (row < w) && termsAt env terms 0) := by
+    intro terms
+    induction terms with
+    | nil => simp
+    | cons p ps ih =>
+      rw [List.flatMap_cons, termsAt_append, ih, termsAt_cons]
+      obtain ⟨source, sl, dl, len⟩ := p
+      by_cases h : dl = 0 ∧ 0 < len
+      · simp only [h, and_self, ↓reduceIte]
+        have hr : termsAt env ((List.range w).map fun r =>
+            (⟨source, sl, r, 1⟩ : Placement Var)) row =
+            (decide (row < w) && env source sl) := by
+          simp only [termsAt, List.map_map]
+          have := xorList_range w 0 row (fun _ => env source sl)
+          simp only [Nat.zero_add, Nat.zero_le, true_and] at this
+          rw [← this]
+          congr 1
+          apply List.map_congr_left; intro r _
+          simp only [Function.comp, Placement.bitAt]
+          by_cases hrr : r = row
+          · subst hrr; simp
+          · have : ¬ (r ≤ row ∧ row < r + 1) := by omega
+            simp [hrr, this]
+        rw [hr]
+        simp only [Placement.bitAt, Nat.le_refl, Nat.zero_add, h.2, and_self, decide_true,
+          Bool.true_and, Nat.sub_zero, Nat.add_zero]
+        cases decide (row < w) <;> simp
+      · have h' : ¬ (dl ≤ 0 ∧ 0 < dl + len) := by omega
+        rw [ite_eq_right_of_eq_false _ _ (eq_false h)]
+        simp only [termsAt_nil, Placement.bitAt, h', decide_false, Bool.false_and,
+          Bool.false_xor]
+  simp only [Value.broadcast, Linear.eval, hterms]
+  by_cases hc : bit.term.constant.testBit 0
+  · simp only [hc, ↓reduceIte, Nat.testBit_two_pow_sub_one]
+    cases decide (row < w) <;> simp
+  · simp only [hc, Bool.false_eq_true, ↓reduceIte, Nat.zero_testBit]
+    cases decide (row < w) <;> simp
+
 /-! ## Assembling: the log holds in the circuit's witness
 
 `assemble` replays the log through the circuit builder. Its circuit's constraints holding make
@@ -247,7 +392,7 @@ theorem eval_of_prefix (F : CircuitBuilder) (a : Assignment) {homes H : Homes}
   | call k id =>
     rw [hs] at this
     rw [origin_of_prefix h (by simpa using this)]
-  | privateInput id => rfl
+  | privateInput id | publicValue id => rfl
 
 /-- Values for segments have the segments' widths, flattened. -/
 theorem widths_terms : ∀ {segments : List Segment} (inputs : Values segments),
@@ -316,7 +461,7 @@ theorem rename_of_prefix {homes H : Homes} (h : homes.toList <+: H.toList) {t : 
   | call k id =>
     rw [hsrc] at this; simp only [decide_eq_true_eq] at this
     simp [origin_of_prefix h this]
-  | privateInput id => simp [Homes.origin]
+  | privateInput id | publicValue id => simp [Homes.origin]
 
 /-- A committed vector of a typed chip is at most 64 bits. -/
 theorem committedWidth_le (T : TypedChip) (id : Nat) : T.chip.committedWidth id ≤ 64 := by
@@ -419,6 +564,7 @@ mutual
 def Entry.Placed (t : CircuitBuilder) (H : Homes) : Entry → Prop
   | .privateInput .. => True
   | .call T k inputs => CallPlaced t H T k inputs
+  | .assertZero _ => True
   | .composite _ entries => Entry.PlacedAll t H entries
 
 /-- Every call of `entries` lives as `CallPlaced` says. -/
@@ -432,6 +578,7 @@ theorem Entry.Placed.grow {t F : CircuitBuilder} {H H₂ : Homes} (hG : t.Grows 
     (hH : H.toList <+: H₂.toList) : ∀ e : Entry, e.Placed t H → e.Placed F H₂
   | .privateInput .., _ => trivial
   | .call .., h => CallPlaced.grow h hG hH
+  | .assertZero _, _ => trivial
   | .composite _ entries, h => Entry.PlacedAll.grow hG hH entries h
 
 theorem Entry.PlacedAll.grow {t F : CircuitBuilder} {H H₂ : Homes} (hG : t.Grows F)
@@ -439,6 +586,19 @@ theorem Entry.PlacedAll.grow {t F : CircuitBuilder} {H H₂ : Homes} (hG : t.Gro
       Entry.PlacedAll F H₂ es
   | [], _ => trivial
   | e :: es, h => ⟨Entry.Placed.grow hG hH e h.1, Entry.PlacedAll.grow hG hH es h.2⟩
+end
+
+mutual
+/-- The values entry `e` asserts are zero. -/
+def Entry.assertions : Entry → List Term
+  | .privateInput .. | .call .. => []
+  | .assertZero value => [value]
+  | .composite _ entries => Entry.assertionsAll entries
+
+/-- `Entry.assertions`, over a list. -/
+def Entry.assertionsAll : List Entry → List Term
+  | [] => []
+  | e :: es => e.assertions ++ Entry.assertionsAll es
 end
 
 /-! ## Replaying a log -/
@@ -453,7 +613,8 @@ theorem replayCall_spec (homes : Homes) (T : TypedChip) (inputs : List LinearExp
       inputs[k].width = T.chip.committedWidth T.chip.inputs[k].id) :
     AssemblySpec (ReplayInv · homes) (replayCall T inputs)
       (fun s home t => ReplayInv t (homes.push home) ∧ t.publicOutputs = s.publicOutputs ∧
-        t.publicWidths = s.publicWidths ∧ t.privateInputs.size = s.privateInputs.size ∧
+        t.publicWidths = s.publicWidths ∧ t.assertions = s.assertions ∧
+        t.privateInputs.size = s.privateInputs.size ∧
         home.1 < t.regions.size ∧ (t.regions[home.1]!).chip = T.chip ∧
         ∀ k (h₁ : k < T.chip.inputs.length) (h₂ : k < inputs.length), ∃ src,
           (t.regions[home.1]!).inputSources[home.2 * T.chip.inputs.length + k]? = some src ∧
@@ -465,7 +626,7 @@ theorem replayCall_spec (homes : Homes) (T : TypedChip) (inputs : List LinearExp
   refine Logic.Spec.intro fun s wf h => ?_
   unfold replayCall
   refine Logic.step (regionOf_spec T) wf trivial
-    fun region t wf hG₁ ⟨hr, hchip, hpi₁, hpw₁, hpo₁, hio₁, hold, hnew⟩ => ?_
+    fun region t wf hG₁ ⟨hr, hchip, hpi₁, hpw₁, hpo₁, hio₁, ha₁, hold, hnew⟩ => ?_
   -- The invariant holds with the region found or added, which has no invocations if added.
   have h₁ : ReplayInv t homes := by
     refine ⟨wf, by rw [hio₁]; exact h.order, fun p hp => ?_, fun r inv hr' hinv => ?_, h.nodup,
@@ -487,7 +648,7 @@ theorem replayCall_spec (homes : Homes) (T : TypedChip) (inputs : List LinearExp
       pure (region, (t.regions.getD region default).invocations)).run t)
   rw [hget]
   refine Logic.step (call_spec t region T.chip inputs hr hchip _ rfl hlen hw) wf rfl
-    fun _ u wf hG ⟨hsize, hcount, hio, hpo, hpw, hpi, hsrc, hback⟩ => ?_
+    fun _ u wf hG ⟨hsize, hcount, hio, hpo, hpw, ha, hpi, hsrc, hback⟩ => ?_
   have hchip' : ∀ r < t.regions.size, (u.regions[r]!).chip = (t.regions[r]!).chip :=
     fun r hr' => (hG.region r hr').1
   have hmono : ∀ r : Nat, (t.regions[r]!).invocations ≤ (u.regions[r]!).invocations :=
@@ -497,7 +658,7 @@ theorem replayCall_spec (homes : Homes) (T : TypedChip) (inputs : List LinearExp
     · subst hre; simp
     · simp [hre]
   refine Logic.done wf ⟨⟨wf, ?_, fun p hp => ?_, fun r i hr' hi => ?_, ?_, fun r hr' => ?_,
-    fun id home hh => ?_⟩, hpo.trans hpo₁, hpw.trans hpw₁, by rw [hpi, hpi₁],
+    fun id home hh => ?_⟩, hpo.trans hpo₁, hpw.trans hpw₁, ha.trans ha₁, by rw [hpi, hpi₁],
     by rw [hsize]; exact hr, by rw [hchip' _ hr]; exact hchip, hsrc⟩
     fun _ _ _ _ _ ⟨hholds, hinputs⟩ => ⟨hholds, hinputs⟩
   · rw [hio, Array.toList_push, h₁.order, Array.toList_push]
@@ -537,7 +698,8 @@ theorem replayCall_spec (homes : Homes) (T : TypedChip) (inputs : List LinearExp
 mutual
 /-- **Replaying an entry.** From counters `c`, an entry numbered as it comes is made in the
 circuit builder so that, with every later placement of calls, it holds; the replay's invariant
-holds after it, and each call it makes lives as `CallPlaced` says. -/
+holds after it, each call it makes lives as `CallPlaced` says, and the values it asserts are the
+next assertions. -/
 theorem replay_spec : ∀ (entry : Entry) (homes : Homes) (c c' : Counters),
     entry.numbered c = some c' →
     AssemblySpec (fun s => c.calls = homes.size ∧ c.privateInputs = s.privateInputs.size ∧
@@ -545,7 +707,9 @@ theorem replay_spec : ∀ (entry : Entry) (homes : Homes) (c c' : Counters),
       (entry.replay homes)
       (fun s homes' t => c'.calls = homes'.size ∧ c'.privateInputs = t.privateInputs.size ∧
         homes.toList <+: homes'.toList ∧ t.publicWidths = s.publicWidths ∧
-        ReplayInv t homes' ∧ t.publicOutputs = s.publicOutputs ∧ entry.Placed t homes')
+        ReplayInv t homes' ∧ t.publicOutputs = s.publicOutputs ∧ entry.Placed t homes' ∧
+        ∀ H : Homes, homes'.toList <+: H.toList → t.assertions.toList =
+          s.assertions.toList ++ entry.assertions.map (·.map H.origin))
       (fun homes' F a => ∀ H : Homes, homes'.toList <+: H.toList → entry.Holds (envOf F a H))
   | .privateInput id w, homes, c, c', h => by
     simp only [Entry.numbered] at h
@@ -556,9 +720,10 @@ theorem replay_spec : ∀ (entry : Entry) (homes : Homes) (c c' : Counters),
     refine Logic.Spec.intro fun s wf ⟨hc, hp, hinv⟩ => ?_
     simp only [Entry.replay]
     refine Logic.step (Internal.privateInput_spec w) wf trivial
-      fun _ t wf _ ⟨hr, hio, hpo, hpw, ht, hback⟩ => ?_
+      fun _ t wf _ ⟨hr, hio, hpo, hpw, ha, ht, hback⟩ => ?_
     exact Logic.done wf ⟨hc, by rw [ht, hid, hp], List.prefix_refl _, hpw,
-      hinv.congr hr hio hback, hpo, trivial⟩ fun _ _ _ _ _ _ _ => trivial
+      hinv.congr hr hio hback, hpo, trivial, fun _ _ => by simp [ha, Entry.assertions]⟩
+      fun _ _ _ _ _ _ _ => trivial
   | .call T k inputs, homes, c, c', h => by
     simp only [Entry.numbered] at h
     split at h
@@ -572,9 +737,11 @@ theorem replay_spec : ∀ (entry : Entry) (homes : Homes) (c c' : Counters),
     have hcall := replayCall_spec homes T (inputs.terms.map (·.map homes.origin))
       (by rw [List.length_map, hlen]) fun i h₁ _ => by
         rw [List.getElem_map]; exact input_term_width T inputs h₁
-    refine Logic.step hcall wf hinv fun home t wf _ ⟨hinv', hpo, hP, hS, hr, hchip, hsrc⟩ => ?_
+    refine Logic.step hcall wf hinv
+      fun home t wf _ ⟨hinv', hpo, hP, ha, hS, hr, hchip, hsrc⟩ => ?_
     refine Logic.done wf ⟨by simp [hk, hc], by rw [hS, hp], by simp, hP, hinv', hpo,
-      fun H' hH' => ?_⟩ fun F a _ _ ⟨hholds, hinputs⟩ H hH => ?_
+      fun H' hH' => ?_, fun _ _ => by simp [ha, Entry.assertions]⟩
+      fun F a _ _ ⟨hholds, hinputs⟩ H hH => ?_
     · -- Call `k` lives in the invocation the replay made, whose sources are what it passes.
       have hkH : H'.toList[k]? = some home := getElem?_of_prefix hH' (by simp [hk, hc])
       refine ⟨home.1, home.2, hkH, hr, hchip, fun i h₁ h₂ => ?_⟩
@@ -609,6 +776,21 @@ theorem replay_spec : ∀ (entry : Entry) (homes : Homes) (c c' : Counters),
       (List.getElem_mem (l := inputs.terms) (by simpa using h₂))
     rw [hc] at hr
     exact eval_of_prefix F a hpre hr row
+  | .assertZero value, homes, c, c', h => by
+    simp only [Entry.numbered] at h
+    split at h
+    case isFalse => cases h
+    case isTrue hr =>
+    cases h
+    refine Logic.Spec.intro fun s wf ⟨hc, hp, hinv⟩ => ?_
+    simp only [Entry.replay]
+    refine Logic.step (Internal.assertValueZero_spec _) wf trivial fun _ t wf _ ht => ?_
+    subst ht
+    refine Logic.done wf ⟨hc, hp, List.prefix_refl _, rfl, hinv.congr rfl rfl fun _ _ h => h, rfl,
+      trivial, fun H hH => ?_⟩ fun F a _ _ hz H hH row hrow => ?_
+    · simp [Entry.assertions, rename_of_prefix hH (by rw [← hc]; exact hr.2)]
+    rw [← eval_of_prefix F a hH (by rw [← hc]; exact hr.2) row]
+    exact hz row (by omega)
   | .composite _ entries, homes, c, c', h => by
     simp only [Entry.numbered] at h
     simp only [Entry.replay]
@@ -623,15 +805,17 @@ theorem replayAll_spec : ∀ (entries : List Entry) (homes : Homes) (c c' : Coun
       (fun s homes' t => c'.calls = homes'.size ∧ c'.privateInputs = t.privateInputs.size ∧
         homes.toList <+: homes'.toList ∧ t.publicWidths = s.publicWidths ∧
         ReplayInv t homes' ∧ t.publicOutputs = s.publicOutputs ∧
-        Entry.PlacedAll t homes' entries)
+        Entry.PlacedAll t homes' entries ∧
+        ∀ H : Homes, homes'.toList <+: H.toList → t.assertions.toList =
+          s.assertions.toList ++ (Entry.assertionsAll entries).map (·.map H.origin))
       (fun homes' F a => ∀ H : Homes, homes'.toList <+: H.toList →
         Entry.HoldsAll (envOf F a H) entries)
   | [], homes, c, c', h => by
     simp only [Entry.numberedAll, Option.some.injEq] at h
     subst h
     refine Logic.Spec.intro fun s wf ⟨hc, hp, hinv⟩ => ?_
-    exact Logic.done wf ⟨hc, hp, List.prefix_refl _, rfl, hinv, rfl, trivial⟩
-      fun _ _ _ _ _ _ => trivial
+    exact Logic.done wf ⟨hc, hp, List.prefix_refl _, rfl, hinv, rfl, trivial,
+      fun _ _ => by simp [Entry.assertionsAll]⟩ fun _ _ _ _ _ _ => trivial
   | entry :: entries, homes, c, c', h => by
     simp only [Entry.numberedAll] at h
     cases h₁ : entry.numbered c with
@@ -642,11 +826,12 @@ theorem replayAll_spec : ∀ (entries : List Entry) (homes : Homes) (c c' : Coun
     refine Logic.Spec.intro fun s wf hp => ?_
     simp only [Entry.replayAll]
     refine Logic.step (replay_spec entry homes c c₁ h₁) wf hp
-      fun homes₁ t wf _ ⟨hc₁, hp₁, hpre₁, hpw₁, hinv₁, hpo₁, hpl₁⟩ => ?_
+      fun homes₁ t wf _ ⟨hc₁, hp₁, hpre₁, hpw₁, hinv₁, hpo₁, hpl₁, ha₁⟩ => ?_
     refine Logic.last (replayAll_spec entries homes₁ c₁ c' h) wf ⟨hc₁, hp₁, hinv₁⟩
-      fun homes' u wf hG ⟨hc', hp', hpre', hpw', hinv', hpo', hpl'⟩ =>
+      fun homes' u wf hG ⟨hc', hp', hpre', hpw', hinv', hpo', hpl', ha'⟩ =>
         ⟨⟨hc', hp', hpre₁.trans hpre', hpw'.trans hpw₁, hinv', hpo'.trans hpo₁,
-          Entry.Placed.grow hG hpre' entry hpl₁, hpl'⟩,
+          ⟨Entry.Placed.grow hG hpre' entry hpl₁, hpl'⟩, fun H hH => by
+            simp [ha' H hH, ha₁ H (hpre'.trans hH), Entry.assertionsAll]⟩,
         fun F a _ _ hfirst hrest H hH => ⟨hfirst H (hpre'.trans hH), hrest H hH⟩⟩
 end
 
@@ -659,21 +844,22 @@ theorem publishAll_spec (homes : Homes) :
           t.publicOutputs.toList = s.publicOutputs.toList ++
             ts.zipIdx.map (fun (x, j) => (n + j, x.map homes.origin)) ∧
           t.regions = s.regions ∧ t.invocationOrder = s.invocationOrder ∧
-          t.privateInputs = s.privateInputs)
+          t.privateInputs = s.privateInputs ∧ t.assertions = s.assertions)
         (fun _ F a => ∀ j (h : j < ts.length), toWord ts[j].width (a.pubBits (n + j)) =
           toWord ts[j].width (F.eval a (ts[j].map homes.origin)))
   | [], n, _ => by
     refine Logic.Spec.intro fun s wf _ => ?_
-    exact Logic.done wf ⟨by simp, by simp, rfl, rfl, rfl⟩ fun _ _ _ _ j h => absurd h (by simp)
+    exact Logic.done wf ⟨by simp, by simp, rfl, rfl, rfl, rfl⟩
+      fun _ _ _ _ j h => absurd h (by simp)
   | t :: ts, n, hw => by
     refine Logic.Spec.intro fun s wf hn => ?_
     simp only [publishAll]
     refine Logic.step (Internal.publish_spec n (t.map homes.origin) (hw t (by simp))) wf hn
-      fun _ u wf _ ⟨hpw, hpo, hr, hio, hpi⟩ => ?_
+      fun _ u wf _ ⟨hpw, hpo, hr, hio, hpi, ha⟩ => ?_
     refine Logic.last (publishAll_spec homes ts (n + 1) fun t' h => hw t' (by simp [h])) wf
-      (by rw [hpw, Array.size_push, hn]) fun _ v wf _ ⟨hpw', hpo', hr', hio', hpi'⟩ =>
+      (by rw [hpw, Array.size_push, hn]) fun _ v wf _ ⟨hpw', hpo', hr', hio', hpi', ha'⟩ =>
         ⟨⟨by apply Array.toList_inj.mp; simp [hpw', hpw]; rfl, ?_, hr'.trans hr, hio'.trans hio,
-          hpi'.trans hpi⟩, fun F a _ _ hfirst hrest j hj => ?_⟩
+          hpi'.trans hpi, ha'.trans ha⟩, fun F a _ _ hfirst hrest j hj => ?_⟩
     · rw [hpo', hpo]
       simp only [Array.toList_push, List.append_assoc, List.zipIdx_cons, List.map_cons,
         List.cons_append, List.nil_append, Nat.add_zero]
@@ -703,12 +889,14 @@ theorem privatesHomed_of_lower {S : Circuit} {C : R1CS.ChipSystem} (h : S.lower 
   · exact hfit.1
   · simp only [hfit, ↓reduceIte, reduceCtorEq] at h
 
-/-- A log whose circuit lowers is numbered as it comes, and its public values fit and read only
-what the log makes. -/
+/-- A log whose circuit lowers is numbered as it comes, its public values fit and read only what
+the log makes, and its terms read only public values that are public inputs. -/
 theorem log_of_lower {α : Type} {program : CircuitM α} {publics : α → List Term}
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C) :
     ∃ c, Entry.numberedAll {} (program {}).2.2 = some c ∧
-      ∀ t ∈ publics (program {}).1, t.width ≤ 64 ∧ t.Reads c.calls c.privateInputs = true := by
+      (∀ t ∈ publics (program {}).1, t.width ≤ 64 ∧ t.Reads c.calls c.privateInputs = true) ∧
+      ∀ t ∈ Entry.termsAll (program {}).2.2 ++ publics (program {}).1,
+        t.ReadsPublicInputs (publics (program {}).1) = true := by
   have herr := errors_of_lower hC
   simp only [assemble, List.append_eq_nil_iff] at herr
   obtain ⟨hlog, -⟩ := herr
@@ -720,7 +908,10 @@ theorem log_of_lower {α : Type} {program : CircuitM α} {publics : α → List 
   split at hlog
   case isFalse => simp at hlog
   case isTrue hpub =>
-  refine ⟨c, rfl, fun t ht => ?_⟩
+  split at hlog
+  case isFalse => simp at hlog
+  case isTrue hin =>
+  refine ⟨c, rfl, fun t ht => ?_, fun t ht => List.all_eq_true.mp hin t ht⟩
   have := List.all_eq_true.mp hpub t ht
   simpa only [Bool.and_eq_true, decide_eq_true_eq] using this
 
@@ -732,7 +923,8 @@ theorem replayProgram_spec (log : List Entry) (ts : List Term) {c : Counters}
       (fun _ homes t => t.publicWidths = (ts.map (·.width)).toArray ∧
         t.publicOutputs.toList = ts.zipIdx.map (fun (x, j) => (j, x.map homes.origin)) ∧
         c.calls = homes.size ∧ c.privateInputs = t.privateInputs.size ∧ ReplayInv t homes ∧
-        Entry.PlacedAll t homes log)
+        Entry.PlacedAll t homes log ∧
+        t.assertions.toList = (Entry.assertionsAll log).map (·.map homes.origin))
       (fun homes F a => (∀ H : Homes, homes.toList <+: H.toList →
           Entry.HoldsAll (envOf F a H) log) ∧
         ∀ j (h : j < ts.length), toWord ts[j].width (a.pubBits j) =
@@ -741,12 +933,13 @@ theorem replayProgram_spec (log : List Entry) (ts : List Term) {c : Counters}
   refine Logic.Spec.intro fun s wf hs => ?_
   subst hs
   refine Logic.step (replayAll_spec log #[] {} c hnum) wf ⟨rfl, rfl, replayInv_empty⟩
-    fun homes t wf _ ⟨hc, hp, _, hpw, hinv, hpo, hpl⟩ => ?_
+    fun homes t wf _ ⟨hc, hp, _, hpw, hinv, hpo, hpl, ha⟩ => ?_
   refine Logic.step (publishAll_spec homes ts 0 hw) wf (by rw [hpw]; rfl)
-    fun _ u wf hG ⟨hpw', hpo', hr, hio, hpi⟩ => ?_
+    fun _ u wf hG ⟨hpw', hpo', hr, hio, hpi, ha'⟩ => ?_
   refine Logic.done wf ⟨by rw [hpw', hpw]; simp, by rw [hpo', hpo]; simp, hc,
     by rw [hpi]; exact hp, hinv.congr hr hio fun id home h => ?_,
-    Entry.PlacedAll.grow hG (List.prefix_refl _) log hpl⟩ fun _ _ _ _ hlog hpubs =>
+    Entry.PlacedAll.grow hG (List.prefix_refl _) log hpl,
+    by rw [ha', ha _ (List.prefix_refl _)]; simp⟩ fun _ _ _ _ hlog hpubs =>
     ⟨hlog, fun j h => by simpa using hpubs j h⟩
   simpa only [CircuitBuilder.home?, hpi] using h
 
@@ -755,7 +948,7 @@ theorem assembled_publicWidths {α : Type} {program : CircuitM α} {publics : α
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C) :
     (assembled program publics).1.publicWidths =
       ((publics (program {}).1).map (·.width)).toArray := by
-  obtain ⟨c, hnum, hpub⟩ := log_of_lower hC
+  obtain ⟨c, hnum, hpub, -⟩ := log_of_lower hC
   exact (replayProgram_spec _ _ hnum (fun t ht => (hpub t ht).1) {}
     (fun _ h => absurd h (by simp)) rfl).2.2.1.1
 
@@ -773,7 +966,7 @@ theorem assemble_sound {α : Type} (program : CircuitM α) (publics : α → Lis
         toWord (publics (program {}).1)[j].width (publicBits C pub j) =
           toWord (publics (program {}).1)[j].width ((publics (program {}).1)[j].eval env) := by
   intro env
-  obtain ⟨c, hnum, hpub⟩ := log_of_lower hC
+  obtain ⟨c, hnum, hpub, -⟩ := log_of_lower hC
   obtain ⟨hchips, hcopies, -⟩ := Circuit.lower_sound _ hC pub W hsat
   let a : Assignment := ⟨vectorBits (assemble program publics) C W, publicBits C pub⟩
   obtain ⟨-, -, -, sem⟩ :=

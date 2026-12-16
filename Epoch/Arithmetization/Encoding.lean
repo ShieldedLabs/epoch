@@ -36,6 +36,8 @@ def Entry.compute (env : Env) : Entry → Env
       if k' = k then T.chip.compute (inputBits env T.interface.inputs inputs) id
       else env (.call k' id)
     | .privateInput id => env (.privateInput id)
+    | .publicValue id => env (.publicValue id)
+  | .assertZero _ => env
   | .composite _ entries => Entry.computeAll env entries
 
 /-- `env` after `entries`, in order. -/
@@ -44,10 +46,12 @@ def Entry.computeAll (env : Env) : List Entry → Env
   | e :: es => Entry.computeAll (e.compute env) es
 end
 
-/-- The environment of private inputs `privates`, with no calls yet. -/
+/-- The environment of private inputs `privates`, with no calls yet. Public values read as zero:
+the encoding covers programs whose public values are all outputs. -/
 def privatesEnv (privates : Nat → Bits) : Env
   | .privateInput id => privates id
   | .call .. => fun _ => false
+  | .publicValue _ => fun _ => false
 
 /-- The environment witness generation computes for program `program` from private inputs
 `privates`. -/
@@ -130,6 +134,7 @@ def callsEnv (privates : Nat → Bits) (calls : Array (Array Memo × (Nat → Bi
   | .call k id => match calls[k]? with
     | some (table, f) => Memo.lookup table id (f id)
     | none => fun _ => false
+  | .publicValue _ => fun _ => false
 
 mutual
 /-- `calls` after entry `e`, with private inputs `privates`: a call adds its chip's computed
@@ -140,6 +145,7 @@ def Entry.computeCalls (privates : Nat → Bits) (calls : Array (Array Memo × (
   | .call T _ inputs =>
     let given := inputBits (callsEnv privates calls) T.interface.inputs inputs
     calls.push (T.chip.computeTable given, T.chip.compute given)
+  | .assertZero _ => calls
   | .composite _ entries => Entry.computeCallsAll privates calls entries
 
 /-- `calls` after `entries`, in order. -/
