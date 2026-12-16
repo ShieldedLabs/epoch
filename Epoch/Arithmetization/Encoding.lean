@@ -6,13 +6,14 @@ import Std.Data.HashMap
 # Encoding a witness
 
 What witness generation computes, as definitions a reduction can use: from bits for a program's
-private inputs, the environment its log computes call by call (`computedEnv`), the assignment that
-gives the assembled circuit's invocations their calls' vectors (`assignmentOf`), and the witness
-and public input that hold it where lowering's layout puts each bit (`Circuit.encodeWitness`,
-`encodePublicBits`). `Epoch/Proofs/Arithmetization/AssemblyCompleteness.lean` proves that they
-satisfy the lowered circuit (`assemble_complete`). These define the witness a reduction encodes,
-and the check programs compute it, as words, with each value computed once (`assembledWords`,
-proved equal by `assembledWords_eq`).
+private inputs and for the public values it reads (its public inputs), the environment its log
+computes call by call (`computedEnv`), the assignment that gives the assembled circuit's invocations
+their calls' vectors (`assignmentOf`), and the witness and public input that hold it where
+lowering's layout puts each bit (`Circuit.encodeWitness`, `encodePublicBits`).
+`Epoch/Proofs/Arithmetization/AssemblyCompleteness.lean` proves that they satisfy the lowered
+circuit (`assemble_complete`). These define the witness a reduction encodes, and the check programs
+compute it, as words, with each value computed once (`assembledWords`, proved equal by
+`assembledWords_eq`).
 -/
 
 namespace Arithmetization
@@ -36,6 +37,8 @@ def Entry.compute (env : Env) : Entry → Env
       if k' = k then T.chip.compute (inputBits env T.interface.inputs inputs) id
       else env (.call k' id)
     | .privateInput id => env (.privateInput id)
+    | .publicValue id => env (.publicValue id)
+  | .assertZero _ => env
   | .composite _ entries => Entry.computeAll env entries
 
 /-- `env` after `entries`, in order. -/
@@ -44,15 +47,18 @@ def Entry.computeAll (env : Env) : List Entry → Env
   | e :: es => Entry.computeAll (e.compute env) es
 end
 
-/-- The environment of private inputs `privates`, with no calls yet. -/
-def privatesEnv (privates : Nat → Bits) : Env
+/-- The environment of private inputs `privates` and public values `publicValues`, with no calls
+yet. A program reads public value `j` as `publicValues j`: a public input, made public as itself,
+whose bits the statement gives. -/
+def privatesEnv (privates publicValues : Nat → Bits) : Env
   | .privateInput id => privates id
   | .call .. => fun _ => false
+  | .publicValue id => publicValues id
 
 /-- The environment witness generation computes for program `program` from private inputs
-`privates`. -/
-def computedEnv {α : Type} (program : CircuitM α) (privates : Nat → Bits) : Env :=
-  Entry.computeAll (privatesEnv privates) (program {}).2.2
+`privates` and public values `publicValues`. -/
+def computedEnv {α : Type} (program : CircuitM α) (privates publicValues : Nat → Bits) : Env :=
+  Entry.computeAll (privatesEnv privates publicValues) (program {}).2.2
 
 /-! ## Computing each value once
 
@@ -60,8 +66,9 @@ Read as programs, the definitions above recompute a value each time one of its b
 witness is computed instead with each value computed once: a vector's bits below its width, and
 below 64, as a word (`Memo`), a chip's expressions in order (`Chip.computeTable`), and a log's
 calls in order (`Entry.computeCalls`). The environment they give is `computedEnv`
-(`callsEnv_computeCallsAll`). A word holds only the bits below its value's width; the bits above
-are the definition's, computed only if an operation reads past a value's width.
+(`callsEnv_computeCallsAll`). A word holds only the bits below its value's width, since bits above
+it are read from further up an operand (a slice of the operand's top reads past 64), where only
+the definition, uncomputed, holds them.
 -/
 
 /-- A vector's bits with those below `width` and 64 computed once, as a word, and the rest read
@@ -83,6 +90,11 @@ vector of width `w`, a sum computed once rather than once per bit. -/
 def WitnessSource.word (val : Nat → Bits) (w : Nat) (input : Bits) : WitnessSource → BitVec 64
   | .sum x y mask => ((toWord w (val x) + toWord w (val y)) ^^^
       ((mask.map fun m => toWord w (val m)).getD 0)).setWidth 64
+  | .sumWithCarry x y c =>
+    (toWord w (val x) + toWord w (val y) + BitVec.ofNat w (val c 0).toNat).setWidth 64
+  | .carryOut x y c width =>
+    if ((toWord width (val x)).toNat + (toWord width (val y)).toNat +
+      (val c 0).toNat).testBit width then 1 else 0
   | source => toWord 64 fun i => decide (i < w) && source.compute val w input i
 
 /-- Entry `i` of `table`, or `default` past its end. -/
@@ -123,30 +135,34 @@ def Chip.computeTable (chip : Chip) (inputs : Nat → Bits) : Array Memo :=
   ids.map fun id => ⟨widths.getD id 0,
     (sources.getD id .input).word prior (widths.getD id 0) (input id), chip.compute inputs id⟩
 
-/-- The environment of private inputs `privates` and calls `calls`: call `k`'s vectors are its
-table's, or past it its function's. -/
-def callsEnv (privates : Nat → Bits) (calls : Array (Array Memo × (Nat → Bits))) : Env
+/-- The environment of private inputs `privates`, public values `publicValues` and calls `calls`:
+call `k`'s vectors are its table's, or past it its function's. -/
+def callsEnv (privates publicValues : Nat → Bits) (calls : Array (Array Memo × (Nat → Bits))) :
+    Env
   | .privateInput id => privates id
   | .call k id => match calls[k]? with
     | some (table, f) => Memo.lookup table id (f id)
     | none => fun _ => false
+  | .publicValue id => publicValues id
 
 mutual
-/-- `calls` after entry `e`, with private inputs `privates`: a call adds its chip's computed
-vectors. -/
-def Entry.computeCalls (privates : Nat → Bits) (calls : Array (Array Memo × (Nat → Bits))) :
-    Entry → Array (Array Memo × (Nat → Bits))
+/-- `calls` after entry `e`, with private inputs `privates` and public values `publicValues`: a
+call adds its chip's computed vectors. -/
+def Entry.computeCalls (privates publicValues : Nat → Bits)
+    (calls : Array (Array Memo × (Nat → Bits))) : Entry → Array (Array Memo × (Nat → Bits))
   | .privateInput .. => calls
   | .call T _ inputs =>
-    let given := inputBits (callsEnv privates calls) T.interface.inputs inputs
+    let given := inputBits (callsEnv privates publicValues calls) T.interface.inputs inputs
     calls.push (T.chip.computeTable given, T.chip.compute given)
-  | .composite _ entries => Entry.computeCallsAll privates calls entries
+  | .assertZero _ => calls
+  | .composite _ entries => Entry.computeCallsAll privates publicValues calls entries
 
 /-- `calls` after `entries`, in order. -/
-def Entry.computeCallsAll (privates : Nat → Bits) (calls : Array (Array Memo × (Nat → Bits))) :
-    List Entry → Array (Array Memo × (Nat → Bits))
+def Entry.computeCallsAll (privates publicValues : Nat → Bits)
+    (calls : Array (Array Memo × (Nat → Bits))) : List Entry → Array (Array Memo × (Nat → Bits))
   | [] => calls
-  | e :: es => Entry.computeCallsAll privates (e.computeCalls privates calls) es
+  | e :: es =>
+    Entry.computeCallsAll privates publicValues (e.computeCalls privates publicValues calls) es
 end
 
 /-! ## Encoding an assignment -/
@@ -205,21 +221,23 @@ def assignmentOf (F : CircuitBuilder) (H : Homes) (env : Env) (ts : List Term) :
     | some t => decide (i < t.width) && t.eval env i
     | none => false
 
-/-- The witness of a program's lowered circuit, from private inputs `privates`: the environment
-witness generation computes, as the assembled circuit's assignment, encoded. -/
+/-- The witness of a program's lowered circuit, from private inputs `privates` and public values
+`publicValues`: the environment witness generation computes, as the assembled circuit's
+assignment, encoded. -/
 def assembledWitness {α : Type} (program : CircuitM α) (publics : α → List Term)
-    (C : R1CS.ChipSystem) (privates : Nat → Bits) : R1CS.Witness C.wordLog :=
+    (C : R1CS.ChipSystem) (privates publicValues : Nat → Bits) : R1CS.Witness C.wordLog :=
   (assemble program publics).encodeWitness C
     (assignmentOf (assembled program publics).1 (assembled program publics).2
-      (computedEnv program privates) (publics (program {}).1))
+      (computedEnv program privates publicValues) (publics (program {}).1))
 
-/-- The public input of a program's lowered circuit, from private inputs `privates`: each public
-term's bits in the environment witness generation computes. -/
+/-- The public input of a program's lowered circuit, from private inputs `privates` and public
+values `publicValues`: each public term's bits in the environment witness generation computes.
+A public input, public value `j` made public as itself, holds `publicValues j` below its width. -/
 def assembledPublic {α : Type} (program : CircuitM α) (publics : α → List Term)
-    (C : R1CS.ChipSystem) (privates : Nat → Bits) : R1CS.PublicInput C.publicWords :=
+    (C : R1CS.ChipSystem) (privates publicValues : Nat → Bits) : R1CS.PublicInput C.publicWords :=
   encodePublicBits C
     (assignmentOf (assembled program publics).1 (assembled program publics).2
-      (computedEnv program privates) (publics (program {}).1))
+      (computedEnv program privates publicValues) (publics (program {}).1))
 
 /-! ## The witness as words
 
@@ -247,13 +265,13 @@ def assignmentOfMaps (F : CircuitBuilder) (H : Homes) (env : Env) (ts : List Ter
         | none => fun _ => false
     pubBits := (assignmentOf F H env ts).pubBits }
 
-/-- The assignment of a program's assembled circuit, from private inputs `privates`, with each
-value computed once. -/
+/-- The assignment of a program's assembled circuit, from private inputs `privates` and public
+values `publicValues`, with each value computed once. -/
 def assembledAssignment {α : Type} (program : CircuitM α) (publics : α → List Term)
-    (privates : Nat → Bits) : Assignment :=
-  let calls := Entry.computeCallsAll privates #[] (program {}).2.2
+    (privates publicValues : Nat → Bits) : Assignment :=
+  let calls := Entry.computeCallsAll privates publicValues #[] (program {}).2.2
   assignmentOfMaps (assembled program publics).1 (assembled program publics).2
-    (callsEnv privates calls) (publics (program {}).1)
+    (callsEnv privates publicValues calls) (publics (program {}).1)
 
 /-- The words of the witness holding assignment `a`: of `assembledWitness`, each computed once,
 for the assignment `assembledAssignment` computes. -/

@@ -1,5 +1,6 @@
 import Epoch.Gadgets.Compression
 import Epoch.Arithmetization.Log
+import Epoch.Spec.Transaction.Tree
 
 /-!
 # BLAKE3 in circuits
@@ -75,11 +76,32 @@ def hash (key : Vector (Value 32) 8) (message : List (Value 32)) (length : Nat)
   let blocks := max 1 ((length + 63) / 64)
   (List.range blocks).foldlM (hashBlock message length blocks swap) key
 
+/-- BLAKE3 `keyed_hash` of a message of `length` bytes, at most 1024, held as its
+little-endian words, one per 4 bytes, the last one partial if `length` is not a multiple of 4:
+the hash, and an assertion that the unused bytes of a partial last word are zero, so that the
+words are the bytes' (`keyedHash_spec`). -/
+def keyedHash (key : Vector (Value 32) 8) (message : List (Value 32)) (length : Nat)
+    (h : length ≤ 1024 := by decide) : CircuitM (Vector (Value 32) 8) := do
+  let digest ← hash key message length .none h
+  if length % 4 ≠ 0 then
+    assertValueZero ((message.getD (length / 4) default).slice (8 * (length % 4))
+      (32 - 8 * (length % 4)))
+  return digest
+
 /-- A 32-byte Merkle node, a composite chip: the keyed hash of `child` and `sibling`, with `child`
 first if `bit` is 0 and second if it is 1. -/
 def merkleNode (key child sibling : Vector (Value 32) 8) (bit : Value 1) :
     CircuitM (Vector (Value 32) 8) :=
   composite "merkle node" <| hash key (child.toList ++ sibling.toList) 64 (.wide bit)
+
+/-- The key of domain `name`, as constant words. -/
+def domainKeyValues (name : String) : Vector (Value 32) 8 :=
+  (_root_.Blake3.keyWords (_root_.Transaction.domainKey name)).map fun word =>
+    Value.constant 32 word.toNat
+
+/-- The keys of the tree's heights `0` to `n - 1`, as constants. -/
+def nodeKeys (n : Nat) : Vector (Vector (Value 32) 8) n :=
+  Vector.ofFn fun l => domainKeyValues (_root_.Transaction.nodeDomain l)
 
 /-- The root of a 32-byte Merkle tree of depth `n` above `leaf`, a composite chip of `n` nodes:
 `path` lists, from the leaf up, each layer's sibling and position bit, and layer `l` hashes under
@@ -89,5 +111,11 @@ def merkleRoot {n : Nat} (keys : Vector (Vector (Value 32) 8) n)
     CircuitM (Vector (Value 32) 8) :=
   composite "merkle root" <| (keys.toList.zip path.toList).foldlM
     (fun node layer => merkleNode layer.1 node layer.2.1 layer.2.2) leaf
+
+/-- The private inputs of one layer of a Merkle path: its sibling, then its position bit. -/
+def layerInputs : CircuitM (Vector (Value 32) 8 × Value 1) := do
+  let sibling ← privateInputs 8 32
+  let bit ← privateInput 1
+  return (sibling, bit)
 
 end Gadgets.Blake3

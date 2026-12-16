@@ -94,6 +94,10 @@ def rotateRight (a : Vec w) (amount : Nat) : BuilderM (Vec w) :=
 def shiftLeft (a : Vec w) (amount : Nat) : BuilderM (Vec w) :=
   addExpression (.shiftLeft a.expr amount) w
 
+/-- Bits `low` to `low + width - 1` of `a`. -/
+def slice (a : Vec w) (low width : Nat) : BuilderM (Vec width) :=
+  addExpression (.slice a.expr low) width
+
 /-- `bit`, one bit, repeated `width` times. -/
 def broadcast (bit : Vec 1) (width : Nat) : BuilderM (Vec width) :=
   addExpression (.broadcast bit.expr) width
@@ -134,8 +138,9 @@ def clearTopBit (v : Vec w) : BuilderM (Vec w) := do
   let shifted ← shiftLeft v 1
   rotateRight shifted 1
 
-/-- The rows saying `sum = x + y` modulo `2 ^ width`; returns `x ^ y` and `y ^ sum`. -/
-def pushAdditionRows (x y sum : Vec w) : BuilderM (Vec w × Vec w) := do
+/-- The sides of the rows saying `sum = x + y` modulo `2 ^ width`, `xY ∧ bSide = cSide`:
+returns `xY = x ^ y`, `y ^ sum`, `bSide` and `cSide`. -/
+def additionSides (x y sum : Vec w) : BuilderM (Vec w × Vec w × Vec w × Vec w) := do
   let xY ← xor x y
   let carry ← xor xY sum
   let ySum ← xor y sum
@@ -143,6 +148,11 @@ def pushAdditionRows (x y sum : Vec w) : BuilderM (Vec w × Vec w) := do
   let next ← rotateRight carry 1
   let xBelowTop ← clearTopBit x
   let cSide ← xor next xBelowTop
+  return (xY, ySum, bSide, cSide)
+
+/-- The rows saying `sum = x + y` modulo `2 ^ width`; returns `x ^ y` and `y ^ sum`. -/
+def pushAdditionRows (x y sum : Vec w) : BuilderM (Vec w × Vec w) := do
+  let (xY, ySum, bSide, cSide) ← additionSides x y sum
   pushConstraint xY bSide cSide
   return (xY, ySum)
 
@@ -158,6 +168,43 @@ def wrappingAddXor (x y mask : Vec w) : BuilderM (Vec w × Vec w) := do
   let sum ← xor sumXorMask mask
   let _ ← pushAdditionRows x y sum
   return (sum, sumXorMask)
+
+/-- Asserts `x = y` where `guard` is 1, and nothing where it is 0: the rows
+`broadcast(guard) ∧ (x ⊕ y) = 0`. -/
+def assertEqualWhere (guard : Vec 1) (x y : Vec w) : BuilderM Unit := do
+  let spread ← broadcast guard w
+  let difference ← xor x y
+  assertAndZero spread difference
+
+/-- The rows saying `sum = x + y + carryIn` modulo `2 ^ width`, with `carryIn` one bit: those of
+`pushAdditionRows`, with the top row saying the carry into position 0 is `carryIn`. Returns
+`x ^ y` and `y ^ sum`. -/
+def pushCarryAdditionRows (x y sum : Vec w) (carryIn : Vec 1) : BuilderM (Vec w × Vec w) := do
+  let (xY, ySum, bSide, cSide) ← additionSides x y sum
+  let spread ← broadcast carryIn w
+  let atTop ← shiftLeft spread (w - 1)
+  let cSideCarry ← xor cSide atTop
+  pushConstraint xY bSide cSideCarry
+  return (xY, ySum)
+
+/-- `x + y + carryIn` modulo `2 ^ width`, committing the sum. -/
+def addWithCarry (x y : Vec w) (carryIn : Vec 1) : BuilderM (Vec w) := do
+  let sum ← addCommitted w (.sumWithCarry x.expr y.expr carryIn.expr)
+  let _ ← pushCarryAdditionRows x y sum carryIn
+  return sum
+
+/-- `x + y + carryIn` modulo `2 ^ width`, and the carry out of it, committing both. The carry
+out is one more row at the top position: `(x ⊕ y)[top] ∧ (y ⊕ sum)[top] = carryOut ⊕ x[top]`. -/
+def addWithCarryOut (x y : Vec w) (carryIn : Vec 1) : BuilderM (Vec w × Vec 1) := do
+  let sum ← addCommitted w (.sumWithCarry x.expr y.expr carryIn.expr)
+  let (xY, ySum) ← pushCarryAdditionRows x y sum carryIn
+  let carryOut ← addCommitted 1 (.carryOut x.expr y.expr carryIn.expr w)
+  let a ← slice xY (w - 1) 1
+  let b ← slice ySum (w - 1) 1
+  let xTop ← slice x (w - 1) 1
+  let c ← xor carryOut xTop
+  pushConstraint a b c
+  return (sum, carryOut)
 
 end
 

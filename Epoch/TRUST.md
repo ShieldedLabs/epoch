@@ -17,10 +17,12 @@ Lean, which are checked by compiled code, and which do not exist yet.
    `ChipSystem` `C` it lowers to, as defined in `Epoch/R1CS.lean`. The proof has three layers,
    each proved once and reused:
    - **Lowering** (`Epoch/Proofs/Arithmetization`). A circuit program writes a log
-     (`Log.lean`): each private input, each chip call with the values passed, and each composite
-     chip's run. Its values are terms over variables, a call's vectors and the private inputs,
-     so a value means the same however the program continues, and the log means that every
-     entry holds in an environment of the variables' bits. `assemble` replays the log through
+     (`Log.lean`): each private input, each chip call with the values passed, each value it
+     asserts is zero (`assertValueZero`), and each composite chip's run. Its values are terms
+     over variables, a call's vectors, the private inputs and the public values
+     (`Var.publicValue`, a public input when the circuit makes it public as itself), so a value
+     means the same however the program continues, and the log means that every entry holds in
+     an environment of the variables' bits. `assemble` replays the log through
      the circuit builder, which places each call in its chip's region and each private input
      in the first call input that takes it whole, and makes public the values the program
      returns. `assemble_sound` holds for every program: if the circuit it assembles lowers to
@@ -35,10 +37,13 @@ Lean, which are checked by compiled code, and which do not exist yet.
      program, and the chip's proof is about that program; a `TypedChip` holds the kernel's check,
      once per chip, that it is well formed, that its vectors are at most 64 bits, and that its
      interface is as calls bind it. The BLAKE3 gadgets' specifications
-     (`compress_spec`, `hash_spec`, `merkleNode_spec`, and `merkleRoot_spec`, stated against
-     the transaction statement's `merkleRoot`) build on the chip's.
-   - **Circuits** (`Epoch/Proofs/Examples`). A circuit's proof composes its program's
-     specification from the gadgets', and reads it as the statement's specification.
+     (`compress_spec`, `hash_spec`, `keyedHash_spec`, `merkleNode_spec`, and `merkleRoot_spec`,
+     stated against the transaction statement's `merkleRoot`) build on the chip's, and the
+     transaction statement's hashes and value checks (`Proofs/Gadgets/Transaction.lean`,
+     `Proofs/Gadgets/ValueChecks.lean`) on those and the value checks chip's.
+   - **Circuits** (`Epoch/Proofs/Examples` for the Merkle path, `Epoch/Proofs/Circuits` for the
+     transaction). A circuit's proof composes its program's specification from the gadgets', and
+     reads it as the statement's specification.
 
    For the Merkle path, `Examples.MerklePath.sound` is `Reduction.Sound` (`Epoch/R1CS.lean`), for
    every depth and every `C` the circuit lowers to (CI checks that it lowers at depths 32, 5 and
@@ -48,7 +53,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
    one width (`Circuit.encodeWords_decodeWords`). `Examples.MerklePath.complete` is
    `Reduction.Complete`, for every depth and every `C` the circuit lowers to: every leaf, position
    and path whose Merkle root is `root` encodes to a witness that satisfies `C` on `root`'s public
-   input (see completeness, below). No proof evaluates a circuit, so their
+   input (see completeness, below). For the transaction, `Circuits.Transaction.sound` is
+   `Reduction.Sound` against the relation without spend authority, for up to 16 Actions and
+   every `C` the circuit lowers to, and `encodePublic_publicOf` says each public input `C`
+   accepts is the encoding of the public input it states, its values of several widths each in
+   the low bits of its own public word. No proof evaluates a circuit, so their
    cost does not grow with the number of invocations. The kernel does evaluate each chip once, to
    check it is well formed and its interface is as calls bind it, so that cost grows with the
    chip's size; chips are fixed size. All of this is kernel-checked and uses only the standard
@@ -61,7 +70,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
    it satisfies `C`, as `System.check` (`Epoch/R1CS.lean`) decides, on the public input of the
    specification's root. CI runs this check at depths 32, 5 and 1. At those depths it shows `C`
    is satisfiable, so step 2 is not vacuous there, and that the circuit computes the
-   specification's root on that input. Step 2 holds for every witness.
+   specification's root on that input. `lake exe check-transaction` does the same for the
+   transaction circuit with 2, 4, 8 and 16 Actions, on the specification's test vectors for 2 and
+   4 and on that of 2 repeated for 8 and 16, with the vector's public inputs as the public values
+   its calls read, and also checks that the public input it computes is the vector's public input
+   encoded; CI runs it with 2 and 16. Step 2 holds for every witness.
 4. **Circuit to verifier (not built yet).** Nothing yet says that the verifier checks
    exactly `C`, because there is no prover or verifier yet. This link plays the role that
    comparing verifying keys plays for Plonk. It needs three things:
@@ -112,35 +125,21 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## What the proofs do not cover yet
 
-- **Pieces of the transaction, not the transaction.** The Merkle path system is a slice for
-  testing the method, not literally part of the transaction circuit. The transaction requires
-  the root to equal the anchor only when the value is nonzero, which needs a conditional check
-  built from gates. Placing the Merkle path inside a larger circuit is covered: a program's
-  specification holds in every environment its log holds in (`Spec`), and a larger program's
-  log contains its log. What is missing is the transaction's program and its other chips.
-- **The public input layout.** The Merkle path system takes the root's 32 bytes as their eight
-  little-endian 32-bit words, each in the low half of a 64-bit public word. This is the slice's
-  own layout, defined from the root's bytes, not the specification's encoding of the
-  transaction's public input. The system pins the high halves to zero, so each root has one
-  public input. The transaction's public input mixes widths, so it needs a round trip like
-  `Circuit.encodeWords_decodeWords` for values of several widths.
-- **Circuit operations the transaction needs.** A log has only what the Merkle path uses: private
-  inputs, calls and composite runs, with the program's result made public. The transaction also
-  needs public inputs, the XOR of values, slices and concatenations of values, and assertions that a
-  value is zero or that two are equal. Each needs its form in the log (an `Entry`, or a `Term` for
-  an operation on values), its cases in `Entry.Holds`, `Entry.numbered`, `Entry.replay` and
-  `Entry.compute`, and its case in `replay_spec`, the one walk of the replay, which says what the
-  replay builds as well as what the log means, for `assemble_sound` and `assemble_complete` both.
-  Its chips (value checks, and the control, lane and link chips of spend authority) need further
-  chip operations, such as a slice of a vector and an equality that holds only where a mask is
-  set.
-- **Hashes of bytes.** `hash_spec` says a hash of up to one chunk, the empty message included,
-  is BLAKE3's `hashWords` of the message's words, and `keyedHash` of bytes is `hashWords` of
-  their little-endian words, the last zero-padded. `hashWords`, like the circuit, reads each
-  block's 16 words whatever the length says, so hashing bytes needs exactly those words: one per
-  4 bytes, no more, and for a length that is not a multiple of 4, such as the transaction's
-  43-byte message, the unused bytes of the last word constrained to zero. No gadget constrains
-  them yet.
+- **The transaction without spend authority, and its soundness only.** The transaction circuit
+  (`Epoch/Circuits/Transaction.lean`) is proved sound for up to 16 Actions against the relation
+  without spend authority (`Circuits.Transaction.sound`). Spend authority is not in it, and its
+  completeness is not proved. The generic layer allows it: witness generation takes the bits of
+  the public values calls read (`computedEnv`), and `assemble_complete` holds for any. What is
+  missing is reading the relation into it: that the value checks chip and the balance assertions
+  hold on what the relation's witness computes, with the statement's public inputs as public
+  values, and that the public input it computes is `encodePublic`'s.
+- **The public input as bytes, at the verifier.** The transaction reduction's public input is
+  the specification's `PublicInput`, one value per public word. The specification's byte string
+  and `PublicInput` are in one-to-one correspondence: `decode?` reads a string, rejecting a wrong
+  length or a flags field with a bit above `enS` and `enO`, and `encode` writes one, and they are
+  proved inverse (`Transaction.decode?_encode`, `Transaction.encode_of_decode?`). So a verifier
+  that reads the string with `decode?` and passes the result to `encodePublic` checks exactly
+  the statement the string states. That the verifier does so is part of the link of step 4.
 - **Extraction.** `Reduction.Sound.decode_extracted` and `badEvent_imp` are one-line
   logical steps: there is no model of an extractor, its probability of success, or its running
   time.
@@ -155,13 +154,14 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - **A circuit proof composes specifications, with no state.** A circuit program's specification
   is `Spec prog φ`: in every environment its log holds in, `φ` holds of its result. Each step
   of a program is `Spec.seq`, whose continuation may assume the step's specification; loops use
-  `Spec.foldlM` and `Spec.ofFnM`, and a program that only adds private inputs says nothing
-  (`Spec.true`). A call's specification (`callTyped_spec`) gives its outputs as a call's vectors,
-  on which the chip's constraints hold and whose inputs equal the values passed, one segment of
-  the interface at a time; it reads each segment with `wordsOf_of_inputs`, `wordOf_of_input` or
-  `bit_of_input`, its outputs with `wordsOf_outputs`, and applies the chip's theorem. Chip
-  programs run in the chip builder's state, and are proved in its logic (`Program.lean`:
-  `Logic.Spec`, one `ChipSpec.step` per part, then `ChipSpec.done` or `ChipSpec.last`).
+  `Spec.foldlM` (`Spec.foldlM_facts` with a fact of each element) and `Spec.ofFnM`, and a program
+  that only adds private inputs says nothing (`Spec.true`). A call's specification
+  (`callTyped_spec`) gives its outputs as a call's vectors, on which the chip's constraints hold and
+  whose inputs equal the values passed, one segment of the interface at a time; it reads each
+  segment with `wordsOf_of_inputs`, `wordOf_of_input` or `bit_of_input`, its outputs with
+  `wordsOf_outputs`, and applies the chip's theorem. Chip programs run in the chip builder's state,
+  and are proved in its logic (`Program.lean`: `Logic.Spec`, one `ChipSpec.step` per part, then
+  `ChipSpec.done` or `ChipSpec.last`).
 - **Widths are types.** Chip vectors are `Vec w` and circuit values are `Value w`; programs
   and proofs never state their widths.
 - **A chip is called by its `TypedChip`.** Each chip states its `Interface` in segments of one
@@ -209,7 +209,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
   call in a region that exists. Lowering checks these again, since a `Circuit` is data. What the
   types do not rule out, lowering rejects (`Circuit.errors`), with a test in
   `Epoch/Tests/LoweringChecks.lean`: the log numbers its calls and private inputs as they come and
-  each value reads only what is made before it (`logErrors`); every value in a copy constraint
+  each value reads only what is made before it, and only public values that are public inputs
+  (`logErrors`); every value in a copy constraint
   fits, at most 64 bits, which also bounds each public value, its
   constant below `2 ^ width`, and each placement inside its width and inside its source, which
   exists; every private input lives in a call input; and, for a circuit with no other error,
@@ -220,9 +221,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
   operation states what it needs in its types where it can, and otherwise adds its rule here, with
   its test. And a specification's hypotheses should exclude only what no caller needs: `hash_spec`
   once assumed a non-empty message, which hid that the gadget hashed the empty one wrongly.
-- **Public inputs are decoded generically.** A circuit whose public values are words of one
-  width uses `encodeWords` and `decodeWords`, and `Circuit.encodeWords_decodeWords` proves its
-  round trip.
+- **Public inputs are decoded generically where they can be.** A circuit whose public values are
+  words of one width uses `encodeWords` and `decodeWords`, and `Circuit.encodeWords_decodeWords`
+  proves its round trip; the transaction's, of several widths, has its own
+  (`Circuits.Transaction.encodePublic_publicOf`).
 - **Specifications are in bytes.** A specification states its hashes and values on bytes, as the
   protocol does, and its relation's public and private values are bytes. A circuit's
   specifications are stated on words, and lemmas in `Epoch/Proofs/Spec` carry them to bytes,
@@ -244,28 +246,30 @@ Lean, which are checked by compiled code, and which do not exist yet.
 ## Outside the chain
 
 - **Witness generation** is the reduction's `encodeWitness`, `assembledWitness`
-  (`Arithmetization.Encoding`), which completeness is proved of, from bits for the private inputs.
-  Read as a program it computes a value again at each bit read, so the check programs compute it
-  as `assembledAssignment` and `assembledWords`, with each value computed once (a vector's bits
-  below its width as a word, a chip's expressions and a log's calls in order, where each private
-  input and call lives read from maps, and each witness word assembled as a number);
-  `assembledWords_eq` proves the two equal. That the compiled program computes what the
-  definition says is Lean's compiler's, as for the rest of the check.
+  (`Arithmetization.Encoding`), which completeness is proved of, from bits for the private inputs
+  and for the public values calls read. Read as a program it computes a value again at each bit
+  read, so the check programs compute it as `assembledAssignment` and `assembledWords`, with each
+  value computed once (a vector's bits below its width as a word, a chip's expressions and a log's
+  calls in order, where each private input and call lives read from maps, and each witness word
+  assembled as a number); `assembledWords_eq` proves the two equal. That the compiled program
+  computes what the definition says is Lean's compiler's, as for the rest of the check.
 - **Completeness** is proved, in layers that mirror soundness's, each once:
   - *Chips*: a chip built with the builder's operations holds exactly when each committed vector
     holds what its witness source computes and its assertions hold (`CompleteSpec.holds_iff`);
     each operation that commits a vector adds the rows that pin it to its source and no more,
     and the builder lists the rest as assertions. From any inputs, `Chip.compute` gives such an
     assignment (`Chip.computes_compute`), and a chip with no assertions holds on it; the
-    compression chip does (`compressionChip_holds_compute`). That it is the only one below each
+    compression chip does (`compressionChip_holds_compute`), and a chip with assertions where
+    they hold on it (`CompleteSpec.holds_iff`). That it is the only one below each
     vector's width is not proved: it would also need each witness source to read its operands
     no wider than its vector, which well-formedness does not check.
-  - *Logs*: witness generation's environment, computed call by call from private inputs
-    (`computedEnv`), holds a numbered log in which each call's chip holds on what it computes
-    from what the call passes (`holdsAll_computedEnv`). That obligation is the chips': a chip
-    with no assertions meets it on any inputs (`TypedChip.Complete`, and `CallsComplete` of a
-    program, which composes); a chip with assertions meets it only on inputs that satisfy them,
-    which the statement's relation must give.
+  - *Logs*: witness generation's environment, computed call by call from private inputs and the
+    public values calls read (`computedEnv`), holds a numbered log in which each call's chip holds
+    on what it computes from what the call passes (`holdsAll_computedEnv`), and each asserted
+    value is zero. That obligation is the chips' and the assertions': a chip with no assertions
+    meets it on any inputs (`TypedChip.Complete`, and `CallsComplete` of a program, which
+    composes); a chip with assertions meets it only on inputs that satisfy them, and an assertion
+    only where its value is zero, which the statement's relation must give.
   - *Assembly*: the replay places each call and private input so that the assignment giving each
     invocation its call's vectors satisfies the assembled circuit (`AssemblyFacts.holds`).
   - *Lowering*: an assignment that satisfies a circuit encodes to a witness and public input that

@@ -56,6 +56,7 @@ def Op.form (col : Nat → Nat) (prior : Nat → Nat → Form) (width : Nat) : O
   | .rotateRight x n   => fun i => prior x ((i + n) % width)
   | .shiftLeft x n     => fun i => if n ≤ i then prior x (i - n) else Form.zero
   | .broadcast x       => fun _ => prior x 0
+  | .slice x low       => fun i => prior x (i + low)
 
 /-- The forms of the expression at each position of a list given in reverse: `valueRev` with
 forms. -/

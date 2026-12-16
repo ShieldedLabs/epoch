@@ -70,6 +70,7 @@ theorem eval_formRev (col : Nat → Nat) (bit : Nat → Bool) (es : List Express
         · exact ih _ _
         · rfl
       | broadcast x => simp only [Op.form, Op.eval, ih]
+      | slice x low => simp only [Op.form, Op.eval, ih]
     · exact ih _ _
 
 /-! ## The form table -/

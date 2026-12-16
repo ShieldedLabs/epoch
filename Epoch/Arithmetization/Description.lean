@@ -5,27 +5,27 @@ import Epoch.Arithmetization.Log
 
 A circuit's copy constraints, described once per composite chip rather than once per run.
 
-Each run of a composite chip adds copy constraints, one per input of each chip call its body makes.
-Runs of the same composite add the same constraints up to what they read: their own chip
-invocations, at positions that move from run to run, and values from outside the run, which the
-composite's caller passed in. A description holds each composite's constraints once, as a
-definition, which reads its own invocations relative to its run and every value from outside as an
-argument: a committed vector or public value from outside the run, and a constant that differs from
-run to run. A constant that every run shares stays in the definition. A definition calls the
-definitions of the composites its body runs, giving where each callee's run starts relative to its
-own, and the callee's arguments in its own terms. The root is the circuit, the outermost composite,
-which spans every call; its arguments are the public values and constants it reads. The copy
-constraints that make values public are the root's alone, as only a program's result is public, and
-are listed as they are.
+Each run of a composite chip adds copy constraints, one per input of each chip call its body makes
+and one per value it asserts is zero. Runs of the same composite add the same constraints up to what
+they read: their own chip invocations, at positions that move from run to run, and values from
+outside the run, which the composite's caller passed in. A description holds each composite's
+constraints once, as a definition, which reads its own invocations relative to its run and every
+value from outside as an argument: a committed vector or public value from outside the run, and a
+constant that differs from run to run. A constant that every run shares stays in the definition. A
+definition calls the definitions of the composites its body runs, giving where each callee's run
+starts relative to its own, and the callee's arguments in its own terms. The root is the circuit,
+the outermost composite, which spans every call and assertion; its arguments are the public values
+and constants it reads. The copy constraints that make values public are the root's alone, as only a
+program's result is public, and are listed as they are.
 
-A description means its expansion: the flat list of copy constraints its root's run adds, then those
-of its public outputs. `describe` returns a description only if that expansion is exactly the
-circuit's copy constraints, which it checks, so a description means what the circuit means
-(`expand_of_describe`), and everything proved about the circuit holds of it. Runs of one composite
-that differ in shape, as when a private input lives in one run's call but reaches the next by a copy
-constraint, get one definition per shape, and so do runs of one name nested in each other. The runs,
-and which run each is called by, are read off the program's log, whose composite entries are its
-runs as a tree.
+A description means its expansion: the flat list of copy constraints its root's run adds for chip
+calls, then those of its public outputs, then those its root's run adds for assertions. `describe`
+returns a description only if that expansion is exactly the circuit's copy constraints, which it
+checks, so a description means what the circuit means (`expand_of_describe`), and everything proved
+about the circuit holds of it. Runs of one composite that differ in shape, as when a private input
+lives in one run's call but reaches the next by a copy constraint, get one definition per shape, and
+so do runs of one name nested in each other. The runs, and which run each is called by, are read off
+the program's log, whose composite entries are its runs as a tree.
 -/
 
 namespace Arithmetization
@@ -64,19 +64,20 @@ structure DefinitionCall where
   arguments  : Array Reference
   deriving DecidableEq, Repr
 
-/-- One step of a run's copy constraints: those of one chip invocation of the run's own, or
-those of definition call `index` of the run. -/
+/-- One step of a run's copy constraints: those of one chip invocation or assertion of the run's
+own, or those of definition call `index` of the run. -/
 inductive Step where
   | own (constraints : List DefinitionConstraint)
   | definitionCall (index : Nat)
   deriving DecidableEq, Repr
 
 /-- A composite chip's copy constraints: the calls its body makes of other composites'
-definitions, then the steps of its chip calls in call order. -/
+definitions, then the steps of its chip calls in call order and of its assertions in order. -/
 structure Definition where
-  name          : String
-  calls         : Array DefinitionCall
-  chipCallSteps : List Step
+  name           : String
+  calls          : Array DefinitionCall
+  chipCallSteps  : List Step
+  assertionSteps : List Step
   deriving DecidableEq, Repr, Inhabited
 
 /-- A circuit's copy constraints: its composites' definitions, the root's definition, the root's
@@ -113,10 +114,11 @@ def DefinitionConstraint.instantiate (bases : Array Nat) (args : Array Argument)
     | _ => none
   pure ⟨committed, publics, constant⟩
 
-/-- The copy constraints of a run of definition `d` starting at `bases` with arguments `args`.
-Calls may nest `fuel` deep. -/
+/-- The copy constraints of a run of definition `d` starting at `bases` with arguments `args`:
+those of its chip calls, and those of its assertions. Calls may nest `fuel` deep. -/
 def Description.expandRun (D : Description) :
-    Nat → Nat → Array Nat → Array Argument → Option (List CopyConstraint)
+    Nat → Nat → Array Nat → Array Argument →
+      Option (List CopyConstraint × List CopyConstraint)
   | 0, _, _, _ => none
   | fuel + 1, d, bases, args => do
     let definition ← D.definitions[d]?
@@ -124,25 +126,31 @@ def Description.expandRun (D : Description) :
       let arguments ← call.arguments.toList.mapM (·.resolve bases args)
       D.expandRun fuel call.definition (call.offsets.mapIdx fun r o => bases.getD r 0 + o)
         arguments.toArray
-    List.flatten <$> definition.chipCallSteps.mapM fun
-      | .own constraints => constraints.mapM (·.instantiate bases args)
-      | .definitionCall index => runs[index]?
+    let expandSteps (part : List CopyConstraint × List CopyConstraint → List CopyConstraint)
+        (steps : List Step) : Option (List CopyConstraint) :=
+      List.flatten <$> steps.mapM fun
+        | .own constraints => constraints.mapM (·.instantiate bases args)
+        | .definitionCall index => part <$> runs[index]?
+    pure (← expandSteps (·.1) definition.chipCallSteps,
+      ← expandSteps (·.2) definition.assertionSteps)
 
 /-- The copy constraints `D` describes, in the order a circuit's are (`CircuitBuilder.finish`):
-those of the root's run, from the circuit's start, then those of its public outputs. -/
+those of the root's run's chip calls, from the circuit's start, then those of its public outputs,
+then those of the root's run's assertions. -/
 def Description.expand (D : Description) : Option (List CopyConstraint) := do
-  let calls ← D.expandRun D.definitions.size D.root #[] D.rootArguments
-  pure (calls ++ D.publicOutputs)
+  let (calls, assertions) ← D.expandRun D.definitions.size D.root #[] D.rootArguments
+  pure (calls ++ D.publicOutputs ++ assertions)
 
 /-! ## The runs of a program
 
 A program's composite runs are the composite entries of its log, read with how far the circuit
-has been built before and after each: its calls, and each region's invocations, with calls
-placed as the replay placed them. -/
+has been built before and after each: its calls, its assertions and each region's invocations,
+with calls placed as the replay placed them. -/
 
-/-- How far a circuit has been built: its calls, and each region's invocations. -/
+/-- How far a circuit has been built: its calls, its assertions and each region's invocations. -/
 structure Extent where
   calls             : Nat
+  assertions        : Nat
   regionInvocations : Array Nat
   deriving DecidableEq, Repr, Inhabited
 
@@ -164,20 +172,23 @@ structure Runs where
   extent  : Extent
 
 mutual
-/-- The runs of `e` that make calls, with calls placed as `homes` says. Returns the indices of
-those `e` makes directly: itself, if it is one, or else those of its entries. A run that makes no
-call adds no copy constraints, and nor do the runs inside it, so none of them is read. -/
+/-- The runs of `e` that make calls or assertions, with calls placed as `homes` says. Returns the
+indices of those `e` makes directly: itself, if it is one, or else those of its entries. A run that
+makes neither adds no copy constraints, and nor do the runs inside it, so none of them is read. -/
 def Entry.readRuns (homes : Homes) : Entry → StateM Runs (List Nat)
   | .privateInput .. => pure []
   | .call .. => modifyGet fun r =>
     let region := (homes.getD r.extent.calls (0, 0)).1
-    ([], { r with extent := ⟨r.extent.calls + 1,
+    ([], { r with extent := ⟨r.extent.calls + 1, r.extent.assertions,
       r.extent.regionInvocations.modify region (· + 1)⟩ })
+  | .assertZero _ => modifyGet fun r =>
+    ([], { r with extent := ⟨r.extent.calls, r.extent.assertions + 1,
+      r.extent.regionInvocations⟩ })
   | .composite name entries => do
     let before := (← get).extent
     let mine ← Entry.readRunsAll homes entries
     modifyGet fun r =>
-      if r.extent.calls = before.calls then ([], r)
+      if r.extent.calls = before.calls ∧ r.extent.assertions = before.assertions then ([], r)
       else ([r.scopes.size], { r with scopes := r.scopes.push ⟨name, before, r.extent⟩,
                                       callees := r.callees.push mine })
 
@@ -191,11 +202,11 @@ def Entry.readRunsAll (homes : Homes) : List Entry → StateM Runs (List Nat)
 end
 
 /-- The runs of `log`, in the order they end, with calls placed as `homes` says among
-`regions` regions: the root, `circuit`, spanning every call, is last. With each run's direct
-callees. -/
+`regions` regions: the root, `circuit`, spanning every call and assertion, is last. With each
+run's direct callees. -/
 def logRuns (log : List Entry) (homes : Homes) (regions : Nat) :
     Array Scope × Array (List Nat) :=
-  let start : Extent := ⟨0, Array.replicate regions 0⟩
+  let start : Extent := ⟨0, 0, Array.replicate regions 0⟩
   let (mine, r) := (Entry.readRunsAll homes log).run { extent := start }
   (r.scopes.push ⟨"circuit", start, r.extent⟩, r.callees.push mine)
 
@@ -240,17 +251,17 @@ structure DescribedRun where
   definition : Nat
   arguments  : Array Argument
 
-/-- The steps of run `scope`, one per call it makes: at a call in a callee's run, definition
-call `index` of that callee where its run starts and nothing after; elsewhere, `own` with the
-call's constraints. -/
-def runSteps (scope : Scope) (callees : List DescribedRun)
+/-- The steps of run `scope`, one per call it makes, or one per assertion, as `count` counts them
+in an extent: at a position in a callee's run, definition call `index` of that callee where its
+run starts and nothing after; elsewhere, `own` with the position's constraints. -/
+def runSteps (scope : Scope) (callees : List DescribedRun) (count : Extent → Nat)
     (constraints : Nat → List CopyConstraint) : StateM (Array Argument) (List Step) :=
-  (List.range (scope.after.calls - scope.before.calls)).filterMapM fun k => do
-    let position := scope.before.calls + k
+  (List.range (count scope.after - count scope.before)).filterMapM fun k => do
+    let position := count scope.before + k
     match callees.zipIdx.find? fun (c, _) =>
-        c.scope.before.calls ≤ position ∧ position < c.scope.after.calls with
+        count c.scope.before ≤ position ∧ position < count c.scope.after with
     | some (c, index) =>
-      pure (if c.scope.before.calls = position then some (.definitionCall index) else none)
+      pure (if count c.scope.before = position then some (.definitionCall index) else none)
     | none => some <$> .own <$> (constraints position).mapM (abstractConstraint scope)
 
 /-- Run `scope` of circuit `s`, whose direct callees `callees` are described: its definition with
@@ -264,11 +275,15 @@ def describeRun (s : CircuitBuilder) (scope : Scope) (callees : List DescribedRu
       pure { definition := c.definition, arguments
              offsets := Array.ofFn fun r : Fin regionCount =>
                c.scope.before.invocations r - scope.before.invocations r : DefinitionCall }
-    let chipCallSteps ← runSteps scope callees fun position =>
+    let chipCallSteps ← runSteps scope callees (·.calls) fun position =>
       match s.invocationOrder[position]? with
       | some (region, invocation) => s.callConstraints region invocation
       | none => []
-    pure { name := scope.name, calls := calls.toArray, chipCallSteps }
+    let assertionSteps ← runSteps scope callees (·.assertions) fun position =>
+      match s.assertions[position]? with
+      | some e => [s.assertion e]
+      | none => []
+    pure { name := scope.name, calls := calls.toArray, chipCallSteps, assertionSteps }
   run.run #[]
 
 /-- `r` with its constant, if it is one, replaced by `f` of it. -/
@@ -286,7 +301,8 @@ def Definition.mapConstants {m : Type → Type} [Monad m] (f : Nat → m Referen
     | .definitionCall index => pure (.definitionCall index)
   let calls ← d.calls.mapM fun c => do
     pure { c with arguments := ← c.arguments.mapM (·.mapConstant f) }
-  pure { d with calls, chipCallSteps := ← d.chipCallSteps.mapM step }
+  pure { d with calls, chipCallSteps := ← d.chipCallSteps.mapM step,
+                   assertionSteps := ← d.assertionSteps.mapM step }
 
 /-- The constants written in `d`, in order, and `d` with each of them zero. -/
 def Definition.constants (d : Definition) : Definition × Array Nat :=
@@ -344,7 +360,7 @@ def describeRuns (log : List Entry) (homes : Homes) (s : CircuitBuilder) :
         described := described.set! i (some ⟨scopes[i]!, index, arguments⟩)
   let some (some root) := described.back? | throw "internal: the circuit's run was not described"
   pure ⟨definitions, root.definition, root.arguments,
-    s.publicOutputs.toList.map fun (id, e) => s.equate e (.publicValue id) e.width⟩
+    s.publicOutputs.toList.flatMap fun (id, e) => s.publicOutputConstraints id e⟩
 
 /-- The description of the circuit program `program` assembles, whose public values are
 `publics` of its result, if its expansion is the circuit's copy constraints. -/

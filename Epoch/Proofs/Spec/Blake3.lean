@@ -190,4 +190,58 @@ theorem keyedHash_flatMap (key : Vector Byte 32) (ws : List Word) :
       digest (hashWords (keyWords key) KEYED_HASH ws (4 * ws.length)) := by
   rw [keyedHash, wordsOfBytes_flatMap, length_flatMap_bytesOfWord]
 
+/-! ## Messages of any length -/
+
+/-- The first `k` bytes of a word, 1 to 3 of them, whose bits from `8 k` are zero, are the
+word's. -/
+theorem wordsOfBytes_take_bytesOfWord (w : Word) {k : Nat} (h₀ : 0 < k) (h₄ : k < 4)
+    (hz : ∀ i, 8 * k ≤ i → i < 32 → w.getLsbD i = false) :
+    wordsOfBytes ((bytesOfWord w).take k) = [w] := by
+  have zero : ∀ j, (0 : Byte).getLsbD j = false := fun j => by simp
+  obtain rfl | rfl | rfl : k = 1 ∨ k = 2 ∨ k = 3 := by omega
+  all_goals
+    simp only [bytesOfWord, List.take, wordsOfBytes, List.cons.injEq, and_true]
+    apply BitVec.eq_of_getLsbD_eq; intro i hi
+    simp only [wordOfBytes, BitVec.getLsbD_append, BitVec.getLsbD_extractLsb', zero]
+    repeat' split
+    all_goals first
+      | (simp only [decide_true, Bool.true_and]; congr 1; omega)
+      | (symm; exact hz i (by omega) hi)
+      | (simp; omega)
+      | (simp only [show i - 8 < 8 from by omega, decide_true, Bool.true_and]; congr 1; omega)
+      | (simp only [show i - 8 - 8 < 8 from by omega, decide_true, Bool.true_and]; congr 1; omega)
+
+/-- The bytes of a list of words, all but the first `len` of them zero, have the words as their
+little-endian words: `ws` holds `len` bytes, one word per 4 bytes, and the unused bytes of a
+partial last word are zero. -/
+theorem wordsOfBytes_take_flatMap : ∀ (ws : List Word) (len : Nat),
+    ws.length = (len + 3) / 4 →
+    (len % 4 ≠ 0 → ∀ i, 8 * (len % 4) ≤ i → i < 32 → (ws.getD (len / 4) 0).getLsbD i = false) →
+    wordsOfBytes ((ws.flatMap bytesOfWord).take len) = ws
+  | [], len, _, _ => by simp [wordsOfBytes]
+  | w :: rest, len, hlen, hz => by
+    by_cases h4 : len < 4
+    · have hrest : rest = [] := by
+        apply List.eq_nil_of_length_eq_zero; simp at hlen; omega
+      subst hrest
+      have hpos : 0 < len := by simp at hlen; omega
+      have hw := hz (by omega)
+      simp only [List.getD_eq_getElem?_getD, show len / 4 = 0 by omega] at hw
+      simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
+      exact wordsOfBytes_take_bytesOfWord w hpos h4 fun i h₁ h₂ => by
+        simpa [show len % 4 = len by omega] using hw i (by omega) h₂
+    · have hb : bytesOfWord w = [w.extractLsb' 0 8, w.extractLsb' 8 8, w.extractLsb' 16 8,
+          w.extractLsb' 24 8] := rfl
+      rw [List.flatMap_cons, hb, show len = (len - 4) + 4 by omega]
+      simp only [List.cons_append, List.take_succ_cons, List.nil_append]
+      rw [wordsOfBytes, wordOfBytes_bytesOfWord]
+      congr 1
+      refine wordsOfBytes_take_flatMap rest (len - 4) (by simp at hlen; omega) fun hm i h₁ h₂ => ?_
+      have := hz (by omega) i (by omega) h₂
+      rwa [show len / 4 = (len - 4) / 4 + 1 by omega, List.getD_cons_succ] at this
+
+theorem length_take_flatMap_bytesOfWord (ws : List Word) {len : Nat}
+    (hlen : ws.length = (len + 3) / 4) : ((ws.flatMap bytesOfWord).take len).length = len := by
+  rw [List.length_take, length_flatMap_bytesOfWord]; omega
+
 end Blake3

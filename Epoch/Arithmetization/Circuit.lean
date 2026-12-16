@@ -8,10 +8,10 @@ it from a program's log. A circuit is calls to regions, each region one chip sta
 invocations, and its values are GF(2)-linear expressions over the regions' committed vectors,
 the public values and the private inputs. Each call input becomes one copy constraint, the input
 vector XOR its expression, except the first input to take a private input whole: the private
-input lives there, with no constraint. `finish` turns the calls and public outputs into copy
-constraints, with every private input read where it lives, and finds what no circuit can mean: a
-value placed outside its source or its width, or a private input no call takes. A circuit with
-an error does not lower (`Circuit.lower`). Lowering also checks what assembly ensures, since a
+input lives there, with no constraint. `finish` turns the calls, public outputs and assertions into
+copy constraints, with every private input read where it lives, and finds what no circuit can mean:
+a value placed outside its source or its width, or a private input no call takes. A circuit with an
+error does not lower (`Circuit.lower`). Lowering also checks what assembly ensures, since a
 `Circuit` is data.
 
 The operations here are internal: a program writes a log (`Arithmetization.Log`), and assembly
@@ -165,6 +165,8 @@ structure CircuitBuilder where
   invocationOrder : Array (Nat × Nat) := #[]
   /-- What the program asked that the circuit cannot mean. -/
   errors          : Array String := #[]
+  /-- The values asserted to be zero. -/
+  assertions      : Array LinearExpression := #[]
 
 /-- Assembling a circuit: the circuit builder's state. -/
 abbrev AssemblyM := StateM CircuitBuilder
@@ -240,6 +242,10 @@ def regionOf (T : TypedChip) : AssemblyM Nat := modifyGet fun s =>
   match s.regionOf? T with
   | some region => (region, s)
   | none => (s.regions.size, { s with regions := s.regions.push ⟨T.name, T.chip, 0, #[]⟩ })
+
+/-- Asserts that `x` is zero. -/
+def Internal.assertValueZero (x : LinearExpression) : AssemblyM Unit := modify fun s =>
+  { s with assertions := s.assertions.push x }
 
 /-- Makes `x` the next public value. -/
 def Internal.publish (x : LinearExpression) : AssemblyM Unit := modify fun s =>
@@ -343,6 +349,22 @@ def CircuitBuilder.equate (s : CircuitBuilder) (e : LinearExpression) (target : 
   let e := s.resolve e
   copyConstraint (normalize (e.terms ++ [Placement.whole target width])) e.constant
 
+/-- `c` constrains nothing: it has no placements and constant zero, as when a public input is
+made public as itself. -/
+def CopyConstraint.IsEmpty (c : CopyConstraint) : Bool :=
+  c.committed.isEmpty && c.publics.isEmpty && c.constant == 0
+
+/-- The copy constraints of public output `id`, equal to `e`: none if that constrains nothing. -/
+def CircuitBuilder.publicOutputConstraints (s : CircuitBuilder) (id : Nat) (e : LinearExpression) :
+    List CopyConstraint :=
+  let c := s.equate e (.publicValue id) e.width
+  if c.IsEmpty then [] else [c]
+
+/-- The copy constraint asserting `e` is zero. -/
+def CircuitBuilder.assertion (s : CircuitBuilder) (e : LinearExpression) : CopyConstraint :=
+  let e := s.resolve e
+  copyConstraint e.terms e.constant
+
 /-- The copy constraints of invocation `invocation` of region `region`: one per input fed by
 an expression, in declaration order. -/
 def CircuitBuilder.callConstraints (s : CircuitBuilder) (region invocation : Nat) :
@@ -378,6 +400,7 @@ def CircuitBuilder.Fits (s : CircuitBuilder) (e : LinearExpression) : Bool :=
 /-- What does not fit in the circuit `s` builds: a chip vector or expression wider than 64 bits,
 which a copy constraint cannot hold; and an input or public output expression that does not fit
 (`Fits`), which also keeps every public value, the width of the expression it outputs, to 64
+bits; and an assertion that does not fit, whose copy constraint would check only its low 64
 bits. A call binds all its inputs or, as an error, none (`bindInputs`), so every invocation has a
 source for each input. -/
 def CircuitBuilder.misfits (s : CircuitBuilder) : List String :=
@@ -387,10 +410,13 @@ def CircuitBuilder.misfits (s : CircuitBuilder) : List String :=
     (r.inputSources.toList.zipIdx.filterMap fun (source, k) => match source with
       | .expression e => if s.Fits e then none else some s!"input {k} of region {i} does not fit"
       | .privateInput _ => none)) ++
-  s.publicOutputs.toList.filterMap fun (id, e) =>
-    if s.Fits e then none else some s!"public output {id} does not fit"
+  (s.publicOutputs.toList.filterMap fun (id, e) =>
+    if s.Fits e then none else some s!"public output {id} does not fit") ++
+  s.assertions.toList.zipIdx.filterMap fun (e, k) =>
+    if s.Fits e then none else some s!"assertion {k} does not fit"
 
-/-- The circuit: each call's copy constraints in call order, then each public output's. -/
+/-- The circuit: each call's copy constraints in call order, then each public output's that
+constrains something, then each assertion's. -/
 def CircuitBuilder.finish (s : CircuitBuilder) : Circuit where
   regions := s.regions
   publicWidths := s.publicWidths
@@ -399,7 +425,8 @@ def CircuitBuilder.finish (s : CircuitBuilder) : Circuit where
   copyConstraints :=
     s.invocationOrder.toList.flatMap (fun (region, invocation) =>
       s.callConstraints region invocation) ++
-    s.publicOutputs.toList.map fun (id, e) => s.equate e (.publicValue id) e.width
+    s.publicOutputs.toList.flatMap (fun (id, e) => s.publicOutputConstraints id e) ++
+    s.assertions.toList.map s.assertion
 
 /-- Each committed placement of `S`'s copy constraints reads bits inside its vector's width: what
 a witness holds there is the vector's, not a neighbour's. The builder's fit checks

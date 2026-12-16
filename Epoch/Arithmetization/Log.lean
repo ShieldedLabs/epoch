@@ -3,11 +3,11 @@ import Epoch.Arithmetization.Circuit
 /-!
 # Circuit programs as logs
 
-A circuit program writes a log: each private input it takes, each chip it calls, and each
-composite chip it runs, as a tree. Its values are terms over variables, each a committed vector
-of a call or a private input, so what a value means does not depend on what the program does
-after it: an environment, which gives each variable its bits, gives each value its bits, and the
-log means that every entry holds in it.
+A circuit program writes a log: each private input it takes, each chip it calls, each value it
+asserts is zero, and each composite chip it runs, as a tree. Its values are terms over variables,
+each a committed vector of a call, a private input or a public value, so what a value means does
+not depend on what the program does after it: an environment, which gives each variable its bits,
+gives each value its bits, and the log means that every entry holds in it.
 
 Where calls and private inputs live is lowering's business: `assemble` replays the log through
 the circuit builder, which places each call in its chip's region and each private input in the
@@ -16,10 +16,13 @@ first call input that takes it whole, and publishes the values the program retur
 
 namespace Arithmetization
 
-/-- A variable: committed vector `id` of call `call`, or private input `id`. -/
+/-- A variable: committed vector `id` of call `call`, private input `id`, or public value `id`.
+A public value is one of the values the circuit makes public (`assemble`'s `publics`), by its
+position among them, so a program reads a public input as the public value it is. -/
 inductive Var where
   | call (call id : Nat)
   | privateInput (id : Nat)
+  | publicValue (id : Nat)
   deriving DecidableEq, Repr, Inhabited
 
 /-- A value of up to 64 bits over variables. -/
@@ -37,6 +40,37 @@ def Value.constant (w value : Nat) : Value w := ⟨⟨w, [], value % 2 ^ w⟩, r
 def Value.whole (w : Nat) (v : Var) : Value w := ⟨.whole w v, rfl⟩
 
 instance (w : Nat) : Inhabited (Value w) := ⟨Value.constant w 0⟩
+
+/-- Public value `id`, of `w` bits: a public input, when the circuit makes it public as itself
+at position `id`. -/
+def publicValue (w id : Nat) : Value w := Value.whole w (.publicValue id)
+
+/-- Placement `p` restricted to rows `low` to `low + width - 1`, moved down to start at row 0,
+or none if it places nothing there. -/
+def Placement.slice {S : Type} (p : Placement S) (low width : Nat) : Option (Placement S) :=
+  let start := max p.destinationLow low
+  let stop := min (p.destinationLow + p.length) (low + width)
+  if start < stop then
+    some ⟨p.source, p.sourceLow + (start - p.destinationLow), start - low, stop - start⟩
+  else none
+
+/-- Bits `low` to `low + width - 1` of `v`. -/
+def Value.slice {w : Nat} (v : Value w) (low width : Nat) : Value width :=
+  ⟨⟨width, v.term.terms.filterMap (·.slice low width), (v.term.constant / 2 ^ low) % 2 ^ width⟩,
+    rfl⟩
+
+/-- The bitwise XOR of two values: the XOR of their placements and constants. -/
+def Value.xor {w : Nat} (a b : Value w) : Value w :=
+  ⟨⟨w, a.term.terms ++ b.term.terms, a.term.constant ^^^ b.term.constant⟩, rfl⟩
+
+/-- Bit 0 of `bit` at each of `w` rows: one one-bit placement per row for each placement of
+bit 0. -/
+def Value.broadcast (bit : Value 1) (w : Nat) : Value w :=
+  ⟨⟨w, bit.term.terms.flatMap (fun p =>
+      if p.destinationLow = 0 ∧ 0 < p.length then
+        (List.range w).map fun row => ⟨p.source, p.sourceLow, row, 1⟩
+      else []),
+    if bit.term.constant.testBit 0 then 2 ^ w - 1 else 0⟩, rfl⟩
 
 /-- Values for segments: for each, one value of its width per committed vector. -/
 def Values : List Segment → Type
@@ -57,12 +91,21 @@ def Values.of : (segments : List Segment) → (call : Nat) → Values segments
 /-- An environment: the bits of each variable. -/
 abbrev Env := Var → Bits
 
+/-- The `w`-bit word a value holds. -/
+abbrev wordOf {w : Nat} (env : Env) (v : Value w) : BitVec w := toWord w (v.term.eval env)
+
+/-- The words of a vector of values. -/
+abbrev wordsOf {w n : Nat} (env : Env) (v : Vector (Value w) n) : Vector (BitVec w) n :=
+  Vector.ofFn fun k => wordOf env v[k]
+
 /-- An entry of a log. -/
 inductive Entry where
   /-- Private input `id`, of `width` bits. -/
   | privateInput (id width : Nat)
   /-- Call `call`, of chip `chip`, with `inputs`. -/
   | call (chip : TypedChip) (call : Nat) (inputs : Values chip.interface.inputs)
+  /-- An assertion that `value` is zero. -/
+  | assertZero (value : Term)
   /-- A run of composite chip `name`, which wrote `entries`. -/
   | composite (name : String) (entries : List Entry)
 
@@ -96,6 +139,10 @@ def callTyped (T : TypedChip) (inputs : Values T.interface.inputs) :
   (Values.of T.interface.outputs c.calls, { c with calls := c.calls + 1 },
     [.call T c.calls inputs])
 
+/-- Asserts that `value` is zero. -/
+def assertValueZero {w : Nat} (value : Value w) : CircuitM Unit := fun c =>
+  ((), c, [.assertZero value.term])
+
 /-- Runs `body` as composite chip `name`. -/
 def composite {α : Type} (name : String) (body : CircuitM α) : CircuitM α := fun c =>
   let r := body c
@@ -112,16 +159,19 @@ def Homes.origin (homes : Homes) : Var → Origin
     let home := homes.getD k (0, 0)
     .invocation ⟨home.1, home.2, id⟩
   | Var.privateInput id => .privateInput id
+  | Var.publicValue id => .publicValue id
 
-/-- `t` reads only calls before `calls` and private inputs before `privateInputs`. -/
+/-- `t` reads only calls before `calls` and private inputs before `privateInputs`. A public
+value is there from the start; that it exists, the circuit checks (`CircuitBuilder.Fits`). -/
 def Term.Reads (calls privateInputs : Nat) (t : Term) : Bool :=
   t.terms.all fun p => match p.source with
     | Var.call k _ => k < calls
     | Var.privateInput id => id < privateInputs
+    | Var.publicValue _ => true
 
 mutual
 /-- The counters after `e`, from `c`, if it numbers its calls and private inputs as they come
-and reads only those before it. -/
+and reads only those before it, and asserts only values of at most 64 bits. -/
 def Entry.numbered (c : Counters) : Entry → Option Counters
   | .privateInput id _ =>
     if id = c.privateInputs then some { c with privateInputs := id + 1 } else none
@@ -129,6 +179,8 @@ def Entry.numbered (c : Counters) : Entry → Option Counters
     if k = c.calls ∧ inputs.terms.all (·.Reads c.calls c.privateInputs) then
       some { c with calls := k + 1 }
     else none
+  | .assertZero value =>
+    if value.width ≤ 64 ∧ value.Reads c.calls c.privateInputs then some c else none
   | .composite _ entries => Entry.numberedAll c entries
 
 /-- `Entry.numbered`, over a list. -/
@@ -136,6 +188,29 @@ def Entry.numberedAll (c : Counters) : List Entry → Option Counters
   | [] => some c
   | e :: es => (e.numbered c).bind fun c' => Entry.numberedAll c' es
 end
+
+mutual
+/-- The terms entry `e` reads: its calls' inputs and its assertions. -/
+def Entry.terms : Entry → List Term
+  | .privateInput .. => []
+  | .call _ _ inputs => inputs.terms
+  | .assertZero value => [value]
+  | .composite _ entries => Entry.termsAll entries
+
+/-- `Entry.terms`, over a list. -/
+def Entry.termsAll : List Entry → List Term
+  | [] => []
+  | e :: es => e.terms ++ Entry.termsAll es
+end
+
+/-- `t` reads only public values that are public inputs: each made public as itself, at its
+position among `publics`. -/
+def Term.ReadsPublicInputs (publics : List Term) (t : Term) : Bool :=
+  t.terms.all fun p => match p.source with
+    | Var.publicValue j => match publics[j]? with
+      | some u => u == Linear.whole u.width (.publicValue j)
+      | none => false
+    | _ => true
 
 /-- The call of `T`, with `inputs`, placed in its region. Returns its region and invocation. -/
 def replayCall (T : TypedChip) (inputs : List LinearExpression) : AssemblyM
@@ -155,6 +230,9 @@ def Entry.replay (homes : Homes) : Entry → AssemblyM Homes
   | .call T _ inputs => do
     let home ← replayCall T (inputs.terms.map (·.map homes.origin))
     pure (homes.push home)
+  | .assertZero value => do
+    Internal.assertValueZero (value.map homes.origin)
+    pure homes
   | .composite _ entries => Entry.replayAll homes entries
 
 /-- `Entry.replay`, over a list. -/
@@ -187,14 +265,16 @@ says. -/
 def envOf (F : CircuitBuilder) (a : Assignment) (H : Homes) : Env := fun v => F.val a (H.origin v)
 
 /-- What is wrong with program `program`'s log, beside what the circuit finds: a call or
-private input out of order, a value read before it is made, and a public value wider than 64
-bits or read before it is made. -/
+private input out of order, a value read before it is made, a public value wider than 64 bits or
+read before it is made, and a value that reads a public value other than a public input. -/
 def logErrors {α : Type} (program : CircuitM α) (publics : α → List Term) : List String :=
   let r := program {}
   match Entry.numberedAll {} r.2.2 with
   | none => ["the log numbers a call or private input out of order, or reads one before it"]
   | some c =>
-    if (publics r.1).all fun t => t.width ≤ 64 && t.Reads c.calls c.privateInputs then []
+    if (publics r.1).all fun t => t.width ≤ 64 && t.Reads c.calls c.privateInputs then
+      if (Entry.termsAll r.2.2 ++ publics r.1).all (·.ReadsPublicInputs (publics r.1)) then []
+      else ["a value reads a public value that is not a public input"]
     else ["a public value is wider than 64 bits, or reads what does not exist"]
 
 /-- The circuit of program `program`, whose public values are `publics` of its result. Beside

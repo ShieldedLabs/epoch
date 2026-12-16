@@ -19,7 +19,8 @@ assertions) comes from its program's, with nothing evaluated.
 Such an assignment exists for any inputs: a well-formed chip's sources each read only positions
 before their vector (`sourcesReadEarlierFrom`), so computing the positions in order, as witness
 generation does, gives one (`Chip.compute`, `Chip.computes_compute`), and a chip with no
-assertions holds on it (`CompleteSpec.holds_compute`). That it is the only satisfying assignment below each
+assertions holds on it (`CompleteSpec.holds_compute`), and a chip with assertions where they
+hold on it (`CompleteSpec.holds_iff`). That it is the only satisfying assignment below each
 vector's width is not proved: the expressions and constraints read only bits below widths
 (`Chip.WidthsFit`, `Chip.holds_congr`), but a witness source's relation reads its operands below
 its own vector's width, and well-formedness does not check that those are no wider.
@@ -150,8 +151,6 @@ theorem addExpression_complete (op : Op) (w : Nat) : CompleteSpec A (addExpressi
 
 theorem xor_complete (a b : Vec w) : CompleteSpec A (xor a b) := addExpression_complete _ _
 theorem rotateRight_complete (a : Vec w) (n : Nat) : CompleteSpec A (rotateRight a n) :=
-  addExpression_complete _ _
-theorem shiftLeft_complete (a : Vec w) (n : Nat) : CompleteSpec A (shiftLeft a n) :=
   addExpression_complete _ _
 theorem constant_complete (w c : Nat) : CompleteSpec A (constant w c) :=
   addExpression_complete _ _
@@ -494,6 +493,8 @@ theorem WitnessSource.holds_compute (val : Nat → Bits) (w : Nat) (input : Bits
   | .input => trivial
   | .and _ _ => fun _ _ => rfl
   | .sum _ _ _ => (toWord_eq_iff _ _).mpr fun _ _ => rfl
+  | .sumWithCarry _ _ _ => (toWord_eq_iff _ _).mpr fun _ _ => rfl
+  | .carryOut _ _ _ _ => fun _ _ => rfl
   | .expression _ => fun _ _ => rfl
 
 theorem WitnessSource.compute_congr {j : Nat} {source : WitnessSource}
@@ -511,6 +512,9 @@ theorem WitnessSource.compute_congr {j : Nat} {source : WitnessSource}
     | some m =>
       simp only [Option.all_some, decide_eq_true_eq] at h
       simp only [WitnessSource.compute, hv x h.1.1, hv y h.1.2, Option.map_some, hv m h.2]
+  | sumWithCarry x y c | carryOut x y c _ =>
+    simp only [WitnessSource.readsBelow, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [WitnessSource.compute, hv x h.1.1, hv y h.1.2, hv c h.2]
   | expression x =>
     simp only [WitnessSource.readsBelow, decide_eq_true_eq] at h
     simp only [WitnessSource.compute, hv x h]
@@ -603,7 +607,7 @@ theorem valueRev_eq_computeRev (sources : List WitnessSource) (widths : List Nat
         simp only [Op.eval]
         rw [hv id]
         exact WitnessSource.compute_congr (hS _ e id hlast hop) hpos' _ _
-      | constant _ | xor _ _ | rotateRight _ _ | shiftLeft _ _ | broadcast _ => rfl
+      | constant _ | xor _ _ | rotateRight _ _ | shiftLeft _ _ | broadcast _ | slice _ _ => rfl
     · next hj =>
       exact ih k (by simp at hk; omega)
 

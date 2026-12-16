@@ -13,3 +13,7 @@ root = "Epoch.Check.MerklePath"
 [[lean_exe]]
 name = "check-hash-gadget"
 root = "Epoch.Check.HashGadget"
+
+[[lean_exe]]
+name = "check-transaction"
+root = "Epoch.Check.Transaction"

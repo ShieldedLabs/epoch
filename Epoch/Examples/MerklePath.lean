@@ -29,19 +29,9 @@ open Arithmetization Gadgets.Blake3
 
 /-! ## The circuit program
 
-The layer keys as constants, the leaf, then each layer's sibling and
-position bit as private inputs, and the root by `merkleRoot`, which the circuit makes public. -/
-
-open Transaction in
-/-- The key of layer `l`, as constants: the words of the domain key of `node.l`. -/
-def nodeKey (l : Nat) : Vector (Value 32) 8 :=
-  (Blake3.keyWords (domainKey (nodeDomain l))).map fun word => Value.constant 32 word.toNat
-
-/-- The private inputs of one layer: its sibling, then its position bit. -/
-def layerInputs : CircuitM (Vector (Value 32) 8 × Value 1) := do
-  let sibling ← privateInputs 8 32
-  let bit ← privateInputs 1 1
-  return (sibling, bit[0])
+The leaf, then each layer's sibling and position bit, as private inputs (`layerInputs`), and the
+root by `merkleRoot` under the tree's layer keys (`nodeKeys`), which the
+circuit makes public. -/
 
 /-- What the program returns: the leaf, each layer's sibling and position bit, and the root. -/
 structure Handles (n : Nat) where
@@ -51,10 +41,9 @@ structure Handles (n : Nat) where
 
 /-- The circuit program at depth `n`. -/
 def program (n : Nat) : CircuitM (Handles n) := do
-  let keys := Vector.ofFn fun l : Fin n => nodeKey l
   let leaf ← privateInputs 8 32
   let path ← Vector.ofFnM fun _ : Fin n => layerInputs
-  let root ← merkleRoot keys leaf path
+  let root ← merkleRoot (nodeKeys n) leaf path
   return ⟨leaf, path, root⟩
 
 /-- The circuit's public values: the root's words. -/
@@ -128,10 +117,11 @@ def privatesOf {n : Nat} (w : PathWitness n) : Nat → Bits := fun id =>
 
 open Transaction in
 /-- The reduction from the statement to the chip system `C`. A witness is encoded as witness
-generation computes it from the private inputs the statement's witness gives. -/
+generation computes it from the private inputs the statement's witness gives; no call reads a
+public value. -/
 def reduction (n : Nat) (C : ChipSystem) : Reduction C.toSystem Digest (PathWitness n) where
   encodePublic  := encodePublic C
-  encodeWitness := fun _ w => assembledWitness (program n) publics C (privatesOf w)
+  encodeWitness := fun _ w => assembledWitness (program n) publics C (privatesOf w) fun _ _ => false
   decodeWitness := fun root W => some (extract n C (encodePublic C root) W)
 
 end Examples.MerklePath

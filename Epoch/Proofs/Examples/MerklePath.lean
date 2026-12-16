@@ -36,11 +36,6 @@ theorem testBit_posOf : ∀ (bs : List Bool) (l : Nat) (h : l < bs.length),
         cases b <;> simp [posOf] <;> omega]
       exact ih l (by simpa using h)
 
-theorem wordsOf_nodeKey (env : Env) (l : Nat) :
-    wordsOf env (nodeKey l) = Blake3.keyWords (domainKey (nodeDomain l)) := by
-  apply Vector.ext; intro k hk
-  simp [wordsOf, nodeKey, wordOf_constant]
-
 /-! ## The program -/
 
 /-- **What the program builds.** In every environment its log holds in, the root's bytes are the
@@ -54,7 +49,9 @@ theorem program_builds (n : Nat) :
   unfold program
   exact Spec.seq (Spec.true _) fun leaf => Spec.seq (Spec.true _) fun path =>
     Spec.seq (merkleRoot_spec _ leaf path) fun root => Spec.pure fun env hroot _ _ pos hpos =>
-      hroot pos fun l hl => ⟨by simp [wordsOf_nodeKey], hpos l hl⟩
+      hroot pos fun l hl => ⟨by
+        simp [nodeKeys, wordsOf_domainKeyValues],
+        hpos l hl⟩
 
 /-! ## Soundness -/
 

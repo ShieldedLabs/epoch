@@ -46,7 +46,7 @@ def digestWords (digests : List (Vector (Value 32) 8)) : List Term :=
 public are the specification's. -/
 def check : Out Unit := do
   let some C := (assemble hashes digestWords).lower | throw "the circuit does not lower"
-  let a := assembledAssignment hashes digestWords fun _ _ => false
+  let a := assembledAssignment hashes digestWords (fun _ _ => false) fun _ _ => false
   let publics := assembledPublicWords C a
   checkWitness C (publicInput C publics) (assembledWords hashes digestWords C a)
   let digests := (List.range lengths.length).map fun i =>

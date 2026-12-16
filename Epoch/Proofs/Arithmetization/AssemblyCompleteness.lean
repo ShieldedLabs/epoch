@@ -25,7 +25,7 @@ structure CallEntry where
 mutual
 /-- The calls of entry `e`. -/
 def Entry.calls : Entry → List CallEntry
-  | .privateInput .. => []
+  | .privateInput .. | .assertZero _ => []
   | .call T k inputs => [⟨T, k, inputs⟩]
   | .composite _ entries => Entry.callsAll entries
 
@@ -38,7 +38,7 @@ end
 mutual
 theorem Entry.holds_calls (env : Env) : ∀ e : Entry, e.Holds env →
     ∀ ce ∈ e.calls, (Entry.call ce.T ce.k ce.inputs).Holds env
-  | .privateInput .., _ => fun _ h => by simp [Entry.calls] at h
+  | .privateInput .., _ | .assertZero _, _ => fun _ h => by simp [Entry.calls] at h
   | .call T k inputs, h => fun ce hce => by
     simp only [Entry.calls, List.mem_singleton] at hce; subst hce; exact h
   | .composite _ entries, h => Entry.holdsAll_calls env entries h
@@ -56,7 +56,7 @@ end
 mutual
 theorem Entry.placed_calls {t : CircuitBuilder} {H : Homes} : ∀ e : Entry, e.Placed t H →
     ∀ ce ∈ e.calls, CallPlaced t H ce.T ce.k ce.inputs
-  | .privateInput .., _ => fun _ h => by simp [Entry.calls] at h
+  | .privateInput .., _ | .assertZero _, _ => fun _ h => by simp [Entry.calls] at h
   | .call T k inputs, h => fun ce hce => by
     simp only [Entry.calls, List.mem_singleton] at hce; subst hce; exact h
   | .composite _ entries, h => Entry.placedAll_calls entries h
@@ -85,6 +85,7 @@ theorem Term.Reads.mono {t : Term} {a b a' b' : Nat} (h : t.Reads a b = true) (h
   cases hs : p.source with
   | call k id => rw [hs] at this; simp only [decide_eq_true_eq] at this ⊢; omega
   | privateInput id => rw [hs] at this; simp only [decide_eq_true_eq] at this ⊢; omega
+  | publicValue id => rfl
 
 mutual
 /-- Numbering from `c` to `c'` numbers every call between, once each, reading earlier ones. -/
@@ -109,6 +110,11 @@ theorem numbered_calls : ∀ (e : Entry) (c c' : Counters), e.numbered c = some 
       refine ⟨⟨by simp, fun t ht => ?_⟩, by simp [hk]⟩
       have := List.all_eq_true.mp hreads t ht
       exact Term.Reads.mono this (by simp [hk]) (by simp)
+    · cases h
+  | .assertZero _, c, c', h => by
+    simp only [Entry.numbered] at h
+    split at h
+    · cases h; exact ⟨fun k h1 h2 => by omega, fun _ h => by simp [Entry.calls] at h⟩
     · cases h
   | .composite _ entries, c, c', h => numberedAll_calls entries c c' h
 
@@ -142,6 +148,102 @@ theorem numberedAll_calls : ∀ (es : List Entry) (c c' : Counters),
         exact ⟨⟨by omega, fun t ht => Term.Reads.mono (hr t ht) (Nat.le_refl _) hle.2⟩, hge⟩
       · obtain ⟨hn, hge⟩ := b₂ ce hce
         exact ⟨hn, by have := (numbered_le e c c₁ h₁).1; omega⟩
+end
+
+/-! ## The terms and assertions of a log -/
+
+mutual
+/-- A call's input terms are among its entry's terms. -/
+theorem Entry.mem_terms_of_call : ∀ e : Entry, ∀ ce ∈ e.calls, ∀ t ∈ ce.inputs.terms,
+    t ∈ e.terms
+  | .privateInput .. | .assertZero _ => fun _ h => by simp [Entry.calls] at h
+  | .call T k inputs => fun ce hce t ht => by
+    simp only [Entry.calls, List.mem_singleton] at hce; subst hce; exact ht
+  | .composite _ entries => Entry.mem_termsAll_of_call entries
+
+theorem Entry.mem_termsAll_of_call : ∀ es : List Entry, ∀ ce ∈ Entry.callsAll es,
+    ∀ t ∈ ce.inputs.terms, t ∈ Entry.termsAll es
+  | [] => fun _ h => by simp [Entry.callsAll] at h
+  | e :: es => fun ce hce t ht => by
+    simp only [Entry.callsAll, List.mem_append] at hce
+    simp only [Entry.termsAll, List.mem_append]
+    rcases hce with hce | hce
+    · exact .inl (Entry.mem_terms_of_call e ce hce t ht)
+    · exact .inr (Entry.mem_termsAll_of_call es ce hce t ht)
+end
+
+mutual
+/-- An assertion's value is among its entry's terms. -/
+theorem Entry.mem_terms_of_assertion : ∀ e : Entry, ∀ v ∈ e.assertions, v ∈ e.terms
+  | .privateInput .. | .call .. => fun _ h => by simp [Entry.assertions] at h
+  | .assertZero _ => fun v h => by simpa [Entry.assertions, Entry.terms] using h
+  | .composite _ entries => Entry.mem_termsAll_of_assertion entries
+
+theorem Entry.mem_termsAll_of_assertion : ∀ es : List Entry, ∀ v ∈ Entry.assertionsAll es,
+    v ∈ Entry.termsAll es
+  | [] => fun _ h => by simp [Entry.assertionsAll] at h
+  | e :: es => fun v hv => by
+    simp only [Entry.assertionsAll, List.mem_append] at hv
+    simp only [Entry.termsAll, List.mem_append]
+    rcases hv with hv | hv
+    · exact .inl (Entry.mem_terms_of_assertion e v hv)
+    · exact .inr (Entry.mem_termsAll_of_assertion es v hv)
+end
+
+mutual
+/-- Each value an entry that holds asserts is zero. -/
+theorem Entry.holds_assertions (env : Env) : ∀ e : Entry, e.Holds env →
+    ∀ v ∈ e.assertions, ∀ row < v.width, v.eval env row = false
+  | .privateInput .., _ | .call .., _ => fun _ h => by simp [Entry.assertions] at h
+  | .assertZero _, h => fun v hv => by
+    simp only [Entry.assertions, List.mem_singleton] at hv; subst hv; exact h
+  | .composite _ entries, h => Entry.holdsAll_assertions env entries h
+
+theorem Entry.holdsAll_assertions (env : Env) : ∀ es : List Entry, Entry.HoldsAll env es →
+    ∀ v ∈ Entry.assertionsAll es, ∀ row < v.width, v.eval env row = false
+  | [], _ => fun _ h => by simp [Entry.assertionsAll] at h
+  | e :: es, h => fun v hv => by
+    simp only [Entry.assertionsAll, List.mem_append] at hv
+    rcases hv with hv | hv
+    · exact Entry.holds_assertions env e h.1 v hv
+    · exact Entry.holdsAll_assertions env es h.2 v hv
+end
+
+mutual
+/-- Numbering from `c` to `c'` reads, in each assertion, only calls and private inputs before
+`c'`'s. -/
+theorem numbered_assertions : ∀ (e : Entry) (c c' : Counters), e.numbered c = some c' →
+    ∀ v ∈ e.assertions, v.Reads c'.calls c'.privateInputs = true
+  | .privateInput .., _, _, _ | .call .., _, _, _ => fun _ h => by
+    simp [Entry.assertions] at h
+  | .assertZero value, c, c', h => by
+    simp only [Entry.numbered] at h
+    split at h
+    · next hr =>
+      cases h
+      intro v hv
+      simp only [Entry.assertions, List.mem_singleton] at hv
+      subst hv; exact hr.2
+    · cases h
+  | .composite _ entries, c, c', h => numberedAll_assertions entries c c' h
+
+theorem numberedAll_assertions : ∀ (es : List Entry) (c c' : Counters),
+    Entry.numberedAll c es = some c' →
+    ∀ v ∈ Entry.assertionsAll es, v.Reads c'.calls c'.privateInputs = true
+  | [], _, _, _ => fun _ h => by simp [Entry.assertionsAll] at h
+  | e :: es, c, c', h => by
+    simp only [Entry.numberedAll] at h
+    cases h₁ : e.numbered c with
+    | none => rw [h₁] at h; cases h
+    | some c₁ =>
+    rw [h₁] at h
+    simp only [Option.bind_some] at h
+    intro v hv
+    simp only [Entry.assertionsAll, List.mem_append] at hv
+    rcases hv with hv | hv
+    · have hle := numberedAll_le es c₁ c' h
+      exact Term.Reads.mono (numbered_assertions e c c₁ h₁ v hv) hle.1 hle.2
+    · exact numberedAll_assertions es c₁ c' h v hv
 end
 
 /-! ## Copy constraints that hold -/
@@ -180,6 +282,24 @@ theorem holds_equate (s : CircuitBuilder) (e : Assignment) (x : LinearExpression
       cases termsAt e.pubBits (List.filterMap _ _) row <;>
       simp
 
+/-- **The converse of `finish_assertion`**: the copy constraint asserting `x` is zero holds when
+`x` is zero. -/
+theorem holds_assertion (s : CircuitBuilder) (e : Assignment) (x : LinearExpression)
+    (h : ∀ row, x.eval (s.val e) row = false) : (s.assertion x).Holds e.vec e.pubBits := by
+  intro row _
+  simp only [CircuitBuilder.assertion]
+  have ht := termsAt_copyConstraint e.vec e.pubBits (s.resolve x).terms (s.resolve x).constant row
+  rw [termsAt_resolve] at ht
+  have hx := h row
+  simp only [Linear.eval] at hx
+  have hk : (copyConstraint (s.resolve x).terms (s.resolve x).constant).constant = x.constant :=
+    rfl
+  rw [hk]
+  generalize copyConstraint (s.resolve x).terms (s.resolve x).constant = c at ht ⊢
+  revert ht hx
+  cases termsAt (s.val e) x.terms row <;> cases x.constant.testBit row <;>
+    cases termsAt e.vec c.committed row <;> cases termsAt e.pubBits c.publics row <;> simp
+
 /-- An expression that fits is zero above its width. -/
 theorem eval_zero_of_fits {s : CircuitBuilder} {x : LinearExpression} (hfit : s.Fits x = true)
     (val : Origin → Bits) {row : Nat} (hrow : x.width ≤ row) : x.eval val row = false := by
@@ -196,14 +316,15 @@ theorem eval_zero_of_fits {s : CircuitBuilder} {x : LinearExpression} (hfit : s.
       by omega, decide_false, Bool.false_and]
   simp [Linear.eval, hc, ht]
 
-/-- A circuit with no misfits: every input expression and public output fits. -/
+/-- A circuit with no misfits: every input expression, public output and assertion fits. -/
 theorem fits_of_misfits {s : CircuitBuilder} (h : s.misfits = []) :
     (∀ r < s.regions.size, ∀ x, .expression x ∈ (s.regions[r]!).inputSources.toList →
-      s.Fits x = true) ∧ ∀ p ∈ s.publicOutputs.toList, s.Fits p.2 = true := by
+      s.Fits x = true) ∧ (∀ p ∈ s.publicOutputs.toList, s.Fits p.2 = true) ∧
+      ∀ x ∈ s.assertions.toList, s.Fits x = true := by
   simp only [CircuitBuilder.misfits, List.append_eq_nil_iff, List.flatMap_eq_nil_iff,
     List.filterMap_eq_nil_iff] at h
-  obtain ⟨hr, hp⟩ := h
-  refine ⟨fun r hrlt x hx => ?_, fun p hpm => ?_⟩
+  obtain ⟨⟨hr, hp⟩, ha⟩ := h
+  refine ⟨fun r hrlt x hx => ?_, fun p hpm => ?_, fun x hx => ?_⟩
   · have := (hr (s.regions[r]!, r) (by
       rw [List.mem_zipIdx_iff_getElem?, Array.getElem?_toList, Array.getElem?_eq_getElem hrlt,
         getElem!_pos s.regions r hrlt])).2
@@ -215,6 +336,13 @@ theorem fits_of_misfits {s : CircuitBuilder} (h : s.misfits = []) :
     · assumption
     · simp at h2
   · have := hp p hpm
+    split at this
+    · assumption
+    · simp at this
+  · obtain ⟨k, hk, hkx⟩ := List.mem_iff_getElem.mp hx
+    have := ha (x, k) (by
+      rw [List.mem_zipIdx_iff_getElem?]; simp only; rw [List.getElem?_eq_getElem hk, hkx])
+    simp only at this
     split at this
     · assumption
     · simp at this
@@ -235,6 +363,8 @@ structure AssemblyFacts (F : CircuitBuilder) (H : Homes) (log : List Entry) (ts 
   misfits  : F.misfits = []
   homed    : F.privateInputs.all (·.2.isSome) = true
   reads    : ∀ t ∈ ts, t.Reads cnt.calls cnt.privateInputs = true
+  asserted : F.assertions.toList = (Entry.assertionsAll log).map (·.map H.origin)
+  inputs   : ∀ t ∈ Entry.termsAll log ++ ts, t.ReadsPublicInputs ts = true
 
 /-- Two private inputs do not live in one vector. -/
 theorem home_inj {F : CircuitBuilder} {H : Homes} (hinv : ReplayInv F H) {p q : Nat}
@@ -320,7 +450,7 @@ theorem eval_of_rename_whole (H : Homes) {t : Term} {w pid : Nat}
     obtain ⟨hsrc, rfl, rfl, rfl⟩ := hp
     have : src = .privateInput pid := by
       cases src with
-      | call k id => simp [Homes.origin] at hsrc
+      | call k id | publicValue id => simp [Homes.origin] at hsrc
       | privateInput id => simp [Homes.origin] at hsrc; rw [hsrc]
     subst this
     simp [Linear.eval, termsAt, xorList, Placement.bitAt, hrow]
@@ -429,6 +559,7 @@ origins, a term that fits and reads what exists has, under the assignment of `en
 `env`. -/
 theorem AssemblyFacts.eval_renamed {env : Env} (hlog : Entry.HoldsAll env log) {t : Term}
     (hreads : t.Reads cnt.calls cnt.privateInputs = true)
+    (hpublic : t.ReadsPublicInputs ts = true)
     (hfit : F.Fits (t.map H.origin) = true) (row : Nat) :
     (t.map H.origin).eval (F.val (assignmentOf F H env ts)) row = t.eval env row := by
   rw [Arithmetization.eval_rename]
@@ -471,7 +602,27 @@ theorem AssemblyFacts.eval_renamed {env : Env} (hlog : Entry.HoldsAll env log) {
     | some home =>
       show (assignmentOf F H env ts).vec home b = _
       rw [assignmentOf_home hf.inv env ts hh]
-
+  | publicValue j =>
+    -- A public input, made public as itself: its public value is its bits.
+    have hp := List.all_eq_true.mp hpublic p hp
+    rw [hsrc] at hp hw
+    simp only at hp
+    cases hj : ts[j]? with
+    | none => rw [hj] at hp; cases hp
+    | some u =>
+      rw [hj] at hp
+      have hu : u = Linear.whole u.width (.publicValue j) := by simpa using hp
+      simp only [Homes.origin, CircuitBuilder.val, assignmentOf, hj]
+      simp only [Homes.origin, CircuitBuilder.originWidth?, hf.widths] at hw
+      have hw' : w = u.width := by
+        simp only [List.getElem?_toArray, List.getElem?_map, hj, Option.map_some,
+          Option.some.injEq] at hw
+        exact hw.symm
+      have hb' : b < u.width := by omega
+      rw [hu]
+      simp only [Linear.whole] at hb' ⊢
+      simp only [hb', decide_true, Bool.true_and]
+      exact Value.eval_whole env u.width (.publicValue j) hb'
 
 /-- **The assembled circuit holds** under the assignment of an environment the log holds in:
 every invocation's chip, and every copy constraint. -/
@@ -491,7 +642,7 @@ theorem AssemblyFacts.holds {env : Env} (hlog : Entry.HoldsAll env log) :
     rw [hkeq] at this
     exact this.symm
   · simp only [CircuitBuilder.finish, List.mem_append, List.mem_flatMap, List.mem_map] at hc
-    rcases hc with ⟨⟨r, inv⟩, hmem, hc⟩ | ⟨⟨j, e⟩, hmem, rfl⟩
+    rcases hc with (⟨⟨r, inv⟩, hmem, hc⟩ | ⟨⟨j, e⟩, hmem, hcm⟩) | ⟨x, hmem, rfl⟩
     · -- A call input's copy constraint: the input's vector is the term the call passes.
       rw [hf.inv.order] at hmem
       obtain ⟨k, hk, hkeq⟩ := List.mem_iff_getElem.mp hmem
@@ -531,7 +682,8 @@ theorem AssemblyFacts.holds {env : Env} (hlog : Entry.HoldsAll env log) :
           have := hf.size; simp at hk; omega
         have hreads' := Term.Reads.mono (hreads _ (List.getElem_mem
           (l := ce.inputs.terms) (n := i) (by rw [terms_length]; exact hi))) hkc (Nat.le_refl _)
-        rw [hf.eval_renamed hlog hreads' hfit row]
+        rw [hf.eval_renamed hlog hreads' (hf.inputs _ (List.mem_append_left _
+          (Entry.mem_termsAll_of_call log ce hce _ (List.getElem_mem _)))) hfit row]
         simp only [groundVal]
         -- The input's vector is no home: its source is a term.
         have hnot : ∀ pid, F.home? pid ≠ some ⟨r, inv, ce.T.chip.inputs[i].id⟩ := by
@@ -561,21 +713,37 @@ theorem AssemblyFacts.holds {env : Env} (hlog : Entry.HoldsAll env log) :
         exact hfl row hrow
       · cases hs
     · -- A public output's copy constraint: the public value is its term.
+      simp only [CircuitBuilder.publicOutputConstraints] at hcm
+      split at hcm
+      · simp at hcm
+      simp only [List.mem_singleton] at hcm
+      subst hcm
       have hmem' := hmem
       rw [hf.outputs, List.mem_map] at hmem'
       obtain ⟨⟨t, j'⟩, htj, hpair⟩ := hmem'
       simp only [Prod.mk.injEq] at hpair
       obtain ⟨rfl, rfl⟩ := hpair
-      have hfit := (fits_of_misfits hf.misfits).2 _ hmem
+      have hfit := (fits_of_misfits hf.misfits).2.1 _ hmem
       have hj : ts[j']? = some t := by
         rw [List.mem_zipIdx_iff_getElem?] at htj; exact htj
       have ht : t ∈ ts := List.mem_of_getElem? hj
       refine holds_equate F _ _ _ _ (fun row hrow => eval_zero_of_fits hfit _ hrow)
         fun row hrow => ?_
-      rw [hf.eval_renamed hlog (hf.reads t ht) hfit row]
+      rw [hf.eval_renamed hlog (hf.reads t ht) (hf.inputs t (List.mem_append_right _ ht)) hfit row]
       simp only [groundVal, assignmentOf, hj]
       simp only [Linear.map] at hrow
       simp [hrow]
+    · -- An assertion's copy constraint: the asserted value is zero.
+      have hfit := (fits_of_misfits hf.misfits).2.2 _ hmem
+      rw [hf.asserted, List.mem_map] at hmem
+      obtain ⟨v, hv, rfl⟩ := hmem
+      refine holds_assertion F _ _ fun row => ?_
+      by_cases hrow : row < v.width
+      · rw [hf.eval_renamed hlog (numberedAll_assertions log {} cnt hf.num v hv)
+          (hf.inputs v (List.mem_append_left _ (Entry.mem_termsAll_of_assertion log v hv))) hfit
+          row]
+        exact Entry.holdsAll_assertions env log hlog v hv row hrow
+      · exact eval_zero_of_fits hfit _ (by simp only [Linear.map]; omega)
 
 end Facts
 
@@ -589,8 +757,8 @@ theorem assemblyFacts_of_lower {α : Type} {program : CircuitM α} {publics : α
       (program {}).2.2 (publics (program {}).1) cnt ∧
       (assembled program publics).1.finish.PlacementsFit = true ∧
       ∀ t ∈ publics (program {}).1, t.width ≤ 64 := by
-  obtain ⟨cnt, hnum, hpub⟩ := log_of_lower hC
-  obtain ⟨-, -, ⟨hpw, hpo, hsize, hpriv, hinv, hpl⟩, -⟩ :=
+  obtain ⟨cnt, hnum, hpub, hin⟩ := log_of_lower hC
+  obtain ⟨-, -, ⟨hpw, hpo, hsize, hpriv, hinv, hpl, ha⟩, -⟩ :=
     replayProgram_spec _ _ hnum (fun t ht => (hpub t ht).1) {} (fun _ h => absurd h (by simp)) rfl
   -- What lowering checked of the circuit itself: no misfits, and placements that fit.
   have herr := errors_of_lower hC
@@ -604,22 +772,24 @@ theorem assemblyFacts_of_lower {α : Type} {program : CircuitM α} {publics : α
     cases (assembled program publics).1.finish.PlacementsFit <;> simp
   simp only [CircuitBuilder.finish, List.append_eq_nil_iff] at hown
   exact ⟨cnt, ⟨hinv, hpl, hnum, hsize, hpriv, hpo, hpw, hown.2, privatesHomed_of_lower hC,
-    fun t ht => (hpub t ht).2⟩, hpfit, fun t ht => (hpub t ht).1⟩
+    fun t ht => (hpub t ht).2, ha, hin⟩, hpfit, fun t ht => (hpub t ht).1⟩
 
 /-! ## Assembling is complete -/
 
 /-- **Assembling is complete.** If the circuit a program assembles lowers to `C`, then from
-private inputs `privates` under which each call's chip holds on what it computes from what the
-call passes (`Entry.CallsHoldAll`, which `CallsComplete` gives for any private inputs), the
-witness generation computes satisfies `C` on the public input of its public terms' bits. -/
+private inputs `privates` and public values `publicValues` under which each call's chip holds on
+what it computes from what the call passes, and each asserted value is zero
+(`Entry.CallsHoldAll`, which `CallsComplete` gives for any bits), the witness generation computes
+satisfies `C` on the public input of its public terms' bits: for a public input, public value `j`
+made public as itself, `publicValues j` below its width. -/
 theorem assemble_complete {α : Type} (program : CircuitM α) (publics : α → List Term)
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
-    (privates : Nat → Bits)
-    (hcalls : Entry.CallsHoldAll (computedEnv program privates) (program {}).2.2) :
-    C.Satisfies (assembledPublic program publics C privates)
-      (assembledWitness program publics C privates) := by
+    (privates publicValues : Nat → Bits)
+    (hcalls : Entry.CallsHoldAll (computedEnv program privates publicValues) (program {}).2.2) :
+    C.Satisfies (assembledPublic program publics C privates publicValues)
+      (assembledWitness program publics C privates publicValues) := by
   obtain ⟨cnt, hf, hpfit, hw⟩ := assemblyFacts_of_lower hC
-  have hlog := holdsAll_computedEnv hf.num privates hcalls
+  have hlog := holdsAll_computedEnv hf.num privates publicValues hcalls
   have hholds := hf.holds hlog
   -- The assembled circuit is the builder's, finished, with more errors that lowering ruled out.
   have hregions : (assemble program publics).regions = (assembled program publics).1.regions :=
@@ -699,9 +869,9 @@ theorem assignmentOfMaps_eq (F : CircuitBuilder) (H : Homes) (env : Env) (ts : L
 `assembledWitness`, which `assemble_complete` proves satisfies the lowered circuit. -/
 theorem assembledWords_eq {α : Type} {program : CircuitM α} {publics : α → List Term}
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
-    (privates : Nat → Bits) :
-    assembledWords program publics C (assembledAssignment program publics privates) =
-      Array.ofFn (assembledWitness program publics C privates) := by
+    (privates publicValues : Nat → Bits) :
+    assembledWords program publics C (assembledAssignment program publics privates publicValues) =
+      Array.ofFn (assembledWitness program publics C privates publicValues) := by
   obtain ⟨c, hnum, -⟩ := log_of_lower hC
   simp only [assembledWords, assembledAssignment, assembledWitness, assignmentOfMaps_eq,
     callsEnv_computeCallsAll_eq hnum]
@@ -709,9 +879,9 @@ theorem assembledWords_eq {α : Type} {program : CircuitM α} {publics : α → 
 /-- The public words computed once are `assembledPublic`. -/
 theorem assembledPublicWords_eq {α : Type} {program : CircuitM α} {publics : α → List Term}
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
-    (privates : Nat → Bits) :
-    assembledPublicWords C (assembledAssignment program publics privates) =
-      Array.ofFn (assembledPublic program publics C privates) := by
+    (privates publicValues : Nat → Bits) :
+    assembledPublicWords C (assembledAssignment program publics privates publicValues) =
+      Array.ofFn (assembledPublic program publics C privates publicValues) := by
   obtain ⟨c, hnum, -⟩ := log_of_lower hC
   simp only [assembledPublicWords, assembledAssignment, assembledPublic, assignmentOfMaps_eq,
     callsEnv_computeCallsAll_eq hnum]
