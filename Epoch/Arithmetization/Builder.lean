@@ -1,0 +1,166 @@
+import Epoch.Arithmetization.IR
+
+/-!
+# Chip builder
+
+A chip is written as a program: each operation appends expressions, committed vectors and AND
+constraints, and `build` runs the program to give the `Chip`. Proofs reason about the program,
+not the chip it builds. Placement is not the builder's concern:
+`Epoch/Arithmetization/Layout.lean` computes it afterwards.
+
+The state holds its lists last element first, so that each operation is one cons. It also lists
+the constraints that are assertions: those no committed vector's witness source accounts for, so
+that a chip's constraints hold exactly when its committed vectors are what their sources compute
+and its assertions hold (`CompleteSpec.holds_iff`).
+-/
+
+namespace Arithmetization
+
+/-- A vector of the chip being built, `w` bits wide: an expression position. Its width is part
+of its type, so programs and their proofs never carry width facts. -/
+structure Vec (w : Nat) where
+  expr : Nat
+  deriving DecidableEq, Repr, Inhabited
+
+/-- The chip built so far, each list last element first, with the lengths of the
+expression and committed lists. -/
+structure BuildState where
+  expressions    : List Expression := []
+  numExpressions : Nat := 0
+  committed      : List Nat := []
+  numCommitted   : Nat := 0
+  constraints    : List AndConstraint := []
+  inputs         : List NamedVector := []
+  outputs        : List NamedVector := []
+  sources        : List WitnessSource := []
+  /-- The constraints that are assertions, last first. The chip does not record them. -/
+  assertions     : List AndConstraint := []
+
+abbrev BuilderM := StateM BuildState
+
+/-- The chip a finished build state describes. -/
+def BuildState.finish (s : BuildState) : Chip where
+  committedWidths := s.committed.reverse
+  expressions     := s.expressions.reverse
+  andConstraints  := s.constraints.reverse
+  inputs          := s.inputs.reverse
+  outputs         := s.outputs.reverse
+  witnessSources  := s.sources.reverse
+
+/-- Run a builder program from the empty state and return its chip. -/
+def build (program : BuilderM Unit) : Chip :=
+  (program.run {}).2.finish
+
+namespace Builder
+
+def addExpression (op : Op) (width : Nat) : BuilderM (Vec width) :=
+  modifyGet fun s =>
+    (⟨s.numExpressions⟩,
+     { s with expressions := ⟨width, op⟩ :: s.expressions,
+              numExpressions := s.numExpressions + 1 })
+
+/-- A new committed vector, which witness generation computes from `source`. -/
+def addCommitted (width : Nat) (source : WitnessSource) : BuilderM (Vec width) := do
+  let id := (← get).numCommitted
+  let vector ← addExpression (.committed id) width
+  modify fun s => { s with committed := width :: s.committed, numCommitted := id + 1,
+                           sources := source :: s.sources }
+  return vector
+
+/-- Push the AND constraint `a ∧ b = c`. -/
+def pushConstraint {w : Nat} (a b c : Vec w) : BuilderM Unit :=
+  modify fun s => { s with constraints := ⟨a.expr, b.expr, c.expr, w⟩ :: s.constraints }
+
+def input (name : String) (width : Nat) : BuilderM (Vec width) := do
+  let vector ← addCommitted width .input
+  modify fun s => { s with inputs := ⟨name, (s.numCommitted - 1)⟩ :: s.inputs }
+  return vector
+
+/-- `n` inputs named `name_0` onward. -/
+def inputs (name : String) (n width : Nat) : BuilderM (Vector (Vec width) n) :=
+  Vector.ofFnM fun i : Fin n => input (name ++ "_" ++ toString i.val) width
+
+def constant (width value : Nat) : BuilderM (Vec width) := addExpression (.constant value) width
+
+section
+
+variable {w : Nat}
+
+def xor (a b : Vec w) : BuilderM (Vec w) := addExpression (.xor a.expr b.expr) w
+
+def rotateRight (a : Vec w) (amount : Nat) : BuilderM (Vec w) :=
+  addExpression (.rotateRight a.expr amount) w
+
+def shiftLeft (a : Vec w) (amount : Nat) : BuilderM (Vec w) :=
+  addExpression (.shiftLeft a.expr amount) w
+
+/-- `bit`, one bit, repeated `width` times. -/
+def broadcast (bit : Vec 1) (width : Nat) : BuilderM (Vec width) :=
+  addExpression (.broadcast bit.expr) width
+
+def and (x y : Vec w) : BuilderM (Vec w) := do
+  let product ← addCommitted w (.and x.expr y.expr)
+  pushConstraint x y product
+  return product
+
+/-- Assert `x ∧ y = 0`, bit by bit. -/
+def assertAndZero (x y : Vec w) : BuilderM Unit := do
+  let zero ← constant w 0
+  let c : AndConstraint := ⟨x.expr, y.expr, zero.expr, w⟩
+  modify fun s => { s with constraints := c :: s.constraints, assertions := c :: s.assertions }
+
+/-- The committed vector that `value` reads directly in `s`, if it is one. -/
+def committedId? (s : BuildState) (value : Vec w) : Option Nat :=
+  match (s.expressions.reverse[value.expr]?).map (·.op) with
+  | some (Op.committed id) => some id
+  | _ => none
+
+/-- Name `value` as an output, committing it first unless it is a committed vector. -/
+def output (name : String) (value : Vec w) : BuilderM Unit := do
+  let s ← get
+  match committedId? s value with
+  | some id => modify fun t => { t with outputs := ⟨name, id⟩ :: t.outputs }
+  | none =>
+    let stored ← addCommitted w (.expression value.expr)
+    let difference ← xor stored value
+    -- `difference = 0`: the rows that make `stored` its source's value, not an assertion.
+    let ones ← constant w (2 ^ w - 1)
+    let zero ← constant w 0
+    pushConstraint difference ones zero
+    modify fun t => { t with outputs := ⟨name, s.numCommitted⟩ :: t.outputs }
+
+/-- `v` with its top bit 0: shifted up one place, then rotated back. -/
+def clearTopBit (v : Vec w) : BuilderM (Vec w) := do
+  let shifted ← shiftLeft v 1
+  rotateRight shifted 1
+
+/-- The rows saying `sum = x + y` modulo `2 ^ width`; returns `x ^ y` and `y ^ sum`. -/
+def pushAdditionRows (x y sum : Vec w) : BuilderM (Vec w × Vec w) := do
+  let xY ← xor x y
+  let carry ← xor xY sum
+  let ySum ← xor y sum
+  let bSide ← clearTopBit ySum
+  let next ← rotateRight carry 1
+  let xBelowTop ← clearTopBit x
+  let cSide ← xor next xBelowTop
+  pushConstraint xY bSide cSide
+  return (xY, ySum)
+
+/-- `x + y` modulo `2 ^ width`, committing the sum. -/
+def wrappingAdd (x y : Vec w) : BuilderM (Vec w) := do
+  let sum ← addCommitted w (.sum x.expr y.expr none)
+  let _ ← pushAdditionRows x y sum
+  return sum
+
+/-- `x + y` modulo `2 ^ width` and `(x + y) ^ mask`, committing the latter. -/
+def wrappingAddXor (x y mask : Vec w) : BuilderM (Vec w × Vec w) := do
+  let sumXorMask ← addCommitted w (.sum x.expr y.expr (some mask.expr))
+  let sum ← xor sumXorMask mask
+  let _ ← pushAdditionRows x y sum
+  return (sum, sumXorMask)
+
+end
+
+end Builder
+
+end Arithmetization
