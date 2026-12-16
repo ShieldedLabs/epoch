@@ -15,8 +15,9 @@ output equals its value, with every private input read where it lives.
 It then gives assembly's internal operations, which replay a program's log
 (`Epoch/Arithmetization/Log.lean`), their specifications in the program logic of
 `Epoch/Proofs/Arithmetization/Program.lean`, which chip programs share (`AssemblySpec` is its
-instance). `assemble_sound` (`Epoch/Proofs/Arithmetization/Log.lean`) composes them; circuit
-programs themselves are specified with `Spec`, over their logs.
+instance). Each says what its operation builds, which completeness reads, as well as what it
+means. `assemble_sound` (`Epoch/Proofs/Arithmetization/Log.lean`) composes them; circuit programs
+themselves are specified with `Spec`, over their logs.
 -/
 
 namespace Arithmetization
@@ -384,22 +385,10 @@ theorem CircuitBuilder.Grows.trans {s t u : CircuitBuilder} (h₁ : s.Grows t) (
   obtain ⟨c₂, i₂, p₂⟩ := h₂.region r (Nat.lt_of_lt_of_le hr h₁.regions)
   exact ⟨c₂.trans c₁, Nat.le_trans i₁ i₂, p₁.trans p₂⟩
 
-/-- Region `region` of `s` exists and has chip `chip`. -/
-def CircuitBuilder.HasRegion (region : Nat) (chip : Chip) (s : CircuitBuilder) : Prop :=
-  region < s.regions.size ∧ (s.regions[region]!).chip = chip
-
-theorem CircuitBuilder.HasRegion.grow {region : Nat} {chip : Chip} {s t : CircuitBuilder}
-    (h : s.HasRegion region chip) (hG : s.Grows t) : t.HasRegion region chip :=
-  ⟨Nat.lt_of_lt_of_le h.1 hG.regions, (hG.region region h.1).1.trans h.2⟩
-
-/-- What gadgets need of a circuit and keep: the public values have widths `P`. A gadget's calls
-find their regions, so the frame names none. -/
-def Frame (P : Array Nat) (s : CircuitBuilder) : Prop := s.publicWidths = P
-
-/-- The frame holds in a state with the same public values. -/
-theorem Frame.grow {P : Array Nat} {s t : CircuitBuilder} (h : Frame P s)
-    (hp : t.publicWidths = s.publicWidths) : Frame P t :=
-  hp.trans h
+/-- Recording scopes changes nothing growing looks at. -/
+theorem grows_scopes (s : CircuitBuilder) (x : Array Scope) : s.Grows { s with scopes := x } :=
+  ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩, List.prefix_refl _,
+    fun _ _ h => h, List.prefix_refl _⟩
 
 /-! ## Specifications -/
 
@@ -446,18 +435,23 @@ theorem run_privateInput (w : Nat) (s : CircuitBuilder) :
       (.whole w (.privateInput s.privateInputs.size),
        { s with privateInputs := s.privateInputs.push (w, none) }) := rfl
 
-/-- A private input is the whole of the next private input, and keeps the frame. -/
-theorem Internal.privateInput_spec (P : Array Nat) (w : Nat) :
-    AssemblySpec (Frame P) (Internal.privateInput w)
-      (fun s v t => Frame P t ∧ v = .whole w (.privateInput s.privateInputs.size) ∧
-        t.privateInputs.size = s.privateInputs.size + 1)
+/-- A private input is one more, living nowhere yet; nothing else changes. -/
+theorem Internal.privateInput_spec (w : Nat) :
+    AssemblySpec (fun _ => True) (Internal.privateInput w)
+      (fun s _ t => t.regions = s.regions ∧ t.invocationOrder = s.invocationOrder ∧
+        t.publicOutputs = s.publicOutputs ∧ t.publicWidths = s.publicWidths ∧
+        t.privateInputs.size = s.privateInputs.size + 1 ∧
+        ∀ id home, t.home? id = some home → s.home? id = some home)
       (fun _ _ _ => True) := by
-  intro s hs hF
+  intro s hs _
   rw [run_privateInput]
-  have g : s.Grows { s with privateInputs := s.privateInputs.push (w, none) } :=
-    ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩,
-      List.prefix_refl _, fun _ _ h => home?_push s _ h, List.prefix_refl _⟩
-  exact ⟨hs, g, ⟨hF.grow rfl, rfl, by simp⟩, fun _ _ _ _ => trivial⟩
+  refine ⟨hs, ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩,
+      List.prefix_refl _, fun _ _ h => home?_push s _ h, List.prefix_refl _⟩,
+    ⟨rfl, rfl, rfl, rfl, by simp, fun id home hh => ?_⟩, fun _ _ _ _ => trivial⟩
+  simp only [CircuitBuilder.home?, Array.getElem?_push] at hh ⊢
+  split at hh
+  · simp at hh
+  · exact hh
 
 theorem run_regionOf (T : TypedChip) (s : CircuitBuilder) :
     (regionOf T).run s = match s.regionOf? T with
@@ -465,11 +459,16 @@ theorem run_regionOf (T : TypedChip) (s : CircuitBuilder) :
       | none => (s.regions.size, { s with regions := s.regions.push ⟨T.name, T.chip, 0, #[]⟩ }) :=
   rfl
 
-/-- The region of a chip: one with its chip, found or added. -/
-theorem regionOf_spec (pre : CircuitBuilder → Prop) (T : TypedChip) :
-    AssemblySpec pre (regionOf T)
-      (fun s r t => t.HasRegion r T.chip ∧ t.privateInputs = s.privateInputs ∧
-        t.publicWidths = s.publicWidths)
+/-- The region of a chip: one with its chip, found or added. Regions added have its chip and no
+invocations, and nothing else changes. -/
+theorem regionOf_spec (T : TypedChip) :
+    AssemblySpec (fun _ => True) (regionOf T)
+      (fun s r t => r < t.regions.size ∧ (t.regions[r]!).chip = T.chip ∧
+        t.privateInputs = s.privateInputs ∧ t.publicWidths = s.publicWidths ∧
+        t.publicOutputs = s.publicOutputs ∧ t.invocationOrder = s.invocationOrder ∧
+        (∀ r < s.regions.size, t.regions[r]! = s.regions[r]!) ∧
+        ∀ r, s.regions.size ≤ r → r < t.regions.size →
+          (t.regions[r]!).chip = T.chip ∧ (t.regions[r]!).invocations = 0)
       (fun _ _ _ => True) := by
   intro s hs _
   rw [run_regionOf]
@@ -477,25 +476,29 @@ theorem regionOf_spec (pre : CircuitBuilder → Prop) (T : TypedChip) :
   next region hfind =>
     obtain ⟨hlt, hp, -⟩ := Array.findIdx?_eq_some_iff_getElem.mp hfind
     simp only [beq_iff_eq] at hp
-    exact ⟨hs, CircuitBuilder.Grows.refl s, ⟨⟨hlt, by simp only; rw [getElem!_pos s.regions region hlt]; exact hp⟩,
-      rfl, rfl⟩, fun _ _ _ _ => trivial⟩
+    exact ⟨hs, CircuitBuilder.Grows.refl s, ⟨hlt,
+      by rw [getElem!_pos s.regions region hlt]; exact hp, rfl, rfl, rfl, rfl, fun _ _ => rfl,
+      fun _ h₁ h₂ => absurd h₁ (Nat.not_le.mpr h₂)⟩, fun _ _ _ _ => trivial⟩
   next =>
-    refine ⟨fun r hr => ?_, ⟨by simp, fun r hr => ?_, List.prefix_refl _,
-      fun _ _ h => h, List.prefix_refl _⟩, ⟨⟨by simp, ?_⟩, rfl, rfl⟩,
-      fun _ _ _ _ => trivial⟩
-    · simp only [Array.size_push] at hr
-      by_cases hlt : r < s.regions.size
-      · rw [getElem!_pos _ r (by simpa using hr), Array.getElem_push_lt hlt]
-        have := hs r hlt; rwa [getElem!_pos _ r hlt] at this
-      · have : r = s.regions.size := by omega
-        subst this
-        rw [getElem!_pos _ _ (by simp)]; simp
-    · rw [getElem!_pos _ r (by simp; omega), Array.getElem_push_lt hr, getElem!_pos _ r hr]
-      exact ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩
-    · rw [getElem!_pos _ _ (by simp)]; simp
+    have hold : ∀ r < s.regions.size,
+        (s.regions.push ⟨T.name, T.chip, 0, #[]⟩)[r]! = s.regions[r]! := fun r hr => by
+      rw [getElem!_pos _ r (by simp; omega), Array.getElem_push_lt hr, getElem!_pos _ r hr]
+    have hnew : ∀ r, s.regions.size ≤ r → r < (s.regions.push ⟨T.name, T.chip, 0, #[]⟩).size →
+        (s.regions.push ⟨T.name, T.chip, 0, #[]⟩)[r]! = ⟨T.name, T.chip, 0, #[]⟩ := by
+      intro r h₁ h₂
+      simp only [Array.size_push] at h₂
+      obtain rfl : r = s.regions.size := by omega
+      rw [getElem!_pos _ _ (by simp)]; simp
+    refine ⟨fun r hr => ?_, ⟨by simp, fun r hr => ?_, List.prefix_refl _, fun _ _ h => h,
+      List.prefix_refl _⟩, ⟨by simp, by rw [hnew _ (Nat.le_refl _) (by simp)], rfl, rfl, rfl, rfl,
+      hold, fun r h₁ h₂ => by rw [hnew r h₁ h₂]; exact ⟨rfl, rfl⟩⟩, fun _ _ _ _ => trivial⟩
+    · by_cases hlt : r < s.regions.size
+      · rw [hold r hlt]; exact hs r hlt
+      · rw [hnew r (by omega) hr]; simp
+    · rw [hold r hr]; exact ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩
 
-/-- **A composite chip.** Its specification is its body's, for a result about what scopes do
-not record. -/
+/-- **A composite chip.** Its specification is its body's, for a relation that the scopes it
+records do not change. -/
 theorem Internal.composite_spec {α : Type} {pre : CircuitBuilder → Prop} {name : String}
     {body : AssemblyM α} {R : CircuitBuilder → α → CircuitBuilder → Prop}
     {φ : α → CircuitBuilder → Assignment → Prop}
@@ -503,31 +506,34 @@ theorem Internal.composite_spec {α : Type} {pre : CircuitBuilder → Prop} {nam
     (h : AssemblySpec pre body R φ) : AssemblySpec pre (Internal.composite name body) R φ := by
   intro s hs hp
   obtain ⟨wf, g, r, sem⟩ := h s hs hp
-  exact ⟨wf, ⟨g.regions, g.region, g.publicOutputs, g.homes, g.invocationOrder⟩, hR _ _ _ _ r,
-    fun F e hG => sem F e ⟨hG.regions, hG.region, hG.publicOutputs, hG.homes, hG.invocationOrder⟩⟩
+  exact ⟨wf, g.trans (grows_scopes _ _), hR _ _ _ _ r,
+    fun F e hG => sem F e ((grows_scopes _ _).trans hG)⟩
 
 theorem run_publish (x : LinearExpression) (s : CircuitBuilder) :
     (Internal.publish x).run s =
       ((), { s with publicWidths := s.publicWidths.push x.width
                     publicOutputs := s.publicOutputs.push (s.publicWidths.size, x) }) := rfl
 
-/-- Making `x` public: it is the next public value, after `P`, and its word is `x`'s. -/
-theorem Internal.publish_spec (P : Array Nat) (x : LinearExpression) (hw : x.width ≤ 64) :
-    AssemblySpec (Frame P) (Internal.publish x)
-      (fun s _ t => Frame (P.push x.width) t ∧ t.privateInputs = s.privateInputs)
-      (fun _ F e => toWord x.width (e.pubBits P.size) = toWord x.width (F.eval e x)) := by
-  intro s hs hF
+/-- Making `x` public, after `n` public values: it is public value `n`, whose word is `x`'s, and
+nothing else changes. -/
+theorem Internal.publish_spec (n : Nat) (x : LinearExpression) (hw : x.width ≤ 64) :
+    AssemblySpec (·.publicWidths.size = n) (Internal.publish x)
+      (fun s _ t => t.publicWidths = s.publicWidths.push x.width ∧
+        t.publicOutputs = s.publicOutputs.push (n, x) ∧ t.regions = s.regions ∧
+        t.invocationOrder = s.invocationOrder ∧ t.privateInputs = s.privateInputs)
+      (fun _ F e => toWord x.width (e.pubBits n) = toWord x.width (F.eval e x)) := by
+  intro s hs hn
+  subst hn
   rw [run_publish]
-  have hP : s.publicWidths = P := hF
   have g : s.Grows { s with publicWidths := s.publicWidths.push x.width
                             publicOutputs := s.publicOutputs.push (s.publicWidths.size, x) } :=
     ⟨Nat.le_refl _, fun _ _ => ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩, by simp,
       fun _ _ h => h, List.prefix_refl _⟩
-  refine ⟨hs, g, ⟨by simp [Frame, hP], rfl⟩, fun F e hG hH => toWord_congr fun row hrow => ?_⟩
+  refine ⟨hs, g, ⟨rfl, rfl, rfl, rfl, rfl⟩, fun F e hG hH => toWord_congr fun row hrow => ?_⟩
   refine finish_publicOutput F e hH.2 ?_ (by omega) hrow
   obtain ⟨t, ht⟩ := hG.publicOutputs
   rw [← ht]
-  simp [hP]
+  simp
 
 /-! ## Calls -/
 
@@ -546,13 +552,13 @@ theorem eq_whole_of_asWholePrivate {e : LinearExpression} {id : Nat}
     · simp [hc] at h
   · contradiction
 
-/-- What binding one call input does: the state changes only by giving a private input a home,
-and the input's source is either its expression or the private input it is, which now lives in
-`target`. -/
 theorem run_bindInput (target : InvocationVector) (value : LinearExpression)
     (s : CircuitBuilder) :
     (bindInput target value).run s = s.bindInput target value := rfl
 
+/-- What binding one call input does: the state changes only by giving a private input a home,
+`target`, and the input's source is either its expression or the private input it is, which
+then lives in `target`. -/
 theorem bindInput_spec (target : InvocationVector) (value : LinearExpression)
     (s : CircuitBuilder) :
     let r := s.bindInput target value
@@ -560,33 +566,43 @@ theorem bindInput_spec (target : InvocationVector) (value : LinearExpression)
       r.2.publicOutputs = s.publicOutputs ∧ r.2.invocationOrder = s.invocationOrder ∧
       r.2.privateInputs.size = s.privateInputs.size ∧
       (∀ id home, s.home? id = some home → r.2.home? id = some home) ∧
+      (∀ id home, r.2.home? id = some home →
+        s.home? id = some home ∨ (home = target ∧ r.1 = .privateInput id)) ∧
       (r.1 = .expression value ∨ ∃ id, r.1 = .privateInput id ∧
         value = .whole value.width (.privateInput id) ∧ r.2.home? id = some target) := by
   simp only [CircuitBuilder.bindInput]
   cases hw : value.asWholePrivate with
-  | none => exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, .inl rfl⟩
+  | none => exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, fun _ _ h => .inl h, .inl rfl⟩
   | some id =>
     dsimp only
     cases hp : s.privateInputs[id]? with
-    | none => exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, .inl rfl⟩
+    | none => exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, fun _ _ h => .inl h, .inl rfl⟩
     | some entry =>
       obtain ⟨width, home⟩ := entry
       cases home with
-      | some h => exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, .inl rfl⟩
+      | some h => exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, fun _ _ h => .inl h, .inl rfl⟩
       | none =>
         dsimp only
         split
         · have hlt : id < s.privateInputs.size := (Array.getElem?_eq_some_iff.mp hp).1
-          refine ⟨rfl, rfl, rfl, rfl, by simp, fun id' home' h' => ?_, .inr ⟨id, rfl,
-            eq_whole_of_asWholePrivate hw, ?_⟩⟩
-          · simp only [CircuitBuilder.home?] at h' ⊢
-            by_cases hid : id' = id
-            · subst hid; simp [hp] at h'
-            · simp only [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne
-                (Ne.symm hid)]
-              exact h'
-          · simp [CircuitBuilder.home?, Array.getElem?_setIfInBounds_self_of_lt hlt]
-        · exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, .inl rfl⟩
+          have hother : ∀ id', id' ≠ id →
+              ({ s with privateInputs := s.privateInputs.set! id (width, some target) } :
+                CircuitBuilder).home? id' = s.home? id' := fun id' hid => by
+            simp only [CircuitBuilder.home?, Array.set!_eq_setIfInBounds,
+              Array.getElem?_setIfInBounds_ne (Ne.symm hid)]
+          have hself :
+              ({ s with privateInputs := s.privateInputs.set! id (width, some target) } :
+                CircuitBuilder).home? id = some target := by
+            simp [CircuitBuilder.home?, Array.getElem?_setIfInBounds_self_of_lt hlt]
+          refine ⟨rfl, rfl, rfl, rfl, by simp, fun id' home' h' => ?_, fun id' home' h' => ?_,
+            .inr ⟨id, rfl, eq_whole_of_asWholePrivate hw, hself⟩⟩
+          · by_cases hid : id' = id
+            · subst hid; simp [CircuitBuilder.home?, hp] at h'
+            · rw [hother id' hid]; exact h'
+          · by_cases hid : id' = id
+            · subst hid; rw [hself, Option.some.injEq] at h'; exact .inr ⟨h'.symm, rfl⟩
+            · rw [hother id' hid] at h'; exact .inl h'
+        · exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, fun _ _ h => .inl h, .inl rfl⟩
 
 /-- A source for input `value` with target `target`: its expression, or the private input it is,
 living in `target` in `s`. -/
@@ -603,7 +619,7 @@ theorem SourceOf.grow {s t : CircuitBuilder}
   · exact .inl hs
   · exact .inr ⟨id, h1, h2, h _ _ h3⟩
 
-/-- What binding a call's inputs does. -/
+/-- What binding a call's inputs does: `bindInput_spec`, input by input. -/
 theorem run_bindInputs (target : Nat → InvocationVector) :
     ∀ (pairs : List (NamedVector × LinearExpression)) (s : CircuitBuilder),
       let r := (pairs.mapM fun (p : NamedVector × LinearExpression) =>
@@ -612,26 +628,37 @@ theorem run_bindInputs (target : Nat → InvocationVector) :
         r.2.publicOutputs = s.publicOutputs ∧ r.2.invocationOrder = s.invocationOrder ∧
         r.2.privateInputs.size = s.privateInputs.size ∧
         (∀ id home, s.home? id = some home → r.2.home? id = some home) ∧
+        (∀ id home, r.2.home? id = some home → s.home? id = some home ∨
+          ∃ k, ∃ (h₁ : k < r.1.length) (h₂ : k < pairs.length),
+            home = target pairs[k].1.id ∧ r.1[k] = .privateInput id) ∧
         r.1.length = pairs.length ∧
         ∀ k (h₁ : k < r.1.length) (h₂ : k < pairs.length),
           SourceOf r.2 (target pairs[k].1.id) pairs[k].2 r.1[k]
   | [], s => by
     rw [run_mapM_nil]
-    exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, rfl, fun _ h => absurd h (by simp)⟩
+    exact ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ h => h, fun _ _ h => .inl h, rfl,
+      fun _ h => absurd h (by simp)⟩
   | (named, value) :: pairs, s => by
     rw [run_mapM_cons, run_bindInput]
-    obtain ⟨r1, p1, o1, i1, s1, h1, src⟩ := bindInput_spec (target named.id) value s
-    obtain ⟨r2, p2, o2, i2, s2, h2, len, srcs⟩ :=
+    obtain ⟨r1, p1, o1, i1, s1, h1, back1, src⟩ := bindInput_spec (target named.id) value s
+    obtain ⟨r2, p2, o2, i2, s2, h2, back2, len, srcs⟩ :=
       run_bindInputs target pairs (s.bindInput (target named.id) value).2
     refine ⟨r2.trans r1, p2.trans p1, o2.trans o1, i2.trans i1, s2.trans s1,
-      fun id home h => h2 _ _ (h1 _ _ h), by simpa using len, fun k hk₁ hk₂ => ?_⟩
-    cases k with
-    | zero =>
-      simp only [List.getElem_cons_zero]
-      exact SourceOf.grow h2 src
-    | succ k =>
-      simp only [List.getElem_cons_succ]
-      exact srcs k (by simpa using hk₁) (by simpa using hk₂)
+      fun id home h => h2 _ _ (h1 _ _ h), fun id home h => ?_, by simpa using len,
+      fun k hk₁ hk₂ => ?_⟩
+    · rcases back2 id home h with h | ⟨k, hk₁, hk₂, hk, hsrc⟩
+      · rcases back1 id home h with h | ⟨hh, hsrc⟩
+        · exact .inl h
+        · exact .inr ⟨0, by simp, by simp, hh, by simpa using hsrc⟩
+      · exact .inr ⟨k + 1, by simpa using hk₁, by simpa using hk₂, by simpa using hk,
+          by simpa using hsrc⟩
+    · cases k with
+      | zero =>
+        simp only [List.getElem_cons_zero]
+        exact SourceOf.grow h2 src
+      | succ k =>
+        simp only [List.getElem_cons_succ]
+        exact srcs k (by simpa using hk₁) (by simpa using hk₂)
 
 theorem run_callRegion (region : Nat) (inputs : List LinearExpression) (s : CircuitBuilder) :
     (Internal.callRegion region inputs).run s =
@@ -653,65 +680,92 @@ theorem getElem!_modify {α : Type} [Inhabited α] (xs : Array α) (i j : Nat) (
     by_cases hij : i = j <;> simp [hij, hj]
   · rw [getElem!_neg _ j (by simpa using hj), getElem!_neg _ j hj]; simp [hj]
 
-/-- **A call of a region.** Run from a state whose region `region` has chip `chip`, with one input of the
-chip's width per chip input: the result is the outputs of a new invocation of the region, whose
-chip constraints hold and whose inputs equal the values passed, in every circuit it grows
-into. -/
-theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
-    (inputs : List LinearExpression) (hpre : ∀ s, pre s → s.HasRegion region chip)
-    (inv : Nat) (hinv : ∀ s, pre s → (s.regions[region]!).invocations = inv)
+/-- **A call of a region**, from state `s`, whose region `region` has chip `chip` and `inv`
+invocations, with one input of the chip's width per chip input. The call is the region's next
+invocation, `inv`, and the next in call order; each input's source is its expression or the
+private input it is, which then lives there, and no other private input comes to live anywhere.
+The chip's constraints hold on the invocation, and its inputs equal the values passed, in every
+circuit the call grows into. -/
+theorem call_spec (s : CircuitBuilder) (region : Nat) (chip : Chip) (inputs : List LinearExpression)
+    (hr : region < s.regions.size) (hchip : (s.regions[region]!).chip = chip)
+    (inv : Nat) (hinv : (s.regions[region]!).invocations = inv)
     (hlen : inputs.length = chip.inputs.length)
     (hw : ∀ k (h₁ : k < chip.inputs.length) (h₂ : k < inputs.length),
       inputs[k].width = chip.committedWidth chip.inputs[k].id) :
-    AssemblySpec pre (Internal.callRegion region inputs)
-      (fun s outs t => t.publicWidths = s.publicWidths ∧
-        t.privateInputs.size = s.privateInputs.size ∧ t.regions.size = s.regions.size ∧
-        outs = chip.outputs.map (fun o => LinearExpression.whole (chip.committedWidth o.id)
-          (.invocation ⟨region, (s.regions[region]!).invocations, o.id⟩)))
-      (fun outs F e =>
-        outs = chip.outputs.map (fun o =>
-          LinearExpression.whole (chip.committedWidth o.id) (.invocation ⟨region, inv, o.id⟩)) ∧
-        chip.Holds (fun id => e.vec ⟨region, inv, id⟩) ∧
+    AssemblySpec (· = s) (Internal.callRegion region inputs)
+      (fun _ _ t => t.regions.size = s.regions.size ∧
+        (∀ r, (t.regions[r]!).invocations =
+          if r = region then inv + 1 else (s.regions[r]!).invocations) ∧
+        t.invocationOrder = s.invocationOrder.push (region, inv) ∧
+        t.publicOutputs = s.publicOutputs ∧ t.publicWidths = s.publicWidths ∧
+        t.privateInputs.size = s.privateInputs.size ∧
+        (∀ k (h₁ : k < chip.inputs.length) (h₂ : k < inputs.length), ∃ src,
+          (t.regions[region]!).inputSources[inv * chip.inputs.length + k]? = some src ∧
+          SourceOf t ⟨region, inv, chip.inputs[k].id⟩ inputs[k] src) ∧
+        ∀ id home, t.home? id = some home → s.home? id = some home ∨
+          ∃ k, ∃ (_ : k < chip.inputs.length), home = ⟨region, inv, chip.inputs[k].id⟩ ∧
+            (t.regions[region]!).inputSources[inv * chip.inputs.length + k]? =
+              some (.privateInput id))
+      (fun _ F e => chip.Holds (fun id => e.vec ⟨region, inv, id⟩) ∧
         ∀ k (h₁ : k < chip.inputs.length) (h₂ : k < inputs.length), ∀ row < 64,
           row < chip.committedWidth chip.inputs[k].id →
           e.vec ⟨region, inv, chip.inputs[k].id⟩ row = F.eval e inputs[k] row) := by
-  intro s hs hp
-  obtain ⟨hr, hchip⟩ := hpre s hp
-  have hinv' := hinv s hp
+  intro s' hs hs'
+  subst hs'
   rw [run_callRegion]
   dsimp only
-  generalize hR0 : s.regions[region]! = R0 at hchip hinv' ⊢
-  subst hchip hinv'
+  generalize hR0 : s'.regions[region]! = R0 at hchip hinv ⊢
+  subst hchip hinv
   have hwidths : inputs.map (·.width) = R0.chip.inputs.map (R0.chip.committedWidth ·.id) :=
     List.ext_getElem (by simp [hlen]) fun k h₁ h₂ => by
       simpa using hw k (by simpa using h₂) (by simpa using h₁)
   rw [bindInputs, ite_eq_left_of_eq_true _ _ (eq_true hwidths)]
-  obtain ⟨qr, qp, qo, qi, qs, qh, qlen, qsrc⟩ :=
-    run_bindInputs (fun c => ⟨region, R0.invocations, c⟩) (R0.chip.inputs.zip inputs) s
+  obtain ⟨qr, qp, qo, qi, qs, qh, qback, qlen, qsrc⟩ :=
+    run_bindInputs (fun c => ⟨region, R0.invocations, c⟩) (R0.chip.inputs.zip inputs) s'
   generalize hq : ((R0.chip.inputs.zip inputs).mapM fun p =>
-    bindInput ⟨region, R0.invocations, p.1.id⟩ p.2).run s = q at qr qp qo qi qs qh qlen qsrc ⊢
+    bindInput ⟨region, R0.invocations, p.1.id⟩ p.2).run s' = q
+    at qr qp qo qi qs qh qback qlen qsrc ⊢
   have hzip : (R0.chip.inputs.zip inputs).length = R0.chip.inputs.length := by simp [hlen]
   have hsrcsize : R0.inputSources.size = R0.invocations * R0.chip.inputs.length := by
     have := hs region hr; rwa [hR0] at this
-  -- The region after the call.
+  have hR0' : s'.regions[region] = R0 := by rw [← getElem!_pos s'.regions region hr]; exact hR0
+  -- The region after the call, and the others.
   have hnew : (q.2.regions.modify region fun r' =>
       { r' with inputSources := r'.inputSources ++ q.1.toArray,
                 invocations := R0.invocations + 1 })[region]! =
       { R0 with inputSources := R0.inputSources ++ q.1.toArray,
                 invocations := R0.invocations + 1 } := by
-    have hR0' : s.regions[region] = R0 := by rw [← getElem!_pos s.regions region hr]; exact hR0
     rw [getElem!_modify, qr]
-    simp [show region = region ∧ region < s.regions.size from ⟨rfl, hr⟩, hR0']
+    simp [show region = region ∧ region < s'.regions.size from ⟨rfl, hr⟩, hR0']
   have hold : ∀ r, r ≠ region → (q.2.regions.modify region fun r' =>
       { r' with inputSources := r'.inputSources ++ q.1.toArray,
-                invocations := R0.invocations + 1 })[r]! = s.regions[r]! := by
+                invocations := R0.invocations + 1 })[r]! = s'.regions[r]! := by
     intro r hne
     rw [getElem!_modify, qr]
     simp [Ne.symm hne]
   have hsize : (q.2.regions.modify region fun r' =>
       { r' with inputSources := r'.inputSources ++ q.1.toArray,
-                invocations := R0.invocations + 1 }).size = s.regions.size := by simp [qr]
-  refine ⟨?wf, ?grows, ⟨qp, qs, hsize, rfl⟩, ?sem⟩
+                invocations := R0.invocations + 1 }).size = s'.regions.size := by simp [qr]
+  -- Source `k` sits after the sources of the invocations before.
+  have hidx : ∀ k (hk : k < q.1.length),
+      (R0.inputSources ++ q.1.toArray)[R0.invocations * R0.chip.inputs.length + k]? =
+        some q.1[k] := by
+    intro k hk
+    rw [← Array.getElem?_toList, Array.toList_append,
+      List.getElem?_append_right (by simp [hsrcsize]), Array.length_toList, hsrcsize,
+      Nat.add_sub_cancel_left, Array.getElem?_toList, List.getElem?_toArray,
+      List.getElem?_eq_getElem hk]
+  have hsrcs : ∀ k (h₁ : k < R0.chip.inputs.length) (h₂ : k < inputs.length), ∃ src,
+      (R0.inputSources ++ q.1.toArray)[R0.invocations * R0.chip.inputs.length + k]? =
+        some src ∧
+      SourceOf q.2 ⟨region, R0.invocations, R0.chip.inputs[k].id⟩ inputs[k] src := by
+    intro k h₁ h₂
+    have hk : k < (R0.chip.inputs.zip inputs).length := by rw [hzip]; exact h₁
+    have hsrc := qsrc k (by rw [qlen]; exact hk) hk
+    simp only [List.getElem_zip] at hsrc
+    exact ⟨q.1[k]'(by rw [qlen]; exact hk), hidx k _, hsrc⟩
+  refine ⟨?wf, ?grows, ⟨hsize, fun r => ?_, by rw [qi], qo, qp, qs,
+    fun k h₁ h₂ => by rw [hnew]; exact hsrcs k h₁ h₂, fun id home hh => ?_⟩, ?sem⟩
   case wf =>
     intro r hrlt
     rw [hsize] at hrlt
@@ -724,41 +778,37 @@ theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
     · subst hre; rw [hnew, hR0]
       exact ⟨rfl, Nat.le_succ _, by simp⟩
     · rw [hold r hre]; exact ⟨rfl, Nat.le_refl _, List.prefix_refl _⟩
+  · by_cases hre : r = region
+    · subst hre; rw [hnew]; simp
+    · rw [hold r hre]; simp [hre]
+  · rcases qback id home hh with h0 | ⟨k, h₁, h₂, hk, hsrc⟩
+    · exact .inl h0
+    · refine .inr ⟨k, by rw [hzip] at h₂; exact h₂, by simpa using hk, ?_⟩
+      rw [hnew, hidx k h₁, hsrc]
   case sem =>
     rintro F e hG hH
     change F.Holds e at hH
-    refine ⟨rfl, ?_, ?_⟩
+    obtain ⟨hc, hi, hpre⟩ := hG.region region (by rw [hsize]; exact hr)
+    rw [hnew] at hc hi hpre
+    replace hc : (F.regions[region]!).chip = R0.chip := hc
+    refine ⟨?_, fun k h₁ h₂ row h64 hrow => ?_⟩
     · -- The chip's constraints hold on the new invocation.
-      have hrF : region < F.regions.size := Nat.lt_of_lt_of_le (by rw [hsize]; exact hr) hG.regions
-      obtain ⟨hc, hi, -⟩ := hG.region region (by rw [hsize]; exact hr)
-      rw [hnew] at hc hi
-      have := hH.1 region R0.invocations hrF (by simp at hi; omega)
+      have := hH.1 region R0.invocations (Nat.lt_of_lt_of_le (by rw [hsize]; exact hr) hG.regions)
+        (by simp at hi; omega)
       rwa [hc] at this
-    · intro k h₁ h₂ row h64 hrow
-      have hk : k < (R0.chip.inputs.zip inputs).length := by rw [hzip]; exact h₁
-      have hsrc := qsrc k (by rw [qlen]; exact hk) hk
-      simp only [List.getElem_zip] at hsrc
+    · obtain ⟨src, hidx, hsrc⟩ := hsrcs k h₁ h₂
       -- The source, in the circuit the call grows into.
-      have hsrcF := SourceOf.grow (t := F) (fun id home h => hG.homes id home h) hsrc
-      rcases hsrcF with hexp | ⟨id, -, hwhole, hhome⟩
+      rcases SourceOf.grow (t := F) (fun id home h => hG.homes id home h) hsrc with
+        hexp | ⟨id, -, hwhole, hhome⟩
       · -- An expression: its copy constraint makes the input equal it.
-        obtain ⟨hc, -, hpre⟩ := hG.region region (by rw [hsize]; exact hr)
-        rw [hnew] at hc hpre
-        replace hc : (F.regions[region]!).chip = R0.chip := hc
-        have hidx : (F.regions[region]!).inputSources[R0.invocations * R0.chip.inputs.length + k]?
-            = some (.expression inputs[k]) := by
-          rw [← Array.getElem?_toList]
-          refine getElem?_of_prefix hpre ?_
-          simp only [Array.toList_append]
-          rw [List.getElem?_append_right (by simp [hsrcsize]), Array.length_toList, hsrcsize,
-            Nat.add_sub_cancel_left, List.getElem?_eq_getElem (by rw [qlen]; exact hk), hexp]
         have hmem : (region, R0.invocations) ∈ F.invocationOrder.toList := by
           obtain ⟨t, ht⟩ := hG.invocationOrder
           rw [← ht]; simp
         refine finish_call F e hH.2 hmem (named := R0.chip.inputs[k]) (i := k)
           ?_ ?_ h64 (by rw [hc]; exact hrow)
         · rw [hc, List.mem_zipIdx_iff_getElem?]; simp [h₁]
-        · rw [hc]; exact hidx
+        · rw [hc, ← Array.getElem?_toList, getElem?_of_prefix hpre
+            (by rw [Array.getElem?_toList]; exact hidx), hexp]
       · -- A private input living here: its value is this input's.
         rw [hwhole]
         simp only [CircuitBuilder.eval, LinearExpression.eval, LinearExpression.whole,
