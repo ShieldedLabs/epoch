@@ -7,8 +7,11 @@ import Epoch.Spec.Transaction.Statement
 
 Each theorem here is stated with `sorry`. `lake comparator` (see `comparator.json`) checks that
 `Epoch.Theorems` proves each with exactly this statement, using only the standard axioms, and
-that the kernel accepts it. A change to this file, or to a definition it reads (in `Epoch/Spec`,
-or a circuit's relation and encodings), changes what is proved; review it as such.
+that the kernel accepts it. So no change to a proof can weaken one of them. A change to a
+definition one of them reads can: `Epoch/Spec`, what a reduction's soundness and completeness and
+a system's satisfaction mean (`Epoch/R1CS.lean`), and each circuit's definition, relation and
+encodings, down through assembly and lowering (`Epoch/Arithmetization`). Review changes to those,
+and to this file, as changes to what is proved.
 
 This module is not part of the `Epoch` library: it is built only by `lake comparator`.
 -/
@@ -42,6 +45,17 @@ theorem encodePublic_publicOf (N : Nat) (C : ChipSystem)
     encodePublic C (publicOf N C pub) = pub := sorry
 
 end Circuits.Transaction
+
+namespace Arithmetization
+
+/-- The witness the check programs compute and check is the one completeness is proved of. -/
+theorem assembledWords_eq {α : Type} {program : CircuitM α} {publics : α → List Term}
+    {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
+    (privates publicValues : Nat → Bits) :
+    assembledWords program publics C (assembledAssignment program publics privates publicValues) =
+      Array.ofFn (assembledWitness program publics C privates publicValues) := sorry
+
+end Arithmetization
 
 namespace Transaction
 open Blake3

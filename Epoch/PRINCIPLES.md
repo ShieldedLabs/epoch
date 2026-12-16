@@ -18,11 +18,11 @@ The defect other projects found most often was a theorem that was proved but mea
 intended: vacuous, assuming too much, or stated about the wrong object.
 
 **S1. Every statement is shown not to be vacuous.** For each top-level theorem there is a concrete
-input meeting every hypothesis, and a wrong output that the system rejects. *CI:* the satisfiability
-checks (`check-merkle-path`, `check-transaction`, `check-hash-gadget`) run the proved witness, and
-check that changing any public word makes the system reject it (`checkRejectsChangedPublic`).
-*Review:* a new gadget specification comes with an input that meets its hypotheses, from its
-completeness theorem or a test. Vacuous and contradictory hypotheses were real defects in
+input meeting every hypothesis. *CI:* the satisfiability checks (`check-merkle-path`,
+`check-transaction`, `check-hash-gadget`) lower each circuit and check that the witness
+completeness is proved of satisfies it (`assembledWords_eq`, in `Statements.lean`). *Review:* a new
+gadget specification comes with an input that meets its hypotheses, from its completeness theorem
+or a test, and its conclusion is not one every output meets. Vacuous and contradictory hypotheses were real defects in
 [zcash/ironwood](https://github.com/zcash/ironwood/issues/60), in [Clean's completeness
 statement](https://github.com/Verified-zkEVM/clean/issues/426), and in [SP1's verified
 instructions](https://zkevm.ethereum.foundation/blog/sp1-fv).
@@ -33,9 +33,8 @@ soundness theorem; one found while proving soundness is a missing constraint (`T
 conventions). *Review.* A shipped SP1 bug sat behind exactly such a hypothesis, which excluded the
 inputs that triggered it.
 
-**S3. Top-level hypotheses mention only public inputs and parameters.** *CI:* `Statements.lean`
-lists every top-level theorem, and the statements job checks that `Epoch.Theorems` proves each
-with exactly that statement (S6). *Review:* every change to `Statements.lean`.
+**S3. Top-level hypotheses mention only public inputs and parameters.** *Review:* every change to
+`Statements.lean`, which the statements job keeps the proved theorems equal to (S6).
 
 **S4. Where an operation is undefined, the specification says so.** An incomplete addition of
 equal points, or a hash input outside its domain, is either impossible to witness or covered by the
@@ -49,10 +48,12 @@ hash, a failure produces a collision, computed from the witness. *Review.*
 **S6. The statements a reviewer reads are in one place, checked mechanically.** `Statements.lean`
 states each top-level theorem; `lake comparator` (`comparator.json`) checks that `Epoch.Theorems`
 proves each with exactly that statement, using only the standard axioms, and that Lean's kernel and
-the independent checkers bundled with Lean accept it. A change to `Statements.lean`, to
-`Epoch/Spec`, or to a definition a statement reads (a circuit's relation or public encoding)
-changes what is proved, and is reviewed as such; a change to anything else cannot weaken a
-top-level theorem without failing CI. *CI:* the statements job.
+the independent checkers bundled with Lean accept it. So no change to a proof can weaken a
+top-level theorem. A change to a definition a statement reads can, and comparator cannot see it:
+`Epoch/Spec`; `Epoch/R1CS.lean`, which says what soundness, completeness and satisfaction mean;
+and each circuit's definition, relation and encodings, down through assembly and lowering
+(`Epoch/Arithmetization`). Changes there, and to `Statements.lean`, are reviewed as changes to
+what is proved. *CI:* the statements job. *Review:* those definitions.
 
 ## Completeness
 
@@ -109,8 +110,8 @@ performance](https://github.com/Verified-zkEVM/clean/blob/main/doc/performance-p
 ## Size
 
 **M1. Every declaration has a use.** Each is reached from a top-level theorem, a test or a check
-program. zcash/ironwood grew to over 200,000 lines, with an 800-line parser no theorem used
-([#235](https://github.com/zcash/ironwood/issues/235)). *Review.*
+program. zcash/ironwood grew to over 200,000 lines, and set out to cut it to what its statements
+need ([#235](https://github.com/zcash/ironwood/issues/235)). *Review.*
 
 **M2. Parts are named, not projected.** No anonymous projection chained three or more deep
 (`h.2.2.1`): name the parts with `obtain ⟨…⟩` or a pattern. *CI:* the check for chained

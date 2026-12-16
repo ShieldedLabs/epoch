@@ -41,11 +41,21 @@ jobs:
       # The axiom audit sees what a proof depends on, but not code that changes what compiled
       # programs compute (the check programs run compiled), nor an `axiom` a module declares but no
       # theorem uses yet. None of these is used; this keeps it so. Raising `maxHeartbeats` hides a
-      # proof that grows with a circuit, which the time budget below is meant to catch.
+      # proof that grows with a circuit, which the time budget below is meant to catch; turning
+      # off the missing-docs linter, an undocumented definition. Declarations are matched by
+      # their syntax at the start of a line, and lines that start with `--` are skipped, so prose
+      # in doc comments does not match. POSIX classes, since `\s` and `\b` mean other things in
+      # macOS's `git grep`.
       - name: Check for forbidden constructs
         run: |
-          pattern='@\[(csimp|implemented_by|extern)|^\s*(private |protected |noncomputable )*(unsafe|partial|opaque|axiom)\b|native_decide|bv_decide|\bsorry\b|\badmit\b|maxHeartbeats|maxRecDepth'
-          if git grep -nE "$pattern" -- 'Epoch/*.lean' | grep -vE ':[0-9]+:\s*--'; then
+          mods='([[:alpha:]]+[[:space:]]+)*'
+          pattern="(@|attribute[[:space:]]*)\\[[^]]*(csimp|implemented_by|extern)"
+          pattern+="|^[[:space:]]*${mods}(unsafe|partial)[[:space:]]+(def|instance|abbrev)[[:space:]]"
+          pattern+="|^[[:space:]]*${mods}(opaque|axiom)[[:space:]]+[^[:space:]:]+[[:space:]]*(:|\\(|\\{|\\[)"
+          pattern+="|native_decide|bv_decide|maxHeartbeats|maxRecDepth|skipKernelTC"
+          pattern+="|linter\\.missingDocs[[:space:]]+false"
+          pattern+="|(^|[^[:alnum:]_])(sorry|admit)([^[:alnum:]_]|$)"
+          if git grep -nE "$pattern" -- 'Epoch/*.lean' | grep -vE ':[0-9]+:[[:space:]]*--'; then
             echo "::error::forbidden construct (see the list in this step)"
             exit 1
           fi
@@ -54,7 +64,7 @@ jobs:
       # what each part means: name the parts with `obtain ⟨…⟩` instead.
       - name: Check for chained projections
         run: |
-          if git grep -nE '\.[0-9]+\.[0-9]+\.[0-9]+' -- 'Epoch/*.lean' | grep -vE ':[0-9]+:\s*--'; then
+          if git grep -nE '\.[0-9]+\.[0-9]+\.[0-9]+' -- 'Epoch/*.lean' | grep -vE ':[0-9]+:[[:space:]]*--'; then
             echo "::error::a projection chained three or more deep"
             exit 1
           fi
@@ -163,6 +173,7 @@ jobs:
       # Ubuntu's AppArmor restricts them by default.
       - name: Install bubblewrap
         run: |
+          sudo apt-get update
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 

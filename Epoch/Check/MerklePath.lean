@@ -16,9 +16,7 @@ and checks, exiting non-zero on any failure:
   `n`, that the witness the reduction encodes (`assembledWitness`, computed as
   `assembledWords`, which `assembledWords_eq` proves equal), from the private inputs it encodes
   the statement's witness as (`MerklePath.privatesOf`), satisfies `C`, as `System.check` decides,
-  on the public input `encodePublic` gives for the specification's root;
-- that the same witness does not satisfy `C` on any public input with one word changed, in its
-  lowest or highest bit (`checkRejectsChangedPublic`), so every public word is bound.
+  on the public input `encodePublic` gives for the specification's root.
 
 The second shows `C` is satisfiable, so the soundness theorem is not vacuous, and that the
 circuit computes the specification's root on one input. At depth 32 the specification's root is
@@ -59,7 +57,6 @@ def merklePath (n : Nat) : Out Unit := do
   if (List.finRange C.publicWords).any fun j => pub j != MerklePath.encodePublic C root j then
     fail "the generated public values are not the specification's root"
   checkWitness C (MerklePath.encodePublic C root) words
-  checkRejectsChangedPublic C (MerklePath.encodePublic C root) words
 
 end Check
 

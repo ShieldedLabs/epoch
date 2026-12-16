@@ -8,7 +8,8 @@
     "Circuits.Transaction.sound",
     "Circuits.Transaction.encodePublic_publicOf",
     "Transaction.decode?_encode",
-    "Transaction.encode_of_decode?"
+    "Transaction.encode_of_decode?",
+    "Arithmetization.assembledWords_eq"
   ],
   "permitted_axioms": ["propext", "Quot.sound", "Classical.choice"]
 }

@@ -8,10 +8,10 @@ Read these before changing the Lean code:
 
 ## Rules
 
-- **Statements are the reviewer's.** `Statements.lean`, `comparator.json`, `Epoch/Spec`, and the
-  relations and public encodings the statements read define what is proved. Do not change them
-  to make a proof go through. If a goal cannot be met without changing one, stop and say so: that
-  is a statement change, for a person to decide.
+- **Statements are the reviewer's.** `Statements.lean`, `comparator.json`, `Epoch/Spec`,
+  `Epoch/R1CS.lean`, and each circuit's definition, relation and encodings define what is proved
+  (`PRINCIPLES.md`, S6). Do not change them to make a proof go through. If a goal cannot be met
+  without changing one, stop and say so: that is a statement change, for a person to decide.
 - **A specification states what a gadget means, not what its constraints are.** Its hypotheses are
   about how a call is built, never about witness values (`PRINCIPLES.md`, S2).
 - **Never raise `maxHeartbeats` or `maxRecDepth`.** A proof that needs more is evaluating a circuit
@@ -24,6 +24,7 @@ Read these before changing the Lean code:
 CI (`.github/workflows/lean.yml`) runs, among others:
 
 - `lake build --wfail`;
-- `lake exe check-merkle-path 32`, `lake exe check-hash-gadget` and `lake exe check-transaction 2`;
+- `lake exe check-merkle-path` at depths 32, 5 and 1, `lake exe check-hash-gadget`, and
+  `lake exe check-transaction` with 2 and 16 Actions;
 - `lake comparator --paranoid`, which needs `bwrap` (Linux). Without it, `lake comparator
   --inadvisably-no-sandbox` gives the same verdict, untrusted.

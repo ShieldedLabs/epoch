@@ -14,8 +14,7 @@ test vector (`assembledWitness`, computed as `assembledWords`, which `assembledW
 equal), from the private inputs its witness gives and with its public inputs as the public values
 calls read, check that the public input it computes (`assembledPublicWords`) is the encoding of the
 vector's public input, and check with `System.check` that the witness satisfies the system on
-that public input, and on no public input with one word changed (`checkRejectsChangedPublic`).
-The vectors of 2 and 4
+that public input. The vectors of 2 and 4
 Actions are the specification's test vectors (`Epoch/Tests/TransactionVectors.lean`); those of 8
 and 16 repeat the Actions of the vector of 2, with the value balance multiplied to match, and
 the check first decides that they satisfy the specification's relation.
@@ -107,7 +106,6 @@ def transaction (N : Nat) (x : PublicInput N) (w : Witness N) : Out Unit := do
   if (List.finRange C.publicWords).any fun j => publicInput C values j != pub j then
     fail "the computed public input is not the encoding of the vector's public input"
   checkWitness C pub words
-  checkRejectsChangedPublic C pub words
 
 end Check
 

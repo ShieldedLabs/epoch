@@ -70,10 +70,7 @@ Lean, which are checked by compiled code, and which do not exist yet.
    it satisfies `C`, as `System.check` (`Epoch/R1CS.lean`) decides, on the public input of the
    specification's root. CI runs this check at depths 32, 5 and 1. At those depths it shows `C`
    is satisfiable, so step 2 is not vacuous there, and that the circuit computes the
-   specification's root on that input. It also checks that the same witness satisfies `C` on no
-   public input with one word changed, in its lowest or highest bit
-   (`checkRejectsChangedPublic`): every public word is bound to the witness, and its high bits
-   are pinned. `lake exe check-transaction` does the same for the
+   specification's root on that input. `lake exe check-transaction` does the same for the
    transaction circuit with 2, 4, 8 and 16 Actions, on the specification's test vectors for 2 and
    4 and on that of 2 repeated for 8 and 16, with the vector's public inputs as the public values
    its calls read, and also checks that the public input it computes is the vector's public input

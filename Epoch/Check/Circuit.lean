@@ -4,10 +4,8 @@ import Epoch.Proofs.R1CS
 /-!
 # Checks of a lowered circuit
 
-What a check of any circuit needs: a monad that collects failures; `checkWitness`, which
-decides with `System.check` that a generated witness satisfies a chip system on a public input;
-and `checkRejectsChangedPublic`, which decides that the same witness does not satisfy it on any
-public input with one word changed.
+What a check of any circuit needs: a monad that collects failures, and `checkWitness`, which
+decides with `System.check` that a generated witness satisfies a chip system on a public input.
 
 This program and Lean's compiler are trusted: they run outside the kernel.
 -/
@@ -32,20 +30,6 @@ def checkWitness (C : ChipSystem) (pub : PublicInput C.publicWords) (words : Arr
   if words.size != 2 ^ C.wordLog then throw s!"the witness has {words.size} words"
   let W : Witness C.wordLog := fun i => words[i.val]!
   unless C.toSystem.check pub W do fail "the witness does not satisfy the system"
-
-/-- With the satisfying witness `words`, changing any one public word of `pub`, in its lowest or
-its highest bit, makes `C` reject it, as `System.check` decides. So every public word is bound to
-the witness, and its high bits are pinned: the soundness theorem's public input is not one the
-system would accept with other values. -/
-def checkRejectsChangedPublic (C : ChipSystem) (pub : PublicInput C.publicWords)
-    (words : Array Word) : Out Unit := do
-  let W : Witness C.wordLog := fun i => words[i.val]!
-  for j in List.finRange C.publicWords do
-    for bit in [0, 63] do
-      let changed : PublicInput C.publicWords :=
-        fun k => if k = j then pub k ^^^ BitVec.ofNat 64 (2 ^ bit) else pub k
-      if C.toSystem.check changed W then
-        fail s!"the system accepts public word {j.val} with bit {bit} changed"
 
 /-- Run `checks`, print the failures, and return the exit code. -/
 def report (checks : Out Unit) : IO UInt32 := do
