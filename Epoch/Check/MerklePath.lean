@@ -2,6 +2,7 @@ import Std.Data.HashMap
 import Epoch.Check.Circuit
 import Epoch.Examples.MerklePath
 import Epoch.Tests.TreeVector
+import Epoch.Arithmetization.Description
 
 /-!
 # Check that the Merkle path system is satisfiable
@@ -10,6 +11,8 @@ import Epoch.Tests.TreeVector
 and checks, exiting non-zero on any failure:
 
 - that `C` exists, which is what the soundness theorem `Examples.MerklePath.sound` assumes;
+- that the circuit has a nested description (`Arithmetization.describe`), which then expands to
+  exactly its copy constraints;
 - for the leaf and path of the tree test vector (`Epoch/Tests/TreeVector.lean`), cut to depth
   `n`, that the witness Lean generates (`Arithmetization.Witness.generate`) satisfies `C`, as
   `System.check` decides, on the public input `encodePublic` gives for the specification's root.
@@ -39,6 +42,8 @@ def merklePath (n : Nat) : Out Unit := do
       let reasons := c.errors ++
         (if c.privatesHomed then [] else ["a private input lives in no call input"])
       throw s!"the circuit does not lower to a chip system: {reasons}"
+  if let .error e := describe (MerklePath.built n) then
+    fail s!"the circuit has no nested description: {e}"
   let leaf := TreeVector.leaf
   let siblings := TreeVector.siblings.take n
   let position := TreeVector.position % 2 ^ n

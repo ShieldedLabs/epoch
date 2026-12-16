@@ -47,7 +47,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
    chip's size; chips are fixed size. All of this is kernel-checked and uses only the standard
    axioms.
 3. **The circuit is satisfiable (checked by compiled code).** `lake exe check-merkle-path`
-   lowers the circuit and checks that `C` exists and that its chips' rows fit them. For the
+   lowers the circuit and checks that `C` exists and that its chips' rows fit them, and that the
+   circuit has a nested description (`Arithmetization.describe`; see step 4). For the
    tree test vector's leaf and path, it generates a witness in Lean
    (`Arithmetization.Witness.generate`) and checks that it satisfies `C`, as `System.check`
    (`Epoch/R1CS.lean`) decides, on the public input of the specification's root. CI runs this
@@ -61,7 +62,13 @@ Lean, which are checked by compiled code, and which do not exist yet.
       sumcheck-based verifier needs the multilinear extensions of the gate matrices A, B and C,
       and of the copy-check matrix, at random points. Because chips repeat across regions, it
       can compute these from `C`'s own content (chip operands, region bases and I/O checks) at a
-      cost proportional to the chips, not the circuit. The alternative is to commit to the
+      cost proportional to the chips, not the circuit. The copy checks are meant to be read the
+      same way, from the circuit's nested description (`Arithmetization.Description`): each
+      composite chip's copy constraints once, as a definition, and each run as a call of it.
+      `describe` returns a description only if it expands to exactly the circuit's copy
+      constraints (`expand_of_describe`), so the copy checks the description gives are `C`'s.
+      Nothing yet requires the layout a succinct evaluation would need: that the runs of one
+      definition place their invocations at regular, power-of-two-spaced positions. The alternative is to commit to the
       matrices in a preprocessing step and have the prover open them; `C` then enters through
       whatever builds those commitments.
    2. **A proof that the verifier's structured evaluation equals the true multilinear extension
@@ -149,7 +156,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
   which records the calls and public outputs the body made, so the circuit can be described one
   composite at a time; its specification is its body's (`composite_spec`). Runs with one name
   are claimed to be one definition, so a composite with parameters puts them in its name
-  (`merkle root 32`). A circuit's program is its root composite. Composites return values, and
+  (`merkle root 32`). A circuit's program is its root composite. The description gives a
+  definition per name and shape: runs of one name whose copy constraints differ beyond their
+  invocations, outside values and constants (as when a private input lives in one run's call and
+  reaches the next by a copy constraint) get a definition each, and a constant that differs
+  between runs of one definition becomes an argument of its calls. Composites return values, and
   only the root publishes, so every chip keeps its frame's public widths.
 - **Gadgets share one frame.** A gadget's specification asks of the circuit a `Frame`: the
   public values have widths `P`. Its calls find their own regions, so gadgets of different
