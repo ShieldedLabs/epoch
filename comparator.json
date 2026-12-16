@@ -1,0 +1,14 @@
+{
+  "challenge_module": "Statements",
+  "solution_module": "Epoch.Theorems",
+  "theorem_names": [
+    "Examples.MerklePath.sound",
+    "Examples.MerklePath.complete",
+    "Examples.MerklePath.encodePublic_rootOf",
+    "Circuits.Transaction.sound",
+    "Circuits.Transaction.encodePublic_publicOf",
+    "Transaction.decode?_encode",
+    "Transaction.encode_of_decode?"
+  ],
+  "permitted_axioms": ["propext", "Quot.sound", "Classical.choice"]
+}
