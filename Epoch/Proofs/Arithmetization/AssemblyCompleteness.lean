@@ -295,12 +295,10 @@ theorem holds_assertion (s : CircuitBuilder) (e : Assignment) (x : LinearExpress
   have hk : (copyConstraint (s.resolve x).terms (s.resolve x).constant).constant = x.constant :=
     rfl
   rw [hk]
+  generalize copyConstraint (s.resolve x).terms (s.resolve x).constant = c at ht ⊢
   revert ht hx
   cases termsAt (s.val e) x.terms row <;> cases x.constant.testBit row <;>
-    cases termsAt e.vec (copyConstraint (s.resolve x).terms (s.resolve x).constant).committed
-      row <;>
-    cases termsAt e.pubBits (copyConstraint (s.resolve x).terms (s.resolve x).constant).publics
-      row <;> simp
+    cases termsAt e.vec c.committed row <;> cases termsAt e.pubBits c.publics row <;> simp
 
 /-- An expression that fits is zero above its width. -/
 theorem eval_zero_of_fits {s : CircuitBuilder} {x : LinearExpression} (hfit : s.Fits x = true)

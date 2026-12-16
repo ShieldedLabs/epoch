@@ -106,3 +106,14 @@ jobs:
       # satisfies the lowered system, and the digests it makes public are BLAKE3's.
       - name: Check the hash gadget against BLAKE3
         run: lake exe check-hash-gadget
+
+      # The transaction circuit's soundness theorem is about every chip system it lowers to, for
+      # each number of Actions. This lowers it for 2 and 16 Actions, the fewest and the most, and
+      # checks that the reduction's witness for a test vector satisfies the system on the
+      # vector's public input, so the theorem is not vacuous there. 4 and 8 run locally:
+      # `lake exe check-transaction 4`.
+      - name: Check the transaction systems are satisfiable
+        run: |
+          for actions in 2 16; do
+            lake exe check-transaction "$actions"
+          done

@@ -112,12 +112,14 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## What the proofs do not cover yet
 
-- **Pieces of the transaction, not the transaction.** The Merkle path system is a slice for
-  testing the method, not literally part of the transaction circuit. The transaction requires
-  the root to equal the anchor only when the value is nonzero, which needs a conditional check
-  built from gates. Placing the Merkle path inside a larger circuit is covered: a program's
-  specification holds in every environment its log holds in (`Spec`), and a larger program's
-  log contains its log. What is missing is the transaction's program and its other chips.
+- **The transaction without spend authority, and its soundness only.** The transaction circuit
+  (`Epoch/Circuits/Transaction.lean`) is proved sound for up to 16 Actions against the relation
+  without spend authority (`Circuits.Transaction.sound`). Spend authority is not in it, and its
+  completeness is not proved. The generic layer allows it: witness generation takes the bits of
+  the public values calls read (`computedEnv`), and `assemble_complete` holds for any. What is
+  missing is reading the relation into it: that the value checks chip and the balance assertions
+  hold on what the relation's witness computes, with the statement's public inputs as public
+  values, and that the public input it computes is `encodePublic`'s.
 - **The public input layout.** The Merkle path system takes the root's 32 bytes as their eight
   little-endian 32-bit words, each in the low half of a 64-bit public word. This is the slice's
   own layout, defined from the root's bytes, not the specification's encoding of the
@@ -262,10 +264,11 @@ Lean, which are checked by compiled code, and which do not exist yet.
     no wider than its vector, which well-formedness does not check.
   - *Logs*: witness generation's environment, computed call by call from private inputs and the
     public values calls read (`computedEnv`), holds a numbered log in which each call's chip holds
-    on what it computes from what the call passes (`holdsAll_computedEnv`). That obligation is the
-    chips': a chip with no assertions meets it on any inputs (`TypedChip.Complete`, and
-    `CallsComplete` of a program, which composes); a chip with assertions meets it only on inputs
-    that satisfy them, which the statement's relation must give.
+    on what it computes from what the call passes (`holdsAll_computedEnv`), and each asserted
+    value is zero. That obligation is the chips' and the assertions': a chip with no assertions
+    meets it on any inputs (`TypedChip.Complete`, and `CallsComplete` of a program, which
+    composes); a chip with assertions meets it only on inputs that satisfy them, and an assertion
+    only where its value is zero, which the statement's relation must give.
   - *Assembly*: the replay places each call and private input so that the assignment giving each
     invocation its call's vectors satisfies the assembled circuit (`AssemblyFacts.holds`).
   - *Lowering*: an assignment that satisfies a circuit encodes to a witness and public input that
