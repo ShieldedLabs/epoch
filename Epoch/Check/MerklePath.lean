@@ -1,4 +1,3 @@
-import Std.Data.HashMap
 import Epoch.Check.Circuit
 import Epoch.Examples.MerklePath
 import Epoch.Tests.TreeVector
@@ -14,17 +13,18 @@ and checks, exiting non-zero on any failure:
 - that the circuit has a nested description (`Arithmetization.describe`), which then expands to
   exactly its copy constraints;
 - for the leaf and path of the tree test vector (`Epoch/Tests/TreeVector.lean`), cut to depth
-  `n`, that the witness Lean generates (`Arithmetization.Witness.generate`), from the private
-  inputs the reduction encodes the statement's witness as (`MerklePath.privatesOf`), satisfies
-  `C`, as `System.check` decides, on the public input `encodePublic` gives for the
-  specification's root.
+  `n`, that the witness the reduction encodes (`assembledWitness`, computed as
+  `assembledWords`, which `assembledWords_eq` proves equal), from the private inputs it encodes
+  the statement's witness as (`MerklePath.privatesOf`), satisfies `C`, as `System.check` decides,
+  on the public input `encodePublic` gives for the specification's root.
 
 The second shows `C` is satisfiable, so the soundness theorem is not vacuous, and that the
 circuit computes the specification's root on one input. At depth 32 the specification's root is
 also checked against the test vector's, which an independent implementation computed.
 
-This program and Lean's compiler are trusted: they run outside the kernel. Witness generation is
-not part of soundness, which holds for every witness.
+This program and Lean's compiler are trusted: they run outside the kernel. The witness it checks
+is the one `Examples.MerklePath.complete` proves satisfies `C`; soundness holds for every
+witness.
 -/
 
 open Arithmetization R1CS Examples Transaction
@@ -50,12 +50,10 @@ def merklePath (n : Nat) : Out Unit := do
   let w : MerklePath.PathWitness n :=
     { leaf, bits := Vector.ofFn fun l => position.testBit l.val
       sib := Vector.ofFn fun l => siblings[l.val]! }
-  let privates := fun id => some ((List.range 64).foldl (fun acc i =>
-    if MerklePath.privatesOf w id i then acc ||| ((1 : UInt64) <<< i.toUInt64) else acc) 0)
-  let (words, publics) ← match Witness.generate (MerklePath.built n) C privates with
-    | .ok r => pure r
-    | .error e => throw e
-  let pub := publicInput C publics
+  let privates := MerklePath.privatesOf w
+  let words := assembledWords (MerklePath.program n) MerklePath.publics C privates
+  let pub := publicInput C
+    (assembledPublicWords (MerklePath.program n) MerklePath.publics C privates)
   if (List.finRange C.publicWords).any fun j => pub j != MerklePath.encodePublic C root j then
     fail "the generated public values are not the specification's root"
   checkWitness C (MerklePath.encodePublic C root) words

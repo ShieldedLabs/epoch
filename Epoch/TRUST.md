@@ -56,12 +56,12 @@ Lean, which are checked by compiled code, and which do not exist yet.
 3. **The circuit is satisfiable (checked by compiled code).** `lake exe check-merkle-path`
    lowers the circuit and checks that `C` exists and that its chips' rows fit them, and that the
    circuit has a nested description (`Arithmetization.describe`; see step 4). For the
-   tree test vector's leaf and path, it generates a witness in Lean
-   (`Arithmetization.Witness.generate`) and checks that it satisfies `C`, as `System.check`
-   (`Epoch/R1CS.lean`) decides, on the public input of the specification's root. CI runs this
-   check at depths 32, 5 and 1. At those depths it shows `C` is satisfiable, so step 2 is not
-   vacuous there, and that the circuit computes the specification's root on that input. Witness
-   generation is not part of soundness: step 2 holds for every witness.
+   tree test vector's leaf and path, it computes the witness the reduction encodes
+   (`assembledWitness`, as `assembledWords`, proved equal by `assembledWords_eq`) and checks that
+   it satisfies `C`, as `System.check` (`Epoch/R1CS.lean`) decides, on the public input of the
+   specification's root. CI runs this check at depths 32, 5 and 1. At those depths it shows `C`
+   is satisfiable, so step 2 is not vacuous there, and that the circuit computes the
+   specification's root on that input. Step 2 holds for every witness.
 4. **Circuit to verifier (not built yet).** Nothing yet says that the verifier checks
    exactly `C`, because there is no prover or verifier yet. This link plays the role that
    comparing verifying keys plays for Plonk. It needs three things:
@@ -245,11 +245,12 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## Outside the chain
 
-- **Witness generation** (`Arithmetization.Witness`) computes, on machine words, the witness that
-  `Arithmetization.Encoding` defines; that the two agree is not proved. Soundness holds for every
-  witness, and completeness is proved of `Encoding`'s, which is the reduction's
-  `encodeWitness`; the check program uses `Witness.generate` and checks its result with
-  `System.check`.
+- **Witness generation** is the reduction's `encodeWitness`, `assembledWitness`
+  (`Arithmetization.Encoding`), which completeness is proved of. Read as a program it computes a
+  value again at each bit read, so the check programs compute it as `assembledWords`, with each
+  value computed once (a vector's low 64 bits as a word, a chip's expressions and a log's calls
+  in order); `assembledWords_eq` proves the two equal. That the compiled program computes what
+  the definition says is Lean's compiler's, as for the rest of the check.
 - **Completeness** is proved, in layers that mirror soundness's, each once:
   - *Chips*: a chip built with the builder's operations holds exactly when each committed vector
     holds what its witness source computes and its assertions hold (`CompleteSpec.holds_iff`);

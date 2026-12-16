@@ -9,8 +9,9 @@ private inputs, the environment its log computes call by call (`computedEnv`), t
 gives the assembled circuit's invocations their calls' vectors (`assignmentOf`), and the witness
 and public input that hold it where lowering's layout puts each bit (`Circuit.encodeWitness`,
 `encodePublicBits`). `Epoch/Proofs/Arithmetization/AssemblyCompleteness.lean` proves that they
-satisfy the lowered circuit (`assemble_complete`). These define the witness a reduction encodes;
-`Arithmetization.Witness` computes the same on machine words, unproved.
+satisfy the lowered circuit (`assemble_complete`). These define the witness a reduction encodes,
+and the check programs compute it, as words, with each value computed once (`assembledWords`,
+proved equal by `assembledWords_eq`).
 -/
 
 namespace Arithmetization
@@ -52,6 +53,93 @@ def privatesEnv (privates : Nat → Bits) : Env
 def computedEnv {α : Type} (program : CircuitM α) (privates : Nat → Bits) : Env :=
   Entry.computeAll (privatesEnv privates) (program {}).2.2
 
+/-! ## Computing each value once
+
+Read as programs, the definitions above recompute a value each time one of its bits is read. The
+witness is computed instead with each value computed once: a vector's low 64 bits as a word
+(`Memo`), a chip's expressions in order (`Chip.computeTable`), and a log's calls in order
+(`Entry.computeCalls`). The environment they give is `computedEnv` (`callsEnv_computeCallsAll`).
+-/
+
+/-- A vector's bits with its low 64 computed once, as a word, and the rest read from `rest`. A
+vector is at most 64 bits wide, so only its word is read. -/
+structure Memo where
+  word : BitVec 64
+  rest : Bits
+
+/-- Bits `f`, their low 64 computed. -/
+def Memo.of (f : Bits) : Memo := ⟨toWord 64 f, f⟩
+
+/-- The bits a `Memo` holds. -/
+def Memo.bits (m : Memo) : Bits := fun i => if i < 64 then m.word.getLsbD i else m.rest i
+
+/-- The low 64 bits of what source `source` computes (`WitnessSource.compute`), a sum computed
+once rather than once per bit. -/
+def WitnessSource.word (val : Nat → Bits) (w : Nat) (input : Bits) : WitnessSource → BitVec 64
+  | .sum x y mask => ((toWord w (val x) + toWord w (val y)) ^^^
+      ((mask.map fun m => toWord w (val m)).getD 0)).setWidth 64
+  | source => toWord 64 (source.compute val w input)
+
+/-- Entry `i` of `table`, or `default` past its end. -/
+def Memo.lookup (table : Array Memo) (i : Nat) (default : Bits) : Bits :=
+  match table[i]? with
+  | some m => m.bits
+  | none => default
+
+/-- The positions of a list of expressions given in reverse, each computed once from the ones
+before it, as `computeRev` gives them, with the sources and widths read from arrays. An entry's
+bits past its word are `computeRev`'s, so that no entry holds the table, which is then extended
+in place. -/
+def computeTableRev (sources : Array WitnessSource) (widths : Array Nat) (inputs : Nat → Bits) :
+    List Expression → Array Memo
+  | [] => #[]
+  | e :: rest =>
+    let table := computeTableRev sources widths inputs rest
+    let prior := fun j => Memo.lookup table j fun _ => false
+    let word := match e.op with
+      | .committed id => (sources.getD id .input).word prior (widths.getD id 0) (inputs id)
+      | op => toWord 64 (op.eval (fun _ _ => false) prior e.width)
+    table.push ⟨word, computeRev sources.toList widths.toList inputs (e :: rest) rest.length⟩
+
+/-- The committed vectors `chip` computes with inputs `inputs`, as `Chip.compute` gives them, each
+computed once. -/
+def Chip.computeTable (chip : Chip) (inputs : Nat → Bits) : Array Memo :=
+  let ids := Array.range chip.committedWidths.length
+  let given := ids.map fun id => Memo.of (inputs id)
+  let input := fun id => Memo.lookup given id (inputs id)
+  let sources := chip.witnessSources.toArray
+  let widths := chip.committedWidths.toArray
+  let table := computeTableRev sources widths input chip.expressions.reverse
+  let prior := fun j => Memo.lookup table j fun _ => false
+  ids.map fun id => ⟨(sources.getD id .input).word prior (widths.getD id 0) (input id),
+    (sources.getD id .input).compute prior (widths.getD id 0) (input id)⟩
+
+/-- The environment of private inputs `privates` and calls `calls`: call `k`'s vectors are its
+table's, or past it its function's. -/
+def callsEnv (privates : Nat → Bits) (calls : Array (Array Memo × (Nat → Bits))) : Env
+  | .privateInput id => privates id
+  | .call k id => match calls[k]? with
+    | some (table, f) => Memo.lookup table id (f id)
+    | none => fun _ => false
+
+mutual
+/-- `calls` after entry `e`, with private inputs `privates`: a call adds its chip's computed
+vectors. -/
+def Entry.computeCalls (privates : Nat → Bits) (calls : Array (Array Memo × (Nat → Bits))) :
+    Entry → Array (Array Memo × (Nat → Bits))
+  | .privateInput .. => calls
+  | .call T _ inputs =>
+    let given := inputBits (callsEnv privates calls) T.interface.inputs inputs
+    calls.push (T.chip.computeTable given, T.chip.compute given)
+  | .composite _ entries => Entry.computeCallsAll privates calls entries
+
+/-- `calls` after `entries`, in order. -/
+def Entry.computeCallsAll (privates : Nat → Bits) (calls : Array (Array Memo × (Nat → Bits))) :
+    List Entry → Array (Array Memo × (Nat → Bits))
+  | [] => calls
+  | e :: es => Entry.computeCallsAll privates (e.computeCalls privates calls) es
+end
+
 /-! ## Encoding an assignment -/
 
 /-- The region and invocation of `C` whose words hold word `u`, the first if any. -/
@@ -63,24 +151,28 @@ def ownerOf (C : ChipSystem) (u : Nat) : Option (Nat × Nat) :=
       else none
     | none => none
 
-/-- The bit an invocation's column `q` holds under assignment `a`: the bit of the committed
-vector whose columns hold it, if any. -/
-def columnValue (S : Circuit) (a : Assignment) (r inv q : Nat) : Bool :=
-  let chip := (S.regions[r]!).chip
-  ((List.range chip.committedWidths.length).findSome? fun id =>
-    if chip.column id ≤ q ∧ q < chip.column id + chip.committedWidths.getD id 0 then
-      some (a.vec ⟨r, inv, id⟩ (q - chip.column id))
+/-- The bit an invocation's column `q` holds under assignment `a`, where its chip's committed
+vectors have columns `columns` and widths `widths`: the bit of the vector whose columns hold it, if
+any. -/
+def columnValue (columns widths : Array Nat) (a : Assignment) (r inv q : Nat) : Bool :=
+  ((List.range widths.size).findSome? fun id =>
+    if columns.getD id 0 ≤ q ∧ q < columns.getD id 0 + widths.getD id 0 then
+      some (a.vec ⟨r, inv, id⟩ (q - columns.getD id 0))
     else none).getD false
 
 /-- The witness of `C`, lowered from `S`, holding assignment `a`: each invocation vector's bits at
-its columns. -/
+its columns. A word's chip's columns and widths are read from arrays, computed once per word. -/
 def Circuit.encodeWitness (S : Circuit) (C : ChipSystem) (a : Assignment) : Witness C.wordLog :=
-  fun u => pack64 fun lane => match ownerOf C u.val with
+  fun u => match ownerOf C u.val with
     | some (r, inv) => match C.regions[r]? with
-      | some reg => columnValue S a r inv ((u.val - reg.wordBase - inv * reg.chip.numWords) * 64 +
-          lane.val)
-      | none => false
-    | none => false
+      | some reg =>
+        let chip := (S.regions[r]!).chip
+        let columns := chip.columns.toArray
+        let widths := chip.committedWidths.toArray
+        pack64 fun lane => columnValue columns widths a r inv
+          ((u.val - reg.wordBase - inv * reg.chip.numWords) * 64 + lane.val)
+      | none => pack64 fun _ => false
+    | none => pack64 fun _ => false
 
 /-- The public input of `C` holding assignment `a`'s public bits. -/
 def encodePublicBits (C : ChipSystem) (a : Assignment) : PublicInput C.publicWords :=
@@ -114,5 +206,33 @@ def assembledPublic {α : Type} (program : CircuitM α) (publics : α → List T
   encodePublicBits C
     (assignmentOf (assembled program publics).1 (assembled program publics).2
       (computedEnv program privates) (publics (program {}).1))
+
+/-! ## The witness as words
+
+A witness and a public input are functions of their word positions, and a definition whose value
+is a function is compiled as one that takes the position too, so every word read would compute
+the environment again. These compute it once, and give every word: what the check programs run.
+`assembledWords_eq` and `assembledPublicWords_eq` prove them `assembledWitness` and
+`assembledPublic`. -/
+
+/-- The assignment of a program's assembled circuit, from private inputs `privates`, with each
+value computed once. -/
+def assembledAssignment {α : Type} (program : CircuitM α) (publics : α → List Term)
+    (privates : Nat → Bits) : Assignment :=
+  let calls := Entry.computeCallsAll privates #[] (program {}).2.2
+  assignmentOf (assembled program publics).1 (assembled program publics).2
+    (callsEnv privates calls) (publics (program {}).1)
+
+/-- The words of `assembledWitness`, each computed once. -/
+def assembledWords {α : Type} (program : CircuitM α) (publics : α → List Term)
+    (C : R1CS.ChipSystem) (privates : Nat → Bits) : Array R1CS.Word :=
+  let a := assembledAssignment program publics privates
+  Array.ofFn ((assemble program publics).encodeWitness C a)
+
+/-- The words of `assembledPublic`, each computed once. -/
+def assembledPublicWords {α : Type} (program : CircuitM α) (publics : α → List Term)
+    (C : R1CS.ChipSystem) (privates : Nat → Bits) : Array R1CS.Word :=
+  let a := assembledAssignment program publics privates
+  Array.ofFn (encodePublicBits C a)
 
 end Arithmetization

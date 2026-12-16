@@ -66,10 +66,6 @@ grows with the depth; `handles_eq` unfolds it. -/
 
 theorem handles_eq (n : Nat) : handles n = (program n {}).1 := by unfold handles; rfl
 
-/-- The circuit builder's circuit the program assembles: where each call and private input
-lives. -/
-def built (n : Nat) : CircuitBuilder := (assembled (program n) publics).1
-
 /-- The circuit at depth `n`. -/
 def circuit (n : Nat) : Circuit := assemble (program n) publics
 

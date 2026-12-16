@@ -651,4 +651,25 @@ theorem assemble_complete {α : Type} (program : CircuitM α) (publics : α → 
         Option.getD_some] at hi
       simp [show ¬ (i < t.width) by omega]
 
+/-- **The words computed once are the witness**: what the check programs run is
+`assembledWitness`, which `assemble_complete` proves satisfies the lowered circuit. -/
+theorem assembledWords_eq {α : Type} {program : CircuitM α} {publics : α → List Term}
+    {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
+    (privates : Nat → Bits) :
+    assembledWords program publics C privates =
+      Array.ofFn (assembledWitness program publics C privates) := by
+  obtain ⟨c, hnum, -⟩ := log_of_lower hC
+  simp only [assembledWords, assembledAssignment, assembledWitness,
+    callsEnv_computeCallsAll_eq hnum]
+
+/-- The public words computed once are `assembledPublic`. -/
+theorem assembledPublicWords_eq {α : Type} {program : CircuitM α} {publics : α → List Term}
+    {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
+    (privates : Nat → Bits) :
+    assembledPublicWords program publics C privates =
+      Array.ofFn (assembledPublic program publics C privates) := by
+  obtain ⟨c, hnum, -⟩ := log_of_lower hC
+  simp only [assembledPublicWords, assembledAssignment, assembledPublic,
+    callsEnv_computeCallsAll_eq hnum]
+
 end Arithmetization

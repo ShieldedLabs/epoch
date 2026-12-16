@@ -351,4 +351,150 @@ theorem holdsAll_computedEnv {α : Type} {program : CircuitM α} {c : Counters}
   computeAll_holds _ {} c _ _ hnum hcalls (fun _ _ _ => rfl)
     (computedEnv_privateInput hnum privates)
 
+/-! ## Computing each value once -/
+
+theorem Memo.bits_of (f : Bits) : (Memo.of f).bits = f := by
+  funext i
+  by_cases h : i < 64 <;> simp [Memo.bits, Memo.of, h]
+
+/-- A source's word holds what it computes, below 64. -/
+theorem WitnessSource.getLsbD_word (val : Nat → Bits) (w : Nat) (input : Bits)
+    (source : WitnessSource) {i : Nat} (h : i < 64) :
+    (source.word val w input).getLsbD i = source.compute val w input i := by
+  cases source <;> simp [WitnessSource.word, WitnessSource.compute, h]
+
+/-- A table whose entries hold `f`: looking it up is `f`. -/
+theorem Memo.lookup_eq {table : Array Memo} {f : Nat → Bits} {default : Bits} {i : Nat}
+    (h : ∀ i (hi : i < table.size), table[i].bits = f i)
+    (hd : table.size ≤ i → default = f i) :
+    Memo.lookup table i default = f i := by
+  unfold Memo.lookup
+  by_cases hi : i < table.size
+  · rw [Array.getElem?_eq_getElem hi]; exact h i hi
+  · rw [Array.getElem?_eq_none (by omega)]; exact hd (by omega)
+
+/-- An operation other than reading a committed vector reads none. -/
+theorem Op.eval_committed_irrelevant {op : Op} (h : ∀ id, op ≠ .committed id)
+    (v v' : Nat → Bits) (prior : Nat → Bits) (w : Nat) :
+    op.eval v prior w = op.eval v' prior w := by
+  cases op with
+  | committed id => exact absurd rfl (h id)
+  | _ => rfl
+
+/-- **The table of a chip's positions is `computeRev`.** -/
+theorem computeTableRev_spec (sources : List WitnessSource) (widths : List Nat)
+    (inputs : Nat → Bits) : ∀ l : List Expression,
+    (computeTableRev sources.toArray widths.toArray inputs l).size = l.length ∧
+      ∀ j, Memo.lookup (computeTableRev sources.toArray widths.toArray inputs l) j
+        (fun _ => false) = computeRev sources widths inputs l j
+  | [] => ⟨rfl, fun j => rfl⟩
+  | e :: rest => by
+    obtain ⟨hsize, hlook⟩ := computeTableRev_spec sources widths inputs rest
+    have hprior : (fun j => Memo.lookup (computeTableRev sources.toArray widths.toArray inputs
+        rest) j fun _ => false) = computeRev sources widths inputs rest := funext hlook
+    simp only [computeTableRev, Array.size_push, hsize, List.length_cons, true_and]
+    rw [hprior]
+    intro j
+    unfold Memo.lookup
+    rw [Array.getElem?_push]
+    by_cases hj : j = rest.length
+    · subst hj
+      rw [ite_eq_left hsize.symm]
+      funext i
+      simp only [Memo.bits]
+      by_cases hi : i < 64
+      · rw [ite_eq_left hi]
+        simp only [computeRev, ↓reduceIte]
+        split
+        · next id hop =>
+          rw [hop, WitnessSource.getLsbD_word _ _ _ _ hi]
+          simp [Op.eval, Array.getD_eq_getD_getElem?, List.getD_eq_getElem?_getD]
+        · next op hop =>
+          rw [getLsbD_toWord]
+          simp only [hi, decide_true, Bool.true_and]
+          rw [Op.eval_committed_irrelevant (fun id h => hop id h)]
+      · rw [ite_eq_right hi]
+    · rw [ite_eq_right (by omega)]
+      simp only [computeRev, hj, ↓reduceIte]
+      exact hlook j
+
+/-- **A chip's table is what it computes.** -/
+theorem Chip.lookup_computeTable (chip : Chip) (inputs : Nat → Bits) (id : Nat) :
+    Memo.lookup (chip.computeTable inputs) id (chip.compute inputs id) =
+      chip.compute inputs id := by
+  have hinput : ∀ id', Memo.lookup ((Array.range chip.committedWidths.length).map
+      fun id => Memo.of (inputs id)) id' (inputs id') = inputs id' := fun id' =>
+    Memo.lookup_eq (f := inputs) (fun i hi => by simp [Memo.bits_of]) fun _ => rfl
+  simp only [Chip.computeTable, hinput]
+  rw [funext (computeTableRev_spec chip.witnessSources chip.committedWidths inputs
+    chip.expressions.reverse).2]
+  refine Memo.lookup_eq (f := chip.compute inputs) (fun i hi => ?_) fun _ => rfl
+  funext b
+  simp only [Array.getElem_map, Array.getElem_range, Memo.bits, Chip.compute,
+    Array.getD_eq_getD_getElem?, List.getElem?_toArray, ← List.getD_eq_getElem?_getD]
+  by_cases hb : b < 64
+  · rw [ite_eq_left hb, WitnessSource.getLsbD_word _ _ _ _ hb]
+  · rw [ite_eq_right hb]
+
+mutual
+/-- **Computing an entry's calls once** gives the environment `Entry.compute` does. -/
+theorem callsEnv_computeCalls (privates : Nat → Bits) : ∀ (e : Entry)
+    (calls : Array (Array Memo × (Nat → Bits))) (c c' : Counters), e.numbered c = some c' →
+    calls.size = c.calls → (e.computeCalls privates calls).size = c'.calls ∧
+      callsEnv privates (e.computeCalls privates calls) = e.compute (callsEnv privates calls)
+  | .privateInput id w, calls, c, c', h, hs => by
+    simp only [Entry.numbered] at h
+    split at h
+    · cases h; exact ⟨hs, rfl⟩
+    · cases h
+  | .call T k inputs, calls, c, c', h, hs => by
+    simp only [Entry.numbered] at h
+    split at h
+    · next hk =>
+      cases h
+      refine ⟨by simp [Entry.computeCalls, hs, hk.1], ?_⟩
+      funext var
+      cases var with
+      | privateInput id => rfl
+      | call k' id =>
+        simp only [Entry.computeCalls, Entry.compute, callsEnv, Array.getElem?_push]
+        by_cases hk' : k' = k
+        · subst hk'
+          rw [ite_eq_left (by rw [hs, hk.1]), ite_eq_left rfl]
+          exact Chip.lookup_computeTable _ _ _
+        · rw [ite_eq_right (by rw [hs, ← hk.1]; exact hk'), ite_eq_right hk']
+    · cases h
+  | .composite _ entries, calls, c, c', h, hs =>
+    callsEnv_computeCallsAll privates entries calls c c' h hs
+
+/-- `callsEnv_computeCalls`, over a list. -/
+theorem callsEnv_computeCallsAll (privates : Nat → Bits) : ∀ (es : List Entry)
+    (calls : Array (Array Memo × (Nat → Bits))) (c c' : Counters),
+    Entry.numberedAll c es = some c' → calls.size = c.calls →
+      (Entry.computeCallsAll privates calls es).size = c'.calls ∧
+      callsEnv privates (Entry.computeCallsAll privates calls es) =
+        Entry.computeAll (callsEnv privates calls) es
+  | [], calls, c, c', h, hs => by
+    simp only [Entry.numberedAll, Option.some.injEq] at h
+    subst h; exact ⟨hs, rfl⟩
+  | e :: es, calls, c, c', h, hs => by
+    simp only [Entry.numberedAll] at h
+    cases h₁ : e.numbered c with
+    | none => rw [h₁] at h; cases h
+    | some c₁ =>
+      rw [h₁, Option.bind_some] at h
+      obtain ⟨hs₁, henv₁⟩ := callsEnv_computeCalls privates e calls c c₁ h₁ hs
+      obtain ⟨hs₂, henv₂⟩ := callsEnv_computeCallsAll privates es _ c₁ c' h hs₁
+      exact ⟨hs₂, by simp only [Entry.computeCallsAll, Entry.computeAll, henv₂, henv₁]⟩
+end
+
+/-- **The environment computed once is `computedEnv`**, for a log numbered as lowering checks. -/
+theorem callsEnv_computeCallsAll_eq {α : Type} {program : CircuitM α} {c : Counters}
+    (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates : Nat → Bits) :
+    callsEnv privates (Entry.computeCallsAll privates #[] (program {}).2.2) =
+      computedEnv program privates := by
+  rw [(callsEnv_computeCallsAll privates _ #[] {} c hnum rfl).2]
+  unfold computedEnv
+  congr 1
+
 end Arithmetization

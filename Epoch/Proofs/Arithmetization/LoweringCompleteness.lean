@@ -95,9 +95,16 @@ it lies in that vector's columns. -/
 theorem columnValue_at (S : Circuit) (a : Assignment) {r inv id i : Nat}
     (hid : id < (S.regions[r]!).chip.committedWidths.length)
     (hi : i < (S.regions[r]!).chip.committedWidths.getD id 0) :
-    columnValue S a r inv ((S.regions[r]!).chip.column id + i) = a.vec ⟨r, inv, id⟩ i := by
+    columnValue (S.regions[r]!).chip.columns.toArray (S.regions[r]!).chip.committedWidths.toArray
+      a r inv ((S.regions[r]!).chip.column id + i) = a.vec ⟨r, inv, id⟩ i := by
+  have hcol : ∀ j, (S.regions[r]!).chip.columns.toArray.getD j 0 =
+      (S.regions[r]!).chip.column j := fun j => by
+    simp [Chip.column, Array.getD_eq_getD_getElem?, List.getD_eq_getElem?_getD]
+  have hwidth : ∀ j, (S.regions[r]!).chip.committedWidths.toArray.getD j 0 =
+      (S.regions[r]!).chip.committedWidths.getD j 0 := fun j => by
+    simp [Array.getD_eq_getD_getElem?, List.getD_eq_getElem?_getD]
   unfold columnValue
-  dsimp only
+  simp only [hcol, hwidth, List.size_toArray]
   rw [findSome?_range_of hid (x := a.vec ⟨r, inv, id⟩ i) (by
     simp only [Nat.le_add_right, Nat.add_lt_add_iff_left, hi, and_self, ↓reduceIte,
       Nat.add_sub_cancel_left]) fun id' hlt => ?_]
@@ -117,10 +124,8 @@ theorem encodeWitness_at (S : Circuit) (a : Assignment)
     (u : Fin (2 ^ (ChipSystem.ofValid S.shape S.chipRegions l.toArray hv).wordLog))
     (hu : u.val = S.chipRegions[r].wordBase + inv * S.chipRegions[r].chip.numWords + c / 64) :
     ((S.encodeWitness (ChipSystem.ofValid S.shape S.chipRegions l.toArray hv) a) u).getLsbD
-      (c % 64) = columnValue S a r inv c := by
-  simp only [Circuit.encodeWitness]
-  rw [getLsbD_pack64 _ ⟨c % 64, Nat.mod_lt _ (by decide)⟩]
-  dsimp only
+      (c % 64) = columnValue (S.regions[r]!).chip.columns.toArray
+        (S.regions[r]!).chip.committedWidths.toArray a r inv c := by
   have hpos : 0 < S.chipRegions[r].chip.numWords := Nat.two_pow_pos _
   have hend : u.val < S.chipRegions[r].wordEnd := by
     have : (inv + 1) * S.chipRegions[r].chip.numWords ≤
@@ -154,12 +159,16 @@ theorem encodeWitness_at (S : Circuit) (a : Assignment)
       dsimp only
       simp only [show ¬ (S.chipRegions[r'].wordBase ≤ u.val ∧
         u.val < S.chipRegions[r'].wordEnd) by omega, ↓reduceIte]
+  simp only [Circuit.encodeWitness]
   rw [howner]
   show (match S.chipRegions[r]? with
-    | some reg => columnValue S a r inv ((u.val - reg.wordBase - inv * reg.chip.numWords) * 64 +
-        c % 64)
-    | none => false) = _
+    | some reg => pack64 fun lane => columnValue (S.regions[r]!).chip.columns.toArray
+        (S.regions[r]!).chip.committedWidths.toArray a r inv
+        ((u.val - reg.wordBase - inv * reg.chip.numWords) * 64 + lane.val)
+    | none => pack64 fun _ => false).getLsbD (c % 64) = _
   rw [Array.getElem?_eq_getElem hr]
+  dsimp only
+  rw [getLsbD_pack64 _ ⟨c % 64, Nat.mod_lt _ (by decide)⟩]
   dsimp only
   rw [show (u.val - S.chipRegions[r].wordBase - inv * S.chipRegions[r].chip.numWords) * 64 +
     c % 64 = c by have := Nat.div_add_mod c 64; omega]
