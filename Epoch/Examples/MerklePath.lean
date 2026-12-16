@@ -60,8 +60,8 @@ def program (n : Nat) : CircuitM (Handles n) := do
 /-- The circuit's public values: the root's words. -/
 def publics {n : Nat} (h : Handles n) : List Term := h.root.toList.map (·.term)
 
-/-- The program's handles. It is irreducible, as `built` is, so that no proof evaluates the
-program, whose cost grows with the depth; `handles_eq` unfolds it. -/
+/-- The program's handles. It is irreducible, so that no proof evaluates the program, whose cost
+grows with the depth; `handles_eq` unfolds it. -/
 @[irreducible] def handles (n : Nat) : Handles n := (program n {}).1
 
 theorem handles_eq (n : Nat) : handles n = (program n {}).1 := by unfold handles; rfl

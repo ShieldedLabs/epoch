@@ -394,8 +394,6 @@ theorem Frame.grow {P : Array Nat} {s t : CircuitBuilder} (h : Frame P s)
     (hp : t.publicWidths = s.publicWidths) : Frame P t :=
   hp.trans h
 
-/-! ## Values as words -/
-
 /-! ## Specifications -/
 
 /-- The circuit builder's states, as specifications see them, with assignments of bits. -/
@@ -406,7 +404,8 @@ def circuitLogic : Logic CircuitBuilder Assignment where
   trans := CircuitBuilder.Grows.trans
   Holds := CircuitBuilder.Holds
 
-/-- A specification of circuit program `prog` (see `Logic.Spec`). -/
+/-- A specification of assembly program `prog`, which replays a log into the circuit builder
+(see `Logic.Spec`). -/
 abbrev AssemblySpec {α : Type} (pre : CircuitBuilder → Prop) (prog : AssemblyM α)
     (R : CircuitBuilder → α → CircuitBuilder → Prop)
     (φ : α → CircuitBuilder → Assignment → Prop) : Prop :=
@@ -759,7 +758,5 @@ theorem call_spec (pre : CircuitBuilder → Prop) (region : Nat) (chip : Chip)
           termsAt_cons, termsAt_nil, bitAt_whole, Nat.zero_testBit, Bool.xor_false]
         have hrw : row < inputs[k].width := by rw [hw k h₁ h₂]; exact hrow
         simp only [hrw, decide_true, Bool.true_and, CircuitBuilder.val, hhome]
-
-/-! ## Calls through a chip's interface -/
 
 end Arithmetization

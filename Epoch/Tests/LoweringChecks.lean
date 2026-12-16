@@ -48,7 +48,7 @@ def constantTyped : TypedChip where
 /-- A chip with a 128-bit input it asserts is zero. -/
 def wideChip : Chip := build do
   let x ← input "x" 128
-  assertZero x
+  assertAndZero x x
 
 /-- Whether the circuit `program` assembles, with public values `publics`, lowers. -/
 def lowers {α : Type} (program : CircuitM α) (publics : α → List Term := fun _ => []) : Bool :=

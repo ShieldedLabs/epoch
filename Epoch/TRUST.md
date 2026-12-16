@@ -161,8 +161,8 @@ Lean, which are checked by compiled code, and which do not exist yet.
   on which the chip's constraints hold and whose inputs equal the values passed, one segment of
   the interface at a time; it reads each segment with `wordsOf_of_inputs`, `wordOf_of_input` or
   `bit_of_input`, its outputs with `wordsOf_outputs`, and applies the chip's theorem. Chip
-  programs are proved the same way in the chip logic (`Program.lean`: `Logic.Spec`, one
-  `ChipSpec.step` per part, then `ChipSpec.done` or `ChipSpec.last`, with `intro_facts`).
+  programs run in the chip builder's state, and are proved in its logic (`Program.lean`:
+  `Logic.Spec`, one `ChipSpec.step` per part, then `ChipSpec.done` or `ChipSpec.last`).
 - **Widths are types.** Chip vectors are `Vec w` and circuit values are `Value w`; programs
   and proofs never state their widths.
 - **A chip is called by its `TypedChip`.** Each chip states its `Interface` in segments of one

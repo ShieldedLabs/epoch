@@ -17,7 +17,7 @@ specifications say nothing about them.
 checks this once on a finished chip (`Chip.WellFormed`), so specifications need no hypotheses
 that the vectors they are given exist.
 
-A chip's proof walks its program with the steps of `Logic` (`Logic.step`, `Logic.done`), with
+A chip's proof walks its program with `ChipSpec.step` and `ChipSpec.done` (or `ChipSpec.last`), with
 `ChipSpec.ofFnM` for a vector of programs and `ChipSpec.foldlM` for a program run over a list.
 -/
 
@@ -387,16 +387,6 @@ theorem and_spec (x y : Vec w) :
     fun h => ⟨by simp [h.1], by simp [h.2]⟩⟩, fun F v hG _ hS i hi => ?_⟩
   obtain ⟨-, ⟨ys, hy⟩, -, -, -⟩ := hG
   exact (hS ⟨x.expr, y.expr, s.numExpressions, w⟩ (by rw [hy]; simp) i hi).symm
-
-theorem run_assertZero (d : Vec w) (s : BuildState) :
-    (assertZero d).run s =
-      ((), { s with
-        expressions := ⟨w, .constant 0⟩ :: ⟨w, .constant (2 ^ w - 1)⟩ :: s.expressions
-        numExpressions := s.numExpressions + 2
-        constraints := ⟨d.expr, s.numExpressions, s.numExpressions + 1, w⟩ ::
-          s.constraints
-        assertions := ⟨d.expr, s.numExpressions, s.numExpressions + 1, w⟩ ::
-          s.assertions }) := rfl
 
 theorem run_output_committed (name : String) (value : Vec w) (s : BuildState) {id : Nat}
     (h : committedId? s value = some id) :

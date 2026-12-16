@@ -109,11 +109,6 @@ def assertAndZero (x y : Vec w) : BuilderM Unit := do
   let c : AndConstraint := ⟨x.expr, y.expr, zero.expr, w⟩
   modify fun s => { s with constraints := c :: s.constraints, assertions := c :: s.assertions }
 
-/-- Assert `value = 0`. -/
-def assertZero (value : Vec w) : BuilderM Unit := do
-  let ones ← constant w (2 ^ w - 1)
-  assertAndZero value ones
-
 /-- The committed vector that `value` reads directly in `s`, if it is one. -/
 def committedId? (s : BuildState) (value : Vec w) : Option Nat :=
   match (s.expressions.reverse[value.expr]?).map (·.op) with

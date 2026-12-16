@@ -8,7 +8,7 @@ What the replay of a log builds, structurally: each call's invocation, in its ch
 its inputs' sources; every invocation some call's, in call order; and every private input living
 in an input of a call that takes it whole. So from an environment a log holds in, the assignment
 that gives each invocation its call's vectors satisfies the assembled circuit
-(`assembled_holds`), and lowering's completeness encodes it as a satisfying witness.
+(`AssemblyFacts.holds`), and lowering's completeness encodes it as a satisfying witness.
 -/
 
 namespace Arithmetization

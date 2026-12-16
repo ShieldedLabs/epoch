@@ -9,7 +9,7 @@ witness source computes (`Chip.Computes`) and its assertions hold.
 Each operation that commits a vector adds the constraints that pin it to its source and no more:
 `and` its product, `wrappingAdd` and `wrappingAddXor` the addition rows, which hold exactly when
 the sum is right (`additionRows_iff`), and `output` the rows equating a stored output with its
-value. The rest are assertions (`assertAndZero`, `assertZero`), which the builder lists.
+value. The rest are assertions (`assertAndZero`), which the builder lists.
 
 `CompleteSpec A prog` says a run of `prog` keeps that equivalence, and when `A`, adds no
 assertions. It is a specification of the program logic, so it composes as chip specifications
@@ -223,9 +223,6 @@ theorem assertAndZero_complete (x y : Vec w) : CompleteSpec False (assertAndZero
       rw [run_assertAndZero] at g ⊢
       exact completeWhen_of_parts hc g hc.1.1 [_] [_] rfl rfl (fun h => h.elim)
         (fun _ _ => True) (fun _ _ => by simp) (fun _ _ _ _ => by simp)
-
-theorem assertZero_complete (value : Vec w) : CompleteSpec False (assertZero value) :=
-  CompleteSpec.bind (constant_complete _ _) fun _ => assertAndZero_complete _ _
 
 /-- `output` adds, for a value that is not a committed vector, a committed copy and the rows
 that make it equal the value: what its source computes. -/

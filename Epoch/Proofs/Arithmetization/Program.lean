@@ -1,9 +1,10 @@
 /-!
 # Specifications of builder programs
 
-The chip builder and the circuit builder are both programs over a state that only grows: each
-operation puts new parts after the ones there are, and keeps those. What a program builds can
-then be read in any state it grows into, and specifications compose.
+Chip programs, and the assembly that replays a circuit's log, run over a builder state that only
+grows: each operation puts new parts after the ones there are, and keeps those. What a program
+builds can then be read in any state it grows into, and specifications compose. (Circuit
+programs themselves write logs, and are specified by `Spec` in `Log.lean`, with no state.)
 
 A `Logic` names a builder's states: which are well formed, how one grows into another, and when a
 finished state holds on an assignment `ε`. `L.Spec pre prog R φ` says: run from a well-formed
@@ -13,7 +14,7 @@ holds on an assignment. `R` carries what depends on the start, such as which inp
 adds; `φ` what the result means.
 
 The steps and the combinators (`mono`, `foldlM` over a list, `ofFnM` over a vector) are proved
-here once, for both builders.
+here once, for both.
 
 A program's proof walks the program: `Spec.intro`, then one `step` for each part with a
 specification, then `done` (or `last`). Each step names its result and end state, and adds its
@@ -161,21 +162,6 @@ theorem ofFnM {n : Nat} {f : Fin n → StateM σ α} (I : Nat → σ → Prop)
     refine Fin.lastCases ?_ (fun j => ?_) i
     · simpa using hlast
     · simpa using hfirst j
-
-/-- Introduce, at the end of a program's proof, the later state, the assignment, the growth and
-holding facts and each step's fact, in program order, with the named ones and the goal
-beta-reduced: a fact arrives as its specification applied to the step's result. -/
-syntax "intro_facts" (ppSpace colGt Lean.binderIdent)* : tactic
-
-macro_rules
-  | `(tactic| intro_facts $xs*) => do
-    let terms ← xs.mapM fun x => match x with
-      | `(Lean.binderIdent| $i:ident) => `($i)
-      | _ => `(_)
-    let names := xs.filterMap fun x => match x with
-      | `(Lean.binderIdent| $i:ident) => some i
-      | _ => none
-    `(tactic| (intro $terms*; dsimp -failIfUnchanged only at $names* ⊢))
 
 end Logic
 
