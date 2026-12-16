@@ -13,12 +13,11 @@ private inputs, which later calls leave alone, and a chip's computed inputs are 
 passes, its inputs being plain (`Chip.InputsPlain`).
 
 That obligation is the chips': a chip with no assertions holds on what it computes from any
-inputs (`TypedChip.Complete`), and a chip with assertions on inputs that meet them
-(`TypedChip.CompleteOn`, from `CompleteSpec.holds_compute_of`), which the statement's relation
-must give. `CallsComplete` states of a program that every chip it calls is complete outright,
-which discharges the obligation in every environment (`callsHoldAll_of_complete`);
-`CallsHoldIn` states it of a program under a condition on the environment, for chips complete
-only on some inputs. Both compose as specifications do, with nothing evaluated.
+inputs (`TypedChip.Complete`). `CallsComplete` states of a program that every chip it calls is
+complete, which discharges the obligation in every environment (`callsHoldAll_of_complete`), and
+composes as specifications do, with nothing evaluated. A chip with assertions holds only on
+inputs that meet them, so a program that calls one discharges the obligation from what the
+statement's relation says of its inputs.
 -/
 
 namespace Arithmetization
@@ -28,11 +27,6 @@ namespace Arithmetization
 /-- Chip `T` holds on what it computes from any inputs: it asserts nothing its sources do not
 compute, as with a chip whose program adds no assertions (`CompleteSpec.holds_compute`). -/
 def TypedChip.Complete (T : TypedChip) : Prop := ∀ inputs, T.chip.Holds (T.chip.compute inputs)
-
-/-- Chip `T` holds on what it computes from inputs that meet `P`: for a chip with assertions,
-`P` says its assertions hold on what it computes (`CompleteSpec.holds_compute_of`). -/
-def TypedChip.CompleteOn (T : TypedChip) (P : (Nat → Bits) → Prop) : Prop :=
-  ∀ inputs, P inputs → T.chip.Holds (T.chip.compute inputs)
 
 mutual
 /-- Every chip entry `e` calls is complete. -/
@@ -132,55 +126,6 @@ theorem privateInputs (n w : Nat) : CallsComplete (privateInputs n w) :=
   ofFnM fun _ => privateInput w
 
 end CallsComplete
-
-/-- In every environment that meets `P`, each chip program `prog` calls, from any counters,
-holds on what it computes from what the call passes: for a program that calls chips complete
-only on some inputs, `P` carries what the statement's relation says of those inputs. -/
-def CallsHoldIn {α : Type} (prog : CircuitM α) (P : Env → Prop) : Prop :=
-  ∀ c env, P env → Entry.CallsHoldAll env (prog c).2.2
-
-namespace CallsHoldIn
-
-variable {P : Env → Prop}
-
-theorem of_complete {α : Type} {prog : CircuitM α} (h : CallsComplete prog) :
-    CallsHoldIn prog P :=
-  fun c env _ => callsHoldAll_of_complete env _ (h c)
-
-theorem pure {α : Type} (a : α) : CallsHoldIn (Pure.pure a : CircuitM α) P :=
-  fun _ _ _ => by simp [Entry.CallsHoldAll]
-
-theorem bind {α β : Type} {m : CircuitM α} {f : α → CircuitM β} (hm : CallsHoldIn m P)
-    (hf : ∀ a, CallsHoldIn (f a) P) : CallsHoldIn (m >>= f) P := fun c env hp => by
-  rw [run_bind, callsHoldAll_append]
-  exact ⟨hm c env hp, hf _ _ env hp⟩
-
-/-- A call of a chip complete on inputs meeting `Q`, whose inputs meet it wherever `P` holds. -/
-theorem callTyped {T : TypedChip} {Q : (Nat → Bits) → Prop} (hT : T.CompleteOn Q)
-    (inputs : Values T.interface.inputs)
-    (h : ∀ env, P env → Q (inputBits env T.interface.inputs inputs)) :
-    CallsHoldIn (callTyped T inputs) P :=
-  fun _ env hp => ⟨hT _ (h env hp), trivial⟩
-
-theorem composite {α : Type} {name : String} {body : CircuitM α} (h : CallsHoldIn body P) :
-    CallsHoldIn (composite name body) P :=
-  fun c env hp => ⟨h c env hp, trivial⟩
-
-theorem foldlM {β γ : Type} {f : β → γ → CircuitM β} (h : ∀ acc x, CallsHoldIn (f acc x) P) :
-    ∀ (xs : List γ) (init : β), CallsHoldIn (xs.foldlM f init) P
-  | [], _ => pure _
-  | x :: xs, init => by
-    rw [List.foldlM_cons]
-    exact bind (h init x) fun acc => foldlM h xs acc
-
-theorem ofFnM {α : Type} : ∀ {n : Nat} {f : Fin n → CircuitM α},
-    (∀ i, CallsHoldIn (f i) P) → CallsHoldIn (Vector.ofFnM f) P
-  | 0, _, _ => by rw [Vector.ofFnM_zero]; exact pure _
-  | n + 1, f, h => by
-    rw [Vector.ofFnM_succ]
-    exact bind (ofFnM fun i => h i.castSucc) fun _ => bind (h (Fin.last n)) fun _ => pure _
-
-end CallsHoldIn
 
 /-! ## The computed environment holds -/
 

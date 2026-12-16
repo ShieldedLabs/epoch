@@ -610,9 +610,8 @@ theorem assemblyFacts_of_lower {α : Type} {program : CircuitM α} {publics : α
 
 /-- **Assembling is complete.** If the circuit a program assembles lowers to `C`, then from
 private inputs `privates` under which each call's chip holds on what it computes from what the
-call passes (`Entry.CallsHoldAll`, which `CallsComplete` gives for any private inputs and
-`CallsHoldIn` under a condition), the witness generation computes satisfies `C` on the public
-input of its public terms' bits. -/
+call passes (`Entry.CallsHoldAll`, which `CallsComplete` gives for any private inputs), the
+witness generation computes satisfies `C` on the public input of its public terms' bits. -/
 theorem assemble_complete {α : Type} (program : CircuitM α) (publics : α → List Term)
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
     (privates : Nat → Bits)

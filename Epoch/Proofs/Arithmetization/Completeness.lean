@@ -19,8 +19,7 @@ assertions) comes from its program's, with nothing evaluated.
 Such an assignment exists for any inputs: a well-formed chip's sources each read only positions
 before their vector (`sourcesReadEarlierFrom`), so computing the positions in order, as witness
 generation does, gives one (`Chip.compute`, `Chip.computes_compute`), and a chip with no
-assertions holds on it (`CompleteSpec.holds_compute`), and a chip with assertions where they
-hold on it (`CompleteSpec.holds_compute_of`). That it is the only satisfying assignment below each
+assertions holds on it (`CompleteSpec.holds_compute`). That it is the only satisfying assignment below each
 vector's width is not proved: the expressions and constraints read only bits below widths
 (`Chip.WidthsFit`, `Chip.holds_congr`), but a witness source's relation reads its operands below
 its own vector's width, and well-formedness does not check that those are no wider.
@@ -194,25 +193,6 @@ theorem and_complete (x y : Vec w) : CompleteSpec A (and x y) :=
     simp only [List.mem_singleton, forall_eq, BuildState.RowHolds, WitnessSource.Holds,
       List.not_mem_nil, false_imp_iff, implies_true, and_true, hat]
     exact ⟨fun h i hi => (h i hi).symm, fun h i hi => (h i hi).symm⟩
-
-theorem run_assertAndZero (x y : Vec w) (s : BuildState) :
-    (assertAndZero x y).run s =
-      ((), { s with
-        expressions := ⟨w, .constant 0⟩ :: s.expressions
-        numExpressions := s.numExpressions + 1
-        constraints := ⟨x.expr, y.expr, s.numExpressions, w⟩ :: s.constraints
-        assertions := ⟨x.expr, y.expr, s.numExpressions, w⟩ :: s.assertions }) := rfl
-
-/-- An assertion adds its rows as an assertion, so it keeps a state complete, with assertions. -/
-theorem assertAndZero_complete (x y : Vec w) : CompleteSpec False (assertAndZero x y) :=
-  CompleteSpec.ofRun
-    (fun s => by
-      rw [run_assertAndZero]
-      exact ⟨⟨[_], rfl⟩, ⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, fun h => ⟨by simp [h.1], h.2⟩⟩)
-    fun s _ hc g => by
-      rw [run_assertAndZero] at g ⊢
-      exact completeWhen_of_parts hc g hc.1.1 [_] [_] rfl rfl (fun h => h.elim)
-        (fun _ _ => True) (fun _ _ => by simp) (fun _ _ _ _ => by simp)
 
 /-- `output` adds, for a value that is not a committed vector, a committed copy and the rows
 that make it equal the value: what its source computes. -/
@@ -655,15 +635,6 @@ theorem Chip.computes_compute (chip : Chip) (hwf : chip.WellFormed = true)
 theorem Chip.compute_input (chip : Chip) (inputs : Nat → Bits) {id : Nat}
     (h : chip.witnessSources.getD id .input = .input) : chip.compute inputs id = inputs id := by
   simp only [Chip.compute, h, WitnessSource.compute]
-
-/-- **A chip holds on what it computes from inputs that meet its assertions**: for a chip whose
-program asserts, the precondition of `TypedChip.CompleteOn`. -/
-theorem CompleteSpec.holds_compute_of {prog : BuilderM Unit} (h : CompleteSpec A prog)
-    (hwf : (build prog).WellFormed = true) (inputs : Nat → Bits)
-    (has : ∀ c ∈ (prog.run {}).2.assertions,
-      (build prog).RowHolds ((build prog).compute inputs) c) :
-    (build prog).Holds ((build prog).compute inputs) :=
-  (h.holds_iff hwf _).mpr ⟨(build prog).computes_compute hwf inputs, has⟩
 
 /-- **A chip with no assertions has a satisfying assignment for any inputs**: the one witness
 generation computes. -/
