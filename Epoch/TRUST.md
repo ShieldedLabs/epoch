@@ -108,9 +108,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## What is trusted
 
-- Lean's kernel, for steps 1 and 2. leanchecker re-checks every module with a fresh kernel; CI
-  runs it on one module at a time, because replaying all modules in parallel crashes
-  leanchecker v4.36.0 here.
+- Lean's kernel, for steps 1 and 2. leanchecker re-checks every module with a fresh kernel, and
+  comparator the top-level theorems with Lean's kernel and the independent kernels bundled with
+  Lean; both run after each merge to main (the workflow's `trust` job). leanchecker runs on one
+  module at a time, because replaying all modules in parallel crashes leanchecker v4.36.0 here.
 - Lean's compiler and runtime, and the check programs, for step 3 (`check-merkle-path`), for the
   hash gadget run as a circuit against BLAKE3's test vectors (`check-hash-gadget`), and for the
   specification's test vectors, which are `#guard`s run by compiled evaluation. Once the chip system is exported
@@ -122,6 +123,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
   with.
 - The CI workflow and the actions it pins: `lean-action` and the `axiom-audit` tool, which
   checks that every theorem uses only the standard axioms.
+- `lake comparator`, which ships with Lean, for the top-level theorems being the statements in
+  `Statements.lean`: it checks that `Epoch.Theorems` proves each with exactly that statement, using
+  only the standard axioms, and replays them through Lean's kernel and the independent checkers
+  bundled with Lean, in a sandbox.
 
 ## What the proofs do not cover yet
 
@@ -221,6 +226,13 @@ Lean, which are checked by compiled code, and which do not exist yet.
   operation states what it needs in its types where it can, and otherwise adds its rule here, with
   its test. And a specification's hypotheses should exclude only what no caller needs: `hash_spec`
   once assumed a non-empty message, which hid that the gadget hashed the empty one wrongly.
+- **A specification's hypotheses are about how a call is built, never about witness values.** Each
+  hypothesis is an obligation every caller meets when it builds the call: a length, a width, how
+  a message is laid out (`hash_spec`'s `length ≤ 1024`, `keyedHash_spec`'s message length). The
+  prover chooses the witness, so a hypothesis on a value it chooses could never be met by the
+  circuit's soundness theorem; one found while proving soundness is a missing constraint, and
+  the fix is the constraint. A gadget's doc comment names any hypothesis that is not plainly of
+  this kind.
 - **Public inputs are decoded generically where they can be.** A circuit whose public values are
   words of one width uses `encodeWords` and `decodeWords`, and `Circuit.encodeWords_decodeWords`
   proves its round trip; the transaction's, of several widths, has its own

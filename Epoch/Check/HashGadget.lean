@@ -25,6 +25,7 @@ namespace Check.HashGadget
 
 open Blake3 Blake3.Vectors
 
+/-- The message lengths checked, in bytes: those around a block's end. -/
 def lengths : List Nat := [0, 1, 63, 64, 65]
 
 /-- Words as constants. -/
@@ -56,4 +57,5 @@ def check : Out Unit := do
 
 end Check.HashGadget
 
+/-- Checks the hash gadget; exits non-zero on any failure. -/
 def main : IO UInt32 := Check.report Check.HashGadget.check

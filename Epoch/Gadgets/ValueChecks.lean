@@ -75,15 +75,24 @@ theorem valueChecksChip_eq : valueChecksChip = build valueChecksProgram := by
 
 /-! ## Interface -/
 
+/-- The committed vector of input `value_old`. -/
 def valueOldId : Nat := valueChecksChip.input "value_old"
+/-- The committed vector of input `value_new`. -/
 def valueNewId : Nat := valueChecksChip.input "value_new"
+/-- The committed vector of input `root_xor_anchor_k`, word `k` of the root XOR the anchor. -/
 def rootXorAnchorId (k : Fin 8) : Nat :=
   valueChecksChip.input ("root_xor_anchor" ++ "_" ++ toString k.val)
+/-- The committed vector of input `enable_spends`. -/
 def enableSpendsId : Nat := valueChecksChip.input "enable_spends"
+/-- The committed vector of input `enable_outputs`. -/
 def enableOutputsId : Nat := valueChecksChip.input "enable_outputs"
+/-- The committed vector of input `balance_low`, the low 64 bits of the balance so far. -/
 def balanceLowId : Nat := valueChecksChip.input "balance_low"
+/-- The committed vector of input `balance_high`, the high 64 bits of the balance so far. -/
 def balanceHighId : Nat := valueChecksChip.input "balance_high"
+/-- The committed vector of output `next_balance_low`, the low 64 bits of the next balance. -/
 def nextBalanceLowId : Nat := valueChecksChip.output "next_balance_low"
+/-- The committed vector of output `next_balance_high`, the high 64 bits of the next balance. -/
 def nextBalanceHighId : Nat := valueChecksChip.output "next_balance_high"
 
 /-- The chip's interface: the two values, the root XOR the anchor, the two flags and the

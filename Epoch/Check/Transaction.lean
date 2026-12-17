@@ -109,6 +109,8 @@ def transaction (N : Nat) (x : PublicInput N) (w : Witness N) : Out Unit := do
 
 end Check
 
+/-- Checks the transaction circuit for the number of Actions its one argument gives, 2, 4, 8 or 16;
+exits non-zero on any failure, and with 2 on bad usage. -/
 def main (args : List String) : IO UInt32 := do
   let usage := "usage: check-transaction <2 | 4 | 8 | 16>"
   let [arg] := args | do IO.eprintln usage; return 2

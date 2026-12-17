@@ -29,7 +29,9 @@ open R1CS
 
 /-- A GF(2)-affine form over an invocation's columns: the XOR of `cols` and `const`. -/
 structure Form where
+  /-- The columns XORed into the form. -/
   cols  : List Nat
+  /-- The constant XORed into the form. -/
   const : Bool
   deriving DecidableEq, Repr
 
@@ -43,8 +45,10 @@ def addColumns : List Nat → List Nat → List Nat
     else if x < y then x :: addColumns xs (y :: ys)
     else y :: addColumns (x :: xs) ys
 
+/-- The form whose value is the XOR of the values of `f` and `g`. -/
 def Form.add (f g : Form) : Form := ⟨addColumns f.cols g.cols, f.const ^^ g.const⟩
 
+/-- The form that is zero on every assignment. -/
 def Form.zero : Form := ⟨[], false⟩
 
 /-- An expression's forms bit by bit, given the first column of each committed vector and the
@@ -118,9 +122,13 @@ def Chip.rowForm (chip : Chip) (table : Array (Array Form)) (placed : List Place
 /-- A port reading bits `low` to `low + length - 1` of committed vector `id` at lanes
 `lane` onward. -/
 structure PortSpec where
+  /-- The committed vector the port reads. -/
   id     : Nat
+  /-- The first bit of the vector the port reads. -/
   low    : Nat
+  /-- The first lane of the port's word that the bits go to. -/
   lane   : Nat
+  /-- The number of bits the port reads. -/
   length : Nat
   deriving DecidableEq, Repr
 
@@ -179,8 +187,11 @@ def portIndex (ports : List PortSpec) (port : PortSpec) : List PortSpec × Nat :
 /-- An I/O check before its references are checked: its ports as (region, invocation, port),
 its public bits as (lane, public word, bit), and its constant. -/
 structure RawCheck where
+  /-- The ports, as (region, invocation, port). -/
   ports       : List (Nat × Nat × Nat)
+  /-- The public bits, as (lane, public word, bit). -/
   publicBits  : List (Nat × Nat × Nat)
+  /-- The constant XORed into the check. -/
   constant    : Nat
 
 /-- The public bits a copy constraint places: bit `sourceLow + t` of the public value at lane
@@ -276,9 +287,13 @@ instance (shape : Shape) (regions : Array R1CS.Region)
 abbrev ChipSystem.ofValid (shape : Shape) (regions : Array R1CS.Region)
     (ioChecks : Array (IOCheck shape.publicWords regions))
     (h : ChipSystem.Valid shape regions ioChecks) : ChipSystem :=
-  { toShape := shape, regions, ioChecks, regionsAligned := h.1, regionsFit := h.2.1,
-    gatesFit := h.2.2.1, wordsDisjoint := h.2.2.2.1, gatesDisjoint := h.2.2.2.2.1,
-    ioChecksFit := h.2.2.2.2.2 }
+  { toShape := shape, regions, ioChecks,
+    regionsAligned := let ⟨aligned, _⟩ := h; aligned,
+    regionsFit := let ⟨_, fit, _⟩ := h; fit,
+    gatesFit := let ⟨_, _, gatesFit, _⟩ := h; gatesFit,
+    wordsDisjoint := let ⟨_, _, _, wordsDisjoint, _⟩ := h; wordsDisjoint,
+    gatesDisjoint := let ⟨_, _, _, _, gatesDisjoint, _⟩ := h; gatesDisjoint,
+    ioChecksFit := let ⟨_, _, _, _, _, ioChecksFit⟩ := h; ioChecksFit }
 
 /-- The chip system of `shape`, `regions` and `ioChecks`, if they meet its conditions. -/
 def checkedSystem (shape : Shape) (regions : Array R1CS.Region)

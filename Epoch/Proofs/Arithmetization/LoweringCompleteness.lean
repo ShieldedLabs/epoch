@@ -171,7 +171,8 @@ theorem encodeWitness_at (S : Circuit) (a : Assignment)
             some (r', (u.val - reg.wordBase) / reg.chip.numWords) else none
         | none => none) = _
       rw [Array.getElem?_eq_getElem (Nat.lt_trans hlt hr)]
-      have hdis := List.pairwise_iff_getElem.mp hv.2.2.2.1 r' r
+      obtain ⟨-, -, -, hwords, -⟩ := id hv
+      have hdis := List.pairwise_iff_getElem.mp hwords r' r
         (by simpa using Nat.lt_trans hlt hr) (by simpa using hr) hlt
       simp only [Array.getElem_toList] at hdis
       unfold DisjointIntervals at hdis

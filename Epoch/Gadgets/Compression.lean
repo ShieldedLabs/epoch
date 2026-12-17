@@ -100,11 +100,18 @@ def outputWords (state : Vector (Vec 32) 16) : BuilderM Unit := do
 
 /-- The inputs of one compression. -/
 structure Inputs where
+  /-- The chaining value, `chaining_value_0` onward. -/
   cv          : Vector (Vec 32) 8
+  /-- The block, `block_0` onward. -/
   block       : Vector (Vec 32) 16
+  /-- `block_length`, the number of bytes of the block in use. -/
   blockLength : Vec 32
+  /-- `flags`, BLAKE3's domain flags. -/
   flags       : Vec 32
+  /-- `swap_wide`: if 1, words 0–7 of the block are swapped with words 8–15. -/
   swapWide    : Vec 1
+  /-- `swap_narrow`: if 1, words 0–3 of the block are swapped with words 4–7, before the wide
+  swap. -/
   swapNarrow  : Vec 1
 
 /-- Declare the inputs, in order. -/

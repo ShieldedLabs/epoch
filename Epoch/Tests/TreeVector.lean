@@ -18,12 +18,15 @@ namespace Transaction.TreeVector
 
 open Blake3
 
+/-- The leaf, `BLAKE3("leaf")`, as its 8 little-endian words. -/
 def leafWords : Vector Word 8 :=
   #v[0x12ea449f, 0xf90ae2f7, 0xfa0ff934, 0xcaa62aaa, 0x3bea8824, 0x5ba238c2, 0x4c68d1d8, 0x83fd35e9]
 
 /-- The position, 0xbadcafe: its bits put the node on both sides. -/
 def position : Nat := 0xbadcafe
 
+/-- The siblings from the leaf up, sibling `l` being `BLAKE3("sibling l")`, each as its 8
+little-endian words. -/
 def siblingWords : Vector (Vector Word 8) 32 := #v[
     #v[0xaf57631c, 0xb2d627ac, 0xf159532e, 0xdf821fab, 0xf3817583, 0x233cab68, 0xd929c3dc, 0xf40b85c1],
     #v[0xa530598f, 0xb9695e2f, 0xad5eff21, 0xba9b8f97, 0xea4faaa4, 0x2641d0f7, 0xb3e77778, 0xe0b2af06],
@@ -58,11 +61,15 @@ def siblingWords : Vector (Vector Word 8) 32 := #v[
     #v[0x580e0b22, 0x6e74bf33, 0xccb1bf11, 0xeb00e673, 0x13bcdb7e, 0x49c3278a, 0xe8eb3024, 0xfdca0487],
     #v[0x3d847629, 0x5de4c7a6, 0xd27c972c, 0x1160de21, 0x6ccd4513, 0xdc3d4dec, 0x5cfc2904, 0xdde1cd80]]
 
+/-- The root the independent implementation computed, as its 8 little-endian words. -/
 def rootWords : Vector Word 8 :=
   #v[0xc3103699, 0xba57456b, 0x3b896403, 0x37809048, 0x7cb5b301, 0xebdbcef0, 0xeb6fc8cf, 0xdda56bf6]
 
+/-- The leaf, as bytes. -/
 def leaf : Digest := digest leafWords
+/-- The siblings from the leaf up, as bytes. -/
 def siblings : List Digest := siblingWords.toList.map digest
+/-- The root, as bytes. -/
 def root : Digest := digest rootWords
 
 #guard merkleRoot leaf position siblings == root

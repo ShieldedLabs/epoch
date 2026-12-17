@@ -69,17 +69,21 @@ variable {chip : Chip} (h : chip.WellFormed = true)
 include h
 
 theorem Chip.WellFormed.readsEarlier : readsEarlierFrom 0 chip.expressions = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.1.1
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨hreads, -⟩, -⟩, -⟩, -⟩, -⟩ := h; exact hreads
 
 theorem Chip.WellFormed.inputsNodup : decide (chip.inputs.map (·.name)).Nodup = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.1.2
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨-, hinputs⟩, -⟩, -⟩, -⟩, -⟩ := h; exact hinputs
 
 theorem Chip.WellFormed.outputsNodup : decide (chip.outputs.map (·.name)).Nodup = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.2
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨-, houtputs⟩, -⟩, -⟩, -⟩ := h; exact houtputs
 
 theorem Chip.WellFormed.sourcesReadEarlier :
     sourcesReadEarlierFrom chip.witnessSources 0 chip.expressions = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.2
+  simp only [Chip.WellFormed, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨-, hsources⟩, -⟩, -⟩ := h; exact hsources
 
 theorem Chip.WellFormed.widthsFit : chip.WidthsFit = true := by
   simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.2
@@ -114,10 +118,15 @@ theorem readsEarlier_of_wellFormed (s : BuildState) (h : s.finish.WellFormed = t
 /-- `t` keeps every expression, constraint and named vector of `s`, with new ones in front, and
 keeps the counters right. -/
 structure Grows (s t : BuildState) : Prop where
+  /-- `t`'s expressions are `s`'s with new ones in front. -/
   expressions : ∃ xs, t.expressions = xs ++ s.expressions
+  /-- `t`'s constraints are `s`'s with new ones in front. -/
   constraints : ∃ ys, t.constraints = ys ++ s.constraints
+  /-- `t`'s inputs are `s`'s with new ones in front. -/
   inputs      : ∃ zs, t.inputs = zs ++ s.inputs
+  /-- `t`'s outputs are `s`'s with new ones in front. -/
   outputs     : ∃ zs, t.outputs = zs ++ s.outputs
+  /-- If `s`'s counters are right, so are `t`'s. -/
   wf          : s.WF → t.WF
 
 theorem Grows.refl (s : BuildState) : Grows s s :=

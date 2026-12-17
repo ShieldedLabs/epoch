@@ -34,13 +34,21 @@ open Arithmetization Gadgets.Blake3 Gadgets.Transaction Gadgets.ValueChecks
 little-endian words, the diversifier as 3, a 64-bit value as one, and each layer of the Merkle
 path as its sibling's words and the position's bit. -/
 structure ActionInputs where
+  /-- `d`, the diversifier of the spent note's address, as 3 words, the last holding 3 bytes. -/
   diversifier : Vector (Value 32) 3
+  /-- `v^old`, the spent note's value. -/
   valueOld    : Value 64
+  /-- `ρ^old`, the spent note's `ρ`. -/
   rhoOld      : Vector (Value 32) 8
+  /-- `rcm^old`, the spent note's commitment trapdoor. -/
   rcmOld      : Vector (Value 32) 8
+  /-- The spent note's Merkle path from the leaf up: each layer's sibling and the position's bit. -/
   path        : Vector (Vector (Value 32) 8 × Value 1) 32
+  /-- `apk^new`, the new note's paying key. -/
   apkNew      : Vector (Value 32) 8
+  /-- `v^new`, the new note's value. -/
   valueNew    : Value 64
+  /-- `rcm^new`, the new note's commitment trapdoor. -/
   rcmNew      : Vector (Value 32) 8
 
 /-- The private inputs of one Action, in order. -/
@@ -58,9 +66,13 @@ def actionInputs : CircuitM ActionInputs := do
 /-- What one Action holds: its private inputs, the root above its spent note, and its nullifier
 and new commitment, which the circuit makes public. -/
 structure ActionHandles where
+  /-- The Action's private inputs. -/
   inputs        : ActionInputs
+  /-- The Merkle root above the spent note's commitment. -/
   root          : Vector (Value 32) 8
+  /-- `nf`, the Action's nullifier. -/
   nullifier     : Vector (Value 32) 8
+  /-- `cm^new`, the new note's commitment. -/
   newCommitment : Vector (Value 32) 8
 
 /-- One Action, a composite chip, with the transaction's `ivk` and `nk`: its private inputs,
@@ -78,10 +90,15 @@ def action (ivk nk : Vector (Value 32) 8) : CircuitM ActionHandles :=
 
 /-- The public inputs, in the order of the specification's public input encoding. -/
 structure PublicHandles where
+  /-- `sighash`, public values 0 to 7. -/
   sighash       : Vector (Value 32) 8
+  /-- `anchor`, public values 8 to 15. -/
   anchor        : Vector (Value 32) 8
+  /-- `vbal`, public value 16. -/
   valueBalance  : Value 64
+  /-- `enS`, public value 17. -/
   enableSpends  : Value 1
+  /-- `enO`, public value 18. -/
   enableOutputs : Value 1
 
 /-- The public inputs, as public values 0 to 18: `sighash` and `anchor` as 8 words each, `vbal`
@@ -95,8 +112,11 @@ def publicInputs : PublicHandles where
 
 /-- What the program returns: `ak` and `nk`, and each Action's handles. -/
 structure Handles (N : Nat) where
+  /-- `ak`, the key that owns every spent note. -/
   ak      : Vector (Value 32) 8
+  /-- `nk`, the nullifier deriving key of every spent note. -/
   nk      : Vector (Value 32) 8
+  /-- Each Action's handles. -/
   actions : Vector ActionHandles N
 
 /-- `ak` and `nk`, private, and `ivk = H_ivk(ak ‖ nk)`. -/

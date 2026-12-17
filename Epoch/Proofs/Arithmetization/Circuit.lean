@@ -394,13 +394,20 @@ def CircuitBuilder.Holds (F : CircuitBuilder) (e : Assignment) : Prop :=
 /-- `t` extends `s`: it keeps each region's chip, invocations and input sources, each public
 output, each private input's home, the call order and each assertion, adding only after them. -/
 structure CircuitBuilder.Grows (s t : CircuitBuilder) : Prop where
+  /-- `t` has every region of `s`. -/
   regions : s.regions.size ≤ t.regions.size
+  /-- Each region of `s` keeps its chip in `t`, and at least its invocations, and its input sources
+  as a prefix. -/
   region : ∀ r < s.regions.size, (t.regions[r]!).chip = (s.regions[r]!).chip ∧
     (s.regions[r]!).invocations ≤ (t.regions[r]!).invocations ∧
     (s.regions[r]!).inputSources.toList <+: (t.regions[r]!).inputSources.toList
+  /-- `s`'s public outputs are a prefix of `t`'s. -/
   publicOutputs : s.publicOutputs.toList <+: t.publicOutputs.toList
+  /-- Every private input that lives somewhere in `s` lives there in `t`. -/
   homes : ∀ id home, s.home? id = some home → t.home? id = some home
+  /-- `s`'s call order is a prefix of `t`'s. -/
   invocationOrder : s.invocationOrder.toList <+: t.invocationOrder.toList
+  /-- `s`'s assertions are a prefix of `t`'s. -/
   assertions : s.assertions.toList <+: t.assertions.toList
 
 theorem CircuitBuilder.Grows.refl (s : CircuitBuilder) : s.Grows s :=

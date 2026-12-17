@@ -27,10 +27,15 @@ namespace Arithmetization
 
 /-- A builder's states, as specifications see them. -/
 structure Logic (σ ε : Type) where
+  /-- The states a program may start a step from. -/
   WF    : σ → Prop
+  /-- `Grows s t`: state `t` keeps everything of `s`, adding only after it. -/
   Grows : σ → σ → Prop
+  /-- Every state grows into itself. -/
   refl  : ∀ s, Grows s s
+  /-- Growth composes. -/
   trans : ∀ {s t u}, Grows s t → Grows t u → Grows s u
+  /-- `Holds F e`: the finished state `F` holds on assignment `e`. -/
   Holds : σ → ε → Prop
 
 namespace Logic

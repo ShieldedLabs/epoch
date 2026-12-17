@@ -35,8 +35,11 @@ circuit makes public. -/
 
 /-- What the program returns: the leaf, each layer's sibling and position bit, and the root. -/
 structure Handles (n : Nat) where
+  /-- The leaf's words. -/
   leaf : Vector (Value 32) 8
+  /-- Each layer's sibling and position bit, from the leaf up. -/
   path : Vector (Vector (Value 32) 8 × Value 1) n
+  /-- The root's words, which the circuit makes public. -/
   root : Vector (Value 32) 8
 
 /-- The circuit program at depth `n`. -/
@@ -64,8 +67,12 @@ open Transaction in
 /-- A private witness of the statement at depth `n`: the leaf, the position bits from the leaf
 up, and the siblings from the leaf up. -/
 structure PathWitness (n : Nat) where
+  /-- The leaf. -/
   leaf : Digest
+  /-- The position's bits, from the leaf up: bit `l` is set when the node at layer `l` is a right
+  child. -/
   bits : Vector Bool n
+  /-- The siblings, from the leaf up. -/
   sib  : Vector Digest n
 
 /-- The number whose bits, least significant first, are `bits`. -/

@@ -60,6 +60,8 @@ def merklePath (n : Nat) : Out Unit := do
 
 end Check
 
+/-- Checks the Merkle path circuit at the depth its one argument gives, up to 32; exits non-zero on
+any failure, and with 2 on bad usage. -/
 def main (args : List String) : IO UInt32 := do
   let usage := "usage: check-merkle-path <depth>"
   let [depthArg] := args | do IO.eprintln usage; return 2

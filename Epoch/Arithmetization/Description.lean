@@ -35,23 +35,33 @@ namespace Arithmetization
 /-- What a definition reads: invocation `invocation` of `region` among those its run makes,
 counting from the run's first; argument `index` of its run; or the constant `value`. -/
 inductive Reference where
+  /-- Committed vector `committed` of invocation `invocation` of `region`, counting from the run's
+  first invocation of `region`. -/
   | own (region invocation committed : Nat)
+  /-- Argument `index` of the run. -/
   | argument (index : Nat)
+  /-- The constant `value`. -/
   | constant (value : Nat)
   deriving DecidableEq, Repr
 
 /-- A value from outside a run, which an argument of the run stands for. -/
 inductive Argument where
+  /-- A committed vector of an invocation outside the run. -/
   | vector (v : InvocationVector)
+  /-- Public value `id`. -/
   | publicValue (id : Nat)
+  /-- The constant `value`. -/
   | constant (value : Nat)
   deriving DecidableEq, Repr
 
 /-- A copy constraint of a definition: its committed placements read references, its public
 placements read arguments by index, and its constant is a reference. -/
 structure DefinitionConstraint where
+  /-- The placements of committed vectors, each read through a reference. -/
   committed : List (Placement Reference)
+  /-- The placements of public values, each read through the run's argument at that index. -/
   publics   : List (Placement Nat)
+  /-- The constant the placements XOR to, a constant written in place or an argument. -/
   constant  : Reference
   deriving DecidableEq, Repr
 
@@ -59,33 +69,47 @@ structure DefinitionConstraint where
 starts, relative to where the caller's starts; and the callee's arguments, in the caller's
 terms. -/
 structure DefinitionCall where
+  /-- The index of the definition called. -/
   definition : Nat
+  /-- For each region, how many of its invocations the caller's run makes before the callee's
+  starts. -/
   offsets    : Array Nat
+  /-- The callee's arguments, in the caller's terms. -/
   arguments  : Array Reference
   deriving DecidableEq, Repr
 
 /-- One step of a run's copy constraints: those of one chip invocation or assertion of the run's
 own, or those of definition call `index` of the run. -/
 inductive Step where
+  /-- Copy constraints of the run's own: those of one chip invocation or one assertion. -/
   | own (constraints : List DefinitionConstraint)
+  /-- The copy constraints of the run of definition call `index`. -/
   | definitionCall (index : Nat)
   deriving DecidableEq, Repr
 
 /-- A composite chip's copy constraints: the calls its body makes of other composites'
 definitions, then the steps of its chip calls in call order and of its assertions in order. -/
 structure Definition where
+  /-- The name of the composite chip. -/
   name           : String
+  /-- The calls the composite's body makes of other composites' definitions. -/
   calls          : Array DefinitionCall
+  /-- The steps of the run's chip calls, in call order. -/
   chipCallSteps  : List Step
+  /-- The steps of the run's assertions, in order. -/
   assertionSteps : List Step
   deriving DecidableEq, Repr, Inhabited
 
 /-- A circuit's copy constraints: its composites' definitions, the root's definition, the root's
 arguments, and the copy constraints of its public outputs. -/
 structure Description where
+  /-- The definitions of the circuit's composites, which calls index. -/
   definitions   : Array Definition
+  /-- The index of the root's definition. -/
   root          : Nat
+  /-- The root's arguments: the public values and constants it reads. -/
   rootArguments : Array Argument
+  /-- The copy constraints that make values public, as they are. -/
   publicOutputs : List CopyConstraint
   deriving Repr
 
@@ -149,8 +173,11 @@ with calls placed as the replay placed them. -/
 
 /-- How far a circuit has been built: its calls, its assertions and each region's invocations. -/
 structure Extent where
+  /-- The number of chip calls made. -/
   calls             : Nat
+  /-- The number of values asserted to be zero. -/
   assertions        : Nat
+  /-- The number of invocations of each region made. -/
   regionInvocations : Array Nat
   deriving DecidableEq, Repr, Inhabited
 
@@ -159,16 +186,22 @@ def Extent.invocations (e : Extent) (region : Nat) : Nat := e.regionInvocations.
 
 /-- One run of a composite chip: its name, and the circuit's extent before and after it. -/
 structure Scope where
+  /-- The composite chip's name. -/
   name   : String
+  /-- The circuit's extent before the run. -/
   before : Extent
+  /-- The circuit's extent after the run. -/
   after  : Extent
   deriving DecidableEq, Repr, Inhabited
 
 /-- The runs read so far, in the order they end, with each one's direct callees by index; and how
 far the circuit has been built. -/
 structure Runs where
+  /-- The runs read so far, in the order they end. -/
   scopes  : Array Scope := #[]
+  /-- Each run's direct callees, by index into `scopes`. -/
   callees : Array (List Nat) := #[]
+  /-- How far the circuit has been built. -/
   extent  : Extent
 
 mutual
@@ -247,8 +280,11 @@ def abstractConstraint (scope : Scope) (c : CopyConstraint) :
 
 /-- A run already described: its scope, its definition and its arguments. -/
 structure DescribedRun where
+  /-- The run's scope. -/
   scope      : Scope
+  /-- The index of the run's definition. -/
   definition : Nat
+  /-- The run's arguments, which the definition's argument references read. -/
   arguments  : Array Argument
 
 /-- The steps of run `scope`, one per call it makes, or one per assertion, as `count` counts them

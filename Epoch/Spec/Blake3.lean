@@ -11,7 +11,9 @@ nodes in a binary tree. Words are 32 bits, and bytes map to words little-endian.
 
 namespace Blake3
 
+/-- A 32-bit word, the unit BLAKE3 computes on. -/
 abbrev Word := BitVec 32
+/-- A byte. -/
 abbrev Byte := BitVec 8
 
 /-- The initialization vector, which is also the chaining value of the `hash` mode. -/
@@ -34,6 +36,7 @@ def KEYED_HASH : Word := 0x10#32
 def MSG_PERMUTATION : Vector (Fin 16) 16 :=
   #v[2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
 
+/-- The 16-word state of a compression. -/
 abbrev State := Vector Word 16
 
 /-- The quarter-round `G` on state words `a`, `b`, `c` and `d` with message words `mx` and `my`. -/

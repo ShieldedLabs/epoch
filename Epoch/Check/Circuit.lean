@@ -14,8 +14,10 @@ open Arithmetization R1CS
 
 namespace Check
 
+/-- A check: it stops with an error, or collects failures and goes on. -/
 abbrev Out := ExceptT String (StateM (Array String))
 
+/-- Records the failure `msg` and goes on checking. -/
 def fail (msg : String) : Out Unit := modify (·.push msg)
 
 /-- The public input of `C` holding the words `words`; any later words are zero. -/
