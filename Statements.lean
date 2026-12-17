@@ -8,10 +8,9 @@ import Epoch.Spec.Transaction.Statement
 Each theorem here is stated with `sorry`. `lake comparator` (see `comparator.json`) checks that
 `Epoch.Theorems` proves each with exactly this statement, using only the standard axioms, and
 that the kernel accepts it. So no change to a proof can weaken one of them. A change to a
-definition one of them reads can: `Epoch/Spec`, what a reduction's soundness and completeness and
-a system's satisfaction mean (`Epoch/R1CS.lean`), and each circuit's definition, relation and
-encodings, down through assembly and lowering (`Epoch/Arithmetization`). Review changes to those,
-and to this file, as changes to what is proved.
+definition one of them reads can: everything outside `Epoch/Proofs` that this file imports
+(`Epoch/PRINCIPLES.md`, S6). Review changes to those, and to this file, as changes to what is
+proved; CI lists them on each PR.
 
 This module is not part of the `Epoch` library: it is built only by `lake comparator`.
 -/

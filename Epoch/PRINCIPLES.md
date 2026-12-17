@@ -31,8 +31,9 @@ instructions](https://zkevm.ethereum.foundation/blog/sp1-fv).
 **S2. A specification's hypotheses are about how a call is built, never about witness values.**
 The prover chooses the witness, so no hypothesis on a value it chooses reaches the circuit's
 soundness theorem; one found while proving soundness is a missing constraint (`TRUST.md`,
-conventions). *Review.* A shipped SP1 bug sat behind exactly such a hypothesis, which excluded the
-inputs that triggered it.
+conventions). *Review.* The converse hides completeness bugs: a shipped SP1 bug sat behind a
+hypothesis of its theorem that excluded exactly the inputs that triggered it
+([EF](https://zkevm.ethereum.foundation/blog/sp1-fv)).
 
 **S3. Top-level hypotheses mention only public inputs and parameters.** *Review:* every change to
 `Statements.lean`, which comparator keeps the proved theorems equal to (S6).
@@ -51,17 +52,22 @@ states each top-level theorem; `lake comparator` (`comparator.json`) checks that
 proves each with exactly that statement, using only the standard axioms, and that Lean's kernel and
 the independent checkers bundled with Lean accept it. So no change to a proof can weaken a
 top-level theorem. A change to a definition a statement reads can, and comparator cannot see it:
-`Epoch/Spec`; `Epoch/R1CS.lean`, which says what soundness, completeness and satisfaction mean;
-and each circuit's definition, relation and encodings, down through assembly and lowering
-(`Epoch/Arithmetization`). Changes there, and to `Statements.lean`, are reviewed as changes to
-what is proved. *CI:* comparator on every PR; after a merge, again with the independent checkers
-(`trust`). *Review:* those definitions.
+everything outside `Epoch/Proofs` that `Statements.lean` imports: `Epoch/Spec`; `Epoch/R1CS.lean`,
+which says what soundness, completeness and satisfaction mean; and each circuit's definition,
+relation and encodings, with the gadgets, assembly and lowering they are built from
+(`Epoch/Examples`, `Epoch/Circuits`, `Epoch/Gadgets`, `Epoch/Arithmetization`). Changes there, and to `Statements.lean`, are reviewed as changes to what is
+proved; CI lists them on each PR. In particular, each theorem assumes its circuit lowers
+(`(circuit n).lower = some C`), and a change that stops it lowering makes the theorem vacuous at
+that size: only the check programs, at the sizes they run, show that it lowers. *CI:* comparator,
+and the list of statement files a PR changes, on every PR; after a merge, comparator again with the
+independent checkers (`trust`). *Review:* those definitions.
 
 ## Completeness
 
 **C1. Every circuit has a completeness theorem.** An honest prover always has a satisfying witness.
 A gap here is a wallet that cannot spend. The one SP1 bug that shipped past its Lean proofs was a
-completeness bug, and most circuit-verification projects prove soundness only. *Review.*
+completeness bug, and most circuit-verification projects prove soundness only. *Review.* Not yet
+met by the transaction circuit, whose completeness is not proved (`TRUST.md`).
 
 **C2. Completeness proves that a witness exists, by computing it.** It does not say "any
 assignment the witness generators produce satisfies the constraints", which holds vacuously if they
@@ -120,8 +126,8 @@ need ([#235](https://github.com/zcash/ironwood/issues/235)). *Review.*
 projections.
 
 **M3. Every definition, structure field and constructor has a doc comment that says what it
-means.** Theorems state what they mean in their doc comment too. *CI:* `linter.missingDocs`
-(definitions, fields, constructors). *Review:* theorems.
+means.** New theorems state what they mean in their doc comment too; many existing ones do not
+yet. *CI:* `linter.missingDocs` (definitions, fields, constructors). *Review:* theorems.
 
 **M4. A parent's proof uses its children's specifications, never their bodies.** `composite_spec`
 and `@[irreducible]` handles. Making a composite opaque "immensely reduced proof churn" in

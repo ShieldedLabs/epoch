@@ -12,7 +12,8 @@ on:
 permissions:
   contents: read
 
-# A new push to a pull request cancels its older runs. Runs on main always finish.
+# A new push to a pull request cancels its older runs. A run on main is never cancelled once it
+# starts, though one still waiting is replaced by a newer one, which checks a later commit.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -22,9 +23,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # actions/checkout v7.0.1
+      # Depth 2: on a PR, the checked-out merge commit and its first parent, the base branch, so
+      # the statement files a PR changes can be listed.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       # leanprover/lean-action v1.7.1: installs the toolchain named in
       # lean-toolchain, restores the build cache and runs `lake build`.
@@ -32,8 +36,8 @@ jobs:
         with:
           build-args: --wfail
 
-      # `Statements.lean`, the statements `lake comparator` checks (see "Check the top-level statements"), is
-      # the one Lean file outside the library.
+      # `Statements.lean`, the statements `lake comparator` checks, is the one Lean file outside
+      # the library.
       - name: Check all modules are in the Epoch library
         run: |
           stray=$(git ls-files -- '*.lean' ':!Epoch/**' ':!Statements.lean')
@@ -46,18 +50,19 @@ jobs:
       # programs compute (the check programs run compiled), nor an `axiom` a module declares but no
       # theorem uses yet. None of these is used; this keeps it so. Raising `maxHeartbeats` hides a
       # proof that grows with a circuit, which the time budget below is meant to catch; turning
-      # off the missing-docs linter, an undocumented definition. Declarations are matched by
-      # their syntax at the start of a line, and lines that start with `--` are skipped, so prose
-      # in doc comments does not match. POSIX classes, since `\s` and `\b` mean other things in
-      # macOS's `git grep`.
+      # off a linter, an undocumented definition. Declarations are matched by their syntax at the
+      # start of a line, after any attributes and modifiers, and line comments are skipped; a doc
+      # comment that names one of these words (say `sorry`) fails, so reword it. A declaration
+      # split before its name is missed; the axiom audit and comparator still catch any axiom a
+      # theorem uses. POSIX classes, since `\s` and `\b` mean other things in macOS's `git grep`.
       - name: Check for forbidden constructs
         run: |
-          mods='([[:alpha:]]+[[:space:]]+)*'
+          mods='(@\[[^]]*\][[:space:]]*)*([[:alpha:]]+[[:space:]]+)*'
           pattern="(@|attribute[[:space:]]*)\\[[^]]*(csimp|implemented_by|extern)"
-          pattern+="|^[[:space:]]*${mods}(unsafe|partial)[[:space:]]+(def|instance|abbrev)[[:space:]]"
+          pattern+="|^[[:space:]]*${mods}(unsafe|partial)[[:space:]]+(def|instance|abbrev|inductive|structure)[[:space:]]"
           pattern+="|^[[:space:]]*${mods}(opaque|axiom)[[:space:]]+[^[:space:]:]+[[:space:]]*(:|\\(|\\{|\\[)"
           pattern+="|native_decide|bv_decide|maxHeartbeats|maxRecDepth|skipKernelTC"
-          pattern+="|linter\\.missingDocs[[:space:]]+false"
+          pattern+="|linter\\.(missingDocs|all)[[:space:]]+false"
           pattern+="|(^|[^[:alnum:]_])(sorry|admit)([^[:alnum:]_]|$)"
           if git grep -nE "$pattern" -- 'Epoch/*.lean' | grep -vE ':[0-9]+:[[:space:]]*--'; then
             echo "::error::forbidden construct (see the list in this step)"
@@ -112,6 +117,36 @@ jobs:
       # `Statements.lean` changes with it. `trust` runs it again with independent checkers.
       - name: Check the top-level statements
         run: lake comparator
+
+      # Lists the files this PR changes that define what is proved: `Statements.lean`,
+      # `comparator.json`, and every module outside `Epoch/Proofs` that `Statements.lean` imports,
+      # directly or not (`PRINCIPLES.md`, S6). Comparator cannot see a change to these, so review
+      # each as a change to what is proved. It reports, and never fails.
+      - name: List the statement files this PR changes
+        if: github.event_name == 'pull_request'
+        run: |
+          seen=" "; todo="Statements"
+          while [ -n "$todo" ]; do
+            set -- $todo; m=$1; shift; todo="$*"
+            case "$seen" in *" $m "*) continue ;; esac
+            seen="$seen$m "
+            todo="$todo $(sed -n 's/^import \(Epoch\.[A-Za-z0-9_.]*\).*/\1/p' "$(echo "$m" | tr . /).lean")"
+          done
+          files="comparator.json"
+          for m in $seen; do
+            case "$m" in Epoch.Proofs.*) ;; *) files="$files $(echo "$m" | tr . /).lean" ;; esac
+          done
+          changed=$(git diff --name-only HEAD^1 HEAD -- $files)
+          if [ -n "$changed" ]; then
+            {
+              echo "### Statement files this PR changes"
+              echo "Comparator cannot see these changes; review each as a change to what is proved."
+              echo "$changed" | sed 's/^/- `/; s/$/`/'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "$changed" | while read -r f; do
+              echo "::notice file=$f::changes what the top-level theorems state"
+            done
+          fi
 
       # Elaborates each module again, timed, and fails if one takes over 45 s, about four times
       # the slowest today: no proof should grow with the size of a circuit, and a proof that
