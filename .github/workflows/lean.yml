@@ -1,9 +1,13 @@
 name: Lean
 
+# Checks affordable on every PR run in `check`, on PRs and on main. Slower checks that re-check
+# what `check` already checked, more independently, run in `trust`: after a merge to main, or by
+# hand from the Actions tab.
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,7 +32,7 @@ jobs:
         with:
           build-args: --wfail
 
-      # `Statements.lean`, the statements `lake comparator` checks (see the statements job), is
+      # `Statements.lean`, the statements `lake comparator` checks (see "Check the top-level statements"), is
       # the one Lean file outside the library.
       - name: Check all modules are in the Epoch library
         run: |
@@ -94,6 +98,21 @@ jobs:
             audit "$module"
           done
 
+      # comparator sandboxes the build with bubblewrap, which needs unprivileged user namespaces;
+      # Ubuntu's AppArmor restricts them by default.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # Checks that `Epoch.Theorems` proves each theorem `Statements.lean` states, with exactly
+      # that statement and only the standard axioms (`comparator.json`), and that Lean's kernel
+      # accepts it, in a sandbox. So a change to a proof cannot weaken a top-level theorem unless
+      # `Statements.lean` changes with it. `trust` runs it again with independent checkers.
+      - name: Check the top-level statements
+        run: lake comparator
+
       # Elaborates each module again, timed, and fails if one takes over 45 s, about four times
       # the slowest today: no proof should grow with the size of a circuit, and a proof that
       # evaluates one (an `rfl`, `decide` or `show` against a chip or a circuit) shows up here.
@@ -114,16 +133,6 @@ jobs:
             fi
           done
           exit $over
-
-      # Re-checks every module's compiled output with a fresh kernel, catching
-      # declarations that skipped kernel checking during the build. One module at a time:
-      # replaying them in parallel crashes leanchecker v4.36.0 here, and uses about 4 GB.
-      # It takes seconds today; move it to a weekly scheduled job once it slows PRs.
-      - name: Re-check with leanchecker
-        run: |
-          for module in $(git ls-files -- 'Epoch/*.lean' 'Epoch.lean' | sed 's|\.lean$||; s|/|.|g'); do
-            lake env leanchecker "$module"
-          done
 
       # The soundness theorem is about every chip system the Merkle path circuit lowers to.
       # This lowers it, and checks that the reduction's witness satisfies the system on the
@@ -151,12 +160,9 @@ jobs:
             lake exe check-transaction "$actions"
           done
 
-  # Checks that `Epoch.Theorems` proves each theorem `Statements.lean` states, with exactly that
-  # statement and only the standard axioms (`comparator.json`), and that Lean's kernel and the
-  # independent checkers bundled with Lean (`--paranoid`) accept it, in a sandbox. So a change
-  # that weakens a top-level theorem fails here unless `Statements.lean` changes with it.
-  # A separate job, since the extra checkers take about ten minutes.
-  statements:
+  # Re-checks, more independently, what `check` checked: after a merge to main, or by hand.
+  trust:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       # actions/checkout v7.0.1
@@ -169,13 +175,24 @@ jobs:
         with:
           build-args: --wfail
 
-      # comparator sandboxes the build with bubblewrap, which needs unprivileged user namespaces;
-      # Ubuntu's AppArmor restricts them by default.
+      # See `check`.
       - name: Install bubblewrap
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      - name: Check the top-level statements
+      # `check`'s comparator run, with the independent kernels bundled with Lean (lean4lean,
+      # nanoda and others) as well as Lean's own. About six minutes.
+      - name: Check the top-level statements with independent kernels
         run: lake comparator --paranoid
+
+      # Re-checks every module's compiled output with a fresh kernel, catching
+      # declarations that skipped kernel checking during the build. One module at a time:
+      # replaying them in parallel crashes leanchecker v4.36.0 here, and uses about 4 GB.
+      # It covers every module, where comparator covers the top-level theorems and what they use.
+      - name: Re-check with leanchecker
+        run: |
+          for module in $(git ls-files -- 'Epoch/*.lean' 'Epoch.lean' | sed 's|\.lean$||; s|/|.|g'); do
+            lake env leanchecker "$module"
+          done

@@ -108,9 +108,10 @@ Lean, which are checked by compiled code, and which do not exist yet.
 
 ## What is trusted
 
-- Lean's kernel, for steps 1 and 2. leanchecker re-checks every module with a fresh kernel; CI
-  runs it on one module at a time, because replaying all modules in parallel crashes
-  leanchecker v4.36.0 here.
+- Lean's kernel, for steps 1 and 2. leanchecker re-checks every module with a fresh kernel, and
+  comparator the top-level theorems with Lean's kernel and the independent kernels bundled with
+  Lean; both run after each merge to main (the workflow's `trust` job). leanchecker runs on one
+  module at a time, because replaying all modules in parallel crashes leanchecker v4.36.0 here.
 - Lean's compiler and runtime, and the check programs, for step 3 (`check-merkle-path`), for the
   hash gadget run as a circuit against BLAKE3's test vectors (`check-hash-gadget`), and for the
   specification's test vectors, which are `#guard`s run by compiled evaluation. Once the chip system is exported

@@ -26,5 +26,7 @@ CI (`.github/workflows/lean.yml`) runs, among others:
 - `lake build --wfail`;
 - `lake exe check-merkle-path` at depths 32, 5 and 1, `lake exe check-hash-gadget`, and
   `lake exe check-transaction` with 2 and 16 Actions;
-- `lake comparator --paranoid`, which needs `bwrap` (Linux). Without it, `lake comparator
+- `lake comparator`, which needs `bwrap` (Linux). Without it, `lake comparator
   --inadvisably-no-sandbox` gives the same verdict, untrusted.
+
+After a merge to main, the `trust` job also runs `lake comparator --paranoid` and leanchecker.

@@ -8,7 +8,8 @@ one thing no check can judge.
 
 Each rule is checked in one of two places:
 
-- **CI**: a step in `.github/workflows/lean.yml`, named in the rule.
+- **CI**: a step in `.github/workflows/lean.yml`, named in the rule. Checks affordable on every PR
+  run in its `check` job; slower re-checks run in its `trust` job, after a merge to main.
 - **Review**: a reviewer checks it on each PR. A rule checked in review should move to CI as soon
   as a mechanical check for it exists.
 
@@ -34,7 +35,7 @@ conventions). *Review.* A shipped SP1 bug sat behind exactly such a hypothesis, 
 inputs that triggered it.
 
 **S3. Top-level hypotheses mention only public inputs and parameters.** *Review:* every change to
-`Statements.lean`, which the statements job keeps the proved theorems equal to (S6).
+`Statements.lean`, which comparator keeps the proved theorems equal to (S6).
 
 **S4. Where an operation is undefined, the specification says so.** An incomplete addition of
 equal points, or a hash input outside its domain, is either impossible to witness or covered by the
@@ -53,7 +54,8 @@ top-level theorem. A change to a definition a statement reads can, and comparato
 `Epoch/Spec`; `Epoch/R1CS.lean`, which says what soundness, completeness and satisfaction mean;
 and each circuit's definition, relation and encodings, down through assembly and lowering
 (`Epoch/Arithmetization`). Changes there, and to `Statements.lean`, are reviewed as changes to
-what is proved. *CI:* the statements job. *Review:* those definitions.
+what is proved. *CI:* comparator on every PR; after a merge, again with the independent checkers
+(`trust`). *Review:* those definitions.
 
 ## Completeness
 
@@ -70,8 +72,8 @@ generation is a function (`assembledWitness`), and completeness is proved of it,
 ## The trusted base
 
 **T1. Only Lean's kernel is trusted for proofs.** No `native_decide`, `bv_decide`, `sorry` or
-declared axiom. *CI:* the axiom audit, the leanchecker re-check, the statements job, and the check
-for forbidden constructs.
+declared axiom. *CI:* the axiom audit, comparator and the check
+for forbidden constructs; after a merge, leanchecker and comparator's independent kernels.
 
 **T2. Nothing changes what compiled code computes.** `@[csimp]`, `@[implemented_by]`, `@[extern]`,
 `unsafe`, `partial` and `opaque` declarations are not used. The axiom audit cannot see them, and the
