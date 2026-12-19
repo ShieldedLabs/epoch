@@ -1,0 +1,15 @@
+zcash/orchard c7d0bf3c6ca88fd1e1c82b2c8fa4043c13389bcc:
+  src/constants/sinsemilla.rs, and {spend_auth_g,nullifier_k,commit_ivk_r,note_commit_r}.rs
+  of src/constants/fixed_bases
+zcash/sinsemilla 206f7a960c55222a138a85447f1ddc666822cac0 (v0.1.0):
+  src/sinsemilla_s.rs, the same file as in the crate sinsemilla 0.1.0
+zcash/zcash-test-vectors 6a879331667069e13b206aef42d8713fc9011ecf:
+  test-vectors/json/orchard_generators.json
+fixed points and start points, both coordinates, with zcash/orchard: 12 compared, 0 differ
+names of `parameters` with zcash/orchard: 6 compared, 0 differ
+Sinsemilla generators, number, with the sinsemilla crate: 1 compared, 0 differ
+Sinsemilla generators, both coordinates, with the sinsemilla crate: 2048 compared, 0 differ
+coordinates below the field's prime: 2060 compared, 0 differ
+points on the curve: 1030 compared, 0 differ
+fixed points and start points, encodings, with zcash-test-vectors: 6 compared, 0 differ
+no difference

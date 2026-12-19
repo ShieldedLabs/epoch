@@ -113,7 +113,9 @@ theorem complete (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C) :
   have hcalls : Entry.CallsHoldAll (computedEnv (program n) (privatesOf w) fun _ _ => false)
       (program n {}).2.2 :=
     callsHoldAll_of_complete _ _ (program_calls n {})
-  have hsat := assemble_complete (program n) publics hC (privatesOf w) (fun _ _ => false) hcalls
+  have hchips := chipsSatisfyAll_of_complete _ (program_calls n {})
+  have hsat :=
+    assemble_complete (program n) publics hC (privatesOf w) (fun _ _ => false) hchips hcalls
   show C.toSystem.Satisfies (encodePublic C root)
     (assembledWitness (program n) publics C (privatesOf w) fun _ _ => false)
   suffices hpub : assembledPublic (program n) publics C (privatesOf w) (fun _ _ => false) =
@@ -122,7 +124,7 @@ theorem complete (n : Nat) (C : ChipSystem) (hC : (circuit n).lower = some C) :
   obtain ⟨c, hnum, -⟩ := log_of_lower hC
   -- The environment witness generation computes: its private inputs are the witness's.
   let env := computedEnv (program n) (privatesOf w) fun _ _ => false
-  have hlog := holdsAll_computedEnv hnum (privatesOf w) (fun _ _ => false) hcalls
+  have hlog := holdsAll_computedEnv hnum (privatesOf w) (fun _ _ => false) hchips hcalls
   have hpriv : ∀ id, env (.privateInput id) = privatesOf w id :=
     computedEnv_privateInput hnum (privatesOf w) fun _ _ => false
   obtain ⟨hleaf, hpath⟩ := handles_terms n

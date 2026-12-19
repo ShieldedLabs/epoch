@@ -73,16 +73,15 @@ theorem compressionProgram_complete : CompleteSpec True compressionProgram :=
 /-- From any inputs, the compression chip holds on what witness generation computes. -/
 theorem compressionChip_holds_compute (inputs : Nat → Bits) :
     compressionChip.Holds (compressionChip.compute inputs) := by
-  have hwf := compression.checks.2.1
-  change compressionChip.WellFormed = true at hwf
+  have hwf := compressionChecks.wellFormed
   rw [compressionChip_eq] at hwf ⊢
   exact compressionProgram_complete.holds_compute hwf inputs
 
 /-! ## The hash gadgets call only complete chips -/
 
-/-- The compression chip, typed, holds on what it computes from any inputs. -/
-theorem compression_complete : compression.Complete := fun inputs =>
-  compressionChip_holds_compute inputs
+/-- The compression chip, typed, is well formed and holds on what it computes from any inputs. -/
+theorem compression_complete : compression.Complete :=
+  ⟨compressionChecks.wellFormed, fun inputs => compressionChip_holds_compute inputs⟩
 
 theorem compress_calls (cv : Vector (Value 32) 8) (block : Vector (Value 32) 16)
     (blockLength flags : Value 32) (swap : Swap) :

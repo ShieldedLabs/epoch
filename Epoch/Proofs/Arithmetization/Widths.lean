@@ -12,151 +12,77 @@ witness that encodes it satisfy a chip alike.
 
 namespace Arithmetization
 
-/-! ## The map of widths -/
-
-theorem NatMap.get?_eq (m : NatMap) (k : Nat) :
-    m.get? k = if k = 0 then m.value
-      else if k % 2 = 1 then m.one.get? (k / 2) else m.two.get? (k / 2 - 1) := by
-  cases m <;> simp [NatMap.get?, NatMap.value, NatMap.one, NatMap.two]
-
-theorem NatMap.get?_insertFuel (x : Nat) : ∀ (fuel : Nat) (m : NatMap) (k k' : Nat), k < fuel →
-    (NatMap.insertFuel x fuel m k).get? k' = if k' = k then some x else m.get? k'
-  | 0, _, _, _, h => absurd h (Nat.not_lt_zero _)
-  | fuel + 1, m, k, k', h => by
-    rw [NatMap.get?_eq m k']
-    by_cases hk : k = 0
-    · subst hk
-      simp only [NatMap.insertFuel, ↓reduceIte, NatMap.get?]
-      by_cases hk' : k' = 0 <;> simp [hk']
-    · by_cases hodd : k % 2 = 1
-      · simp only [NatMap.insertFuel, hk, hodd, ↓reduceIte, NatMap.get?]
-        have ih := NatMap.get?_insertFuel x fuel m.one (k / 2) (k' / 2) (by omega)
-        by_cases hk' : k' = 0
-        · simp [hk', show ¬ (0 = k) from fun h => hk h.symm]
-        · by_cases hodd' : k' % 2 = 1
-          · simp only [hk', hodd', ↓reduceIte, ih]
-            by_cases he : k' = k
-            · simp [he]
-            · simp [he, show ¬ (k' / 2 = k / 2) from by omega]
-          · simp [hk', hodd', show ¬ (k' = k) from by omega]
-      · simp only [NatMap.insertFuel, hk, hodd, ↓reduceIte, NatMap.get?]
-        have ih := NatMap.get?_insertFuel x fuel m.two (k / 2 - 1) (k' / 2 - 1) (by omega)
-        by_cases hk' : k' = 0
-        · simp [hk', show ¬ (0 = k) from fun h => hk h.symm]
-        · by_cases hodd' : k' % 2 = 1
-          · simp [hk', hodd', show ¬ (k' = k) from by omega]
-          · simp only [hk', hodd', ↓reduceIte, ih]
-            by_cases he : k' = k
-            · simp [he]
-            · simp [he, show ¬ (k' / 2 - 1 = k / 2 - 1) from by omega]
-
-theorem NatMap.get?_insert (m : NatMap) (k x k' : Nat) :
-    (m.insert k x).get? k' = if k' = k then some x else m.get? k' :=
-  NatMap.get?_insertFuel x (k + 1) m k k' (by omega)
-
 /-! ## Widths of positions -/
 
 /-- The width of position `x` of `es`, or 0 past them. -/
 def widthAt (es : List Expression) (x : Nat) : Nat := (es[x]?.map (·.width)).getD 0
 
-theorem Op.widthsFit_congr {op : Op} {j : Nat} (h : op.readsBelow j = true)
-    (committedWidths : List Nat) {f g : Nat → Nat} (hfg : ∀ x < j, f x = g x) (w : Nat) :
-    op.widthsFit committedWidths f w = op.widthsFit committedWidths g w := by
-  cases op with
-  | committed _ | constant _ => rfl
-  | xor a b =>
-    simp only [Op.readsBelow, Bool.and_eq_true, decide_eq_true_eq] at h
-    simp only [Op.widthsFit, hfg a h.1, hfg b h.2]
-  | rotateRight x _ | shiftLeft x _ | broadcast x | slice x _ =>
-    simp only [Op.readsBelow, decide_eq_true_eq] at h
-    simp only [Op.widthsFit, hfg x h]
+/-- Packed widths, each below 128, unpack to the widths. -/
+theorem packedWidth_packWidths : ∀ (ws : List Nat), (∀ w ∈ ws, w < 128) → ∀ j : Nat,
+    packedWidth (packWidths ws) j = ws.getD j 0
+  | [], _, j => by simp [packWidths, packedWidth]
+  | w :: ws, h, 0 => by
+    have hw := h w (by simp)
+    simp only [packWidths, packedWidth, Nat.mul_zero, Nat.shiftRight_zero, List.getD_cons_zero]
+    omega
+  | w :: ws, h, j + 1 => by
+    have hw := h w (by simp)
+    have ih := packedWidth_packWidths ws (fun w hw => h w (by simp [hw])) j
+    simp only [packedWidth, packWidths, List.getD_cons_succ] at ih ⊢
+    rw [show 7 * (j + 1) = 7 + 7 * j from by omega, Nat.shiftRight_add,
+      Nat.shiftRight_eq_div_pow _ 7, show (packWidths ws * 128 + w) / 2 ^ 7 = packWidths ws from by
+        omega]
+    exact ih
 
-/-- The pass from position `pre.length` over `rest`: if its map holds the widths of the positions
-before, it ends with the widths of all, and each expression's operation fits the widths of the
-positions before it. -/
-theorem widthsFitFrom_spec (committedWidths : List Nat) (es : List Expression) :
-    ∀ (pre rest : List Expression) (m W : NatMap), es = pre ++ rest →
-      (∀ x, m.get? x = if x < pre.length then es[x]?.map (·.width) else none) →
-      widthsFitFrom committedWidths m pre.length rest = some W →
-      (∀ x, W.get? x = es[x]?.map (·.width)) ∧
-        ∀ (k : Nat) (e : Expression), rest[k]? = some e →
-          e.op.widthsFit committedWidths
-            (fun x => if x < pre.length + k then widthAt es x else 0) e.width = true
-  | pre, [], m, W, hes, hm, hW => by
-    simp only [widthsFitFrom, Option.some.injEq] at hW
-    subst hW
-    refine ⟨fun x => ?_, fun k e h => by simp at h⟩
-    rw [hm x]
-    subst hes
-    by_cases hx : x < pre.length
-    · simp [hx]
-    · simp [hx]
-  | pre, e :: rest, m, W, hes, hm, hW => by
-    simp only [widthsFitFrom] at hW
-    split at hW
-    · next hfit =>
-      have hes' : es = (pre ++ [e]) ++ rest := by simp [hes]
-      have he : es[pre.length]? = some e := by simp [hes]
-      have hm' : ∀ x, (m.insert pre.length e.width).get? x =
-          if x < (pre ++ [e]).length then es[x]?.map (·.width) else none := by
-        intro x
-        rw [NatMap.get?_insert, hm x]
-        simp only [List.length_append, List.length_singleton]
-        by_cases hx : x = pre.length
-        · simp [hx, he]
-        · by_cases hlt : x < pre.length
-          · simp [hx, hlt, show x < pre.length + 1 from by omega]
-          · simp [hx, hlt, show ¬ (x < pre.length + 1) from by omega]
-      have ih := widthsFitFrom_spec committedWidths es (pre ++ [e]) rest
-        (m.insert pre.length e.width) W hes' hm' (by simpa using hW)
-      refine ⟨ih.1, fun k e' h => ?_⟩
-      cases k with
-      | zero =>
-        simp only [List.getElem?_cons_zero, Option.some.injEq] at h
-        subst h
-        rw [← hfit]
-        congr 1
-        funext x
-        simp only [Nat.add_zero, NatMap.width, hm x, widthAt]
-        split <;> simp
-      | succ k =>
-        have := ih.2 k e' (by simpa using h)
-        simpa [Nat.add_assoc, Nat.add_comm 1 k] using this
-    · cases hW
+/-- What a chip that fits says of its widths, with each width as itself. -/
+theorem widthsFit_unpacked {chip : Chip} (h : chip.WidthsFit = true) :
+    (∀ e ∈ chip.expressions, e.op.widthsFit (fun id => chip.committedWidths.getD id 0)
+        (widthAt chip.expressions) e.width = true) ∧
+      ∀ c ∈ chip.andConstraints, c.width ≤ widthAt chip.expressions c.a ∧
+        c.width ≤ widthAt chip.expressions c.b ∧ c.width ≤ widthAt chip.expressions c.c := by
+  simp only [Chip.WidthsFit, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨hcommitted, hexpressions⟩, hconstraints⟩ := h
+  have hw : packedWidth (packWidths (chip.expressions.map (·.width))) = widthAt chip.expressions :=
+    funext fun x => by
+      rw [packedWidth_packWidths _ (fun w hw => by
+        obtain ⟨e, he, rfl⟩ := List.mem_map.mp hw
+        exact (hexpressions e he).1)]
+      simp [widthAt, List.getD_eq_getElem?_getD]
+  have hc : packedWidth (packWidths chip.committedWidths) =
+      fun id => chip.committedWidths.getD id 0 :=
+    funext (packedWidth_packWidths _ hcommitted)
+  rw [hw, hc] at hexpressions
+  rw [hw] at hconstraints
+  exact ⟨fun e he => (hexpressions e he).2, fun c hc => by
+    have := hconstraints c hc
+    exact ⟨this.1.1, this.1.2, this.2⟩⟩
 
 /-- Each expression of a chip that fits reads only bits below the widths of what it reads. -/
-theorem widthsFit_at {chip : Chip} (hR : readsEarlierFrom 0 chip.expressions = true)
-    (h : chip.WidthsFit = true) {j : Nat} {e : Expression} (he : chip.expressions[j]? = some e) :
-    e.op.widthsFit chip.committedWidths (widthAt chip.expressions) e.width = true := by
-  unfold Chip.WidthsFit at h
-  split at h
-  · next W hW =>
-    have hs := widthsFitFrom_spec chip.committedWidths chip.expressions [] chip.expressions
-      .empty W rfl (fun x => by simp [NatMap.get?]) hW
-    have := hs.2 j e he
-    rw [Op.widthsFit_congr (readsEarlierFrom_getElem? hR he) _ (g := widthAt chip.expressions)
-      (fun x hx => by split <;> first | rfl | (simp at *; omega))] at this
-    simpa using this
-  · cases h
+theorem widthsFit_at {chip : Chip} (h : chip.WidthsFit = true) {j : Nat} {e : Expression}
+    (he : chip.expressions[j]? = some e) :
+    e.op.widthsFit (fun id => chip.committedWidths.getD id 0) (widthAt chip.expressions)
+      e.width = true :=
+  (widthsFit_unpacked h).1 e (List.mem_of_getElem? he)
 
 /-- Each AND constraint of a chip that fits reads only bits below its sides' widths. -/
 theorem constraintsFit_of {chip : Chip} (h : chip.WidthsFit = true) {c : AndConstraint}
     (hc : c ∈ chip.andConstraints) :
     c.width ≤ widthAt chip.expressions c.a ∧ c.width ≤ widthAt chip.expressions c.b ∧
-      c.width ≤ widthAt chip.expressions c.c := by
-  unfold Chip.WidthsFit at h
-  split at h
-  · next W hW =>
-    have hs := widthsFitFrom_spec chip.committedWidths chip.expressions [] chip.expressions
-      .empty W rfl (fun x => by simp [NatMap.get?]) hW
-    have hwidth : ∀ x, W.width x = widthAt chip.expressions x := fun x => by
-      simp [NatMap.width, hs.1 x, widthAt]
-    have := List.all_eq_true.mp h c hc
-    simp only [Bool.and_eq_true, decide_eq_true_eq, hwidth] at this
-    exact ⟨this.1.1, this.1.2, this.2⟩
-  · cases h
+      c.width ≤ widthAt chip.expressions c.c :=
+  (widthsFit_unpacked h).2 c hc
 
 /-! ## Congruence -/
+
+/-- A masked parity reads only the bits its mask sets. -/
+theorem maskedParity_congr (f g : Nat → Bool) (mask : Nat) :
+    ∀ n : Nat, (∀ m, mask.testBit m = true → f m = g m) →
+      maskedParity f mask n = maskedParity g mask n
+  | 0, _ => rfl
+  | n + 1, h => by
+    simp only [maskedParity, maskedParity_congr f g mask n h]
+    cases hm : mask.testBit n
+    · rfl
+    · rw [h n hm]
 
 /-- The value at a position of `es` is its expression's operation on the values. -/
 theorem value_at {es : List Expression} (hR : readsEarlierFrom 0 es = true) (v : Nat → Bits)
@@ -184,7 +110,7 @@ theorem value_congr {chip : Chip} (hwf : chip.WellFormed = true) {v v' : Nat →
   | none => simp [widthAt, he] at hi
   | some e =>
     have hiw : i < e.width := by simpa [widthAt, he] using hi
-    have hfit := widthsFit_at hR hW he
+    have hfit := widthsFit_at hW he
     have hreads := readsEarlierFrom_getElem? hR he
     rw [value_at hR v he, value_at hR v' he]
     cases hop : e.op with
@@ -222,6 +148,31 @@ theorem value_congr {chip : Chip} (hwf : chip.WellFormed = true) {v v' : Nat →
         Nat.zero_add] at hfit hreads
       simp only [Op.eval]
       exact ih x hreads (i + low) (by omega)
+    | place x low width =>
+      rw [hop] at hfit hreads
+      simp only [Op.widthsFit, Op.readsBelow, decide_eq_true_eq, Nat.zero_add] at hfit hreads
+      simp only [Op.eval]
+      by_cases hin : low ≤ i ∧ i < low + width
+      · simp only [hin, and_self, decide_true, Bool.true_and]
+        exact ih x hreads (i - low) (by omega)
+      · simp [hin]
+    | linear x masks =>
+      rw [hop] at hfit hreads
+      simp only [Op.widthsFit, Op.readsBelow, decide_eq_true_eq, Nat.zero_add, List.all_eq_true]
+        at hfit hreads
+      simp only [Op.eval]
+      refine maskedParity_congr _ _ _ 64 fun n hn => ih x hreads n ?_
+      -- A set bit of a mask below `2 ^ width` is below the width.
+      by_cases hmem : i < masks.length
+      · have hlt := hfit (masks.getD i 0) (by
+          rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hmem]
+          exact List.getElem_mem hmem)
+        exact Nat.lt_of_not_le fun hle => by
+          rw [Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hlt
+            (Nat.pow_le_pow_right (by decide) hle))] at hn
+          cases hn
+      · rw [List.getD_eq_getElem?_getD, List.getElem?_eq_none (by omega)] at hn
+        simp at hn
 
 /-- **A well-formed chip's constraints read only bits below widths**: they hold on two
 assignments that agree below each committed vector's width alike. -/

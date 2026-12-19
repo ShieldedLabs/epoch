@@ -302,7 +302,7 @@ theorem compressionProgram_spec :
 
 /-- The chip is well formed (one linear pass over its expressions, and its names are distinct):
 `compression`'s kernel check. -/
-theorem compressionChip_wellFormed : compressionChip.WellFormed = true := compression.checks.2.1
+theorem compressionChip_sound : compressionChip.Sound = true := compression.sound.2.1
 
 /-- **Soundness of the compression chip.** If its constraints hold, its outputs are the BLAKE3
 chaining value of its inputs: the chaining value, the block swapped as the narrow and wide swap
@@ -314,16 +314,17 @@ theorem compression_sound (v : Nat → Bits) (h : compressionChip.Holds v) :
           (Vector.ofFn fun j => toWord 32 (v (blockId j))))
         0 (toWord 32 (v blockLengthId)) (toWord 32 (v flagsId)) := by
   obtain ⟨-, F, hF, st, inp, ⟨hcv, hblock, hlen, hflags, hwide, hnarrow⟩, hrounds, houts⟩ :=
-    compressionProgram_spec.holds compressionChip_eq.symm compressionChip_wellFormed v h
-  have hwf := compressionChip_wellFormed
+    compressionProgram_spec.holds compressionChip_eq.symm compressionChip_sound v h
+  have hsound := compressionChip_sound
   -- The inputs are the chip's.
-  rw [BuildState.words_of_inputs hcv hF hwf, BuildState.words_of_inputs hblock hF hwf,
-    hlen.word hF hwf, hflags.word hF hwf, hwide.bit hF hwf, hnarrow.bit hF hwf] at hrounds
+  rw [BuildState.words_of_inputs hcv hF hsound, BuildState.words_of_inputs hblock hF hsound,
+    hlen.word hF hsound, hflags.word hF hsound, hwide.bit hF hsound,
+    hnarrow.bit hF hsound] at hrounds
   -- The outputs are the chip's, the chaining value of the state.
   apply Vector.ext; intro k hk
   obtain ⟨x, hout, hword⟩ := houts ⟨k, hk⟩
   simp only [Vector.getElem_ofFn]
-  rw [outputId, hout.word hF hwf, hword]
+  rw [outputId, hout.word hF hsound, hword]
   have e₁ := congrArg (·[k]) hrounds
   have e₂ := congrArg (·[k + 8]) hrounds
   simp only [getElem_words] at e₁ e₂

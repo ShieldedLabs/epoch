@@ -28,11 +28,20 @@ jobs:
         with:
           build-args: --wfail
 
+      # The package `curve/` is the one other place for Lean files: the job `curve` builds it.
       - name: Check all modules are in the Epoch library
         run: |
-          stray=$(git ls-files -- '*.lean' ':!Epoch/**')
+          stray=$(git ls-files -- '*.lean' ':!Epoch/**' ':!curve/EpochCurve/**')
           if [ -n "$stray" ]; then
             echo "Lean files outside the Epoch library: $stray"
+            exit 1
+          fi
+
+      # Nothing under `Epoch/` may depend on mathlib: only `curve/` does.
+      - name: Check the Epoch library imports no mathlib
+        run: |
+          if git grep -n '^import Mathlib' -- 'Epoch/*.lean'; then
+            echo "::error::Epoch/ imports mathlib"
             exit 1
           fi
 
@@ -52,7 +61,8 @@ jobs:
           (cd "$tool" && lake build)
           audit() {
             lake env "$tool/.lake/build/bin/axiom-audit" \
-              --allow propext,Classical.choice,Quot.sound --root Epoch --modules "$1"
+              --allow "propext,Classical.choice,Quot.sound" \
+              --root Epoch --modules "$1"
           }
           mains=$(git grep -l '^def main' -- 'Epoch/*.lean' | sed 's|\.lean$||; s|/|.|g')
           audit "$(git ls-files -- 'Epoch/*.lean' | sed 's|\.lean$||; s|/|.|g' |
@@ -61,18 +71,28 @@ jobs:
             audit "$module"
           done
 
+      # No proof runs as compiled code: every chip's checks are the kernel's (TRUST.md).
+      - name: Check no compiled checks
+        run: |
+          if git grep -n 'native_decide' -- 'Epoch/*.lean' | grep -v '`native_decide`'; then
+            echo "::error::native_decide in Epoch/"
+            exit 1
+          fi
+
       # Elaborates each module again, timed, and fails if one takes over 45 s, about four times
       # the slowest today: no proof should grow with the size of a circuit, and a proof that
       # evaluates one (an `rfl`, `decide` or `show` against a chip or a circuit) shows up here.
       # The kernel check of a chip is the one expected cost, and it grows faster than the chip.
       # Elaborating again doubles the time Lean takes in CI; once that matters, take the times
-      # from the build instead.
+      # from the build instead. Each module also gets 4 GB, about two and a half times the most
+      # one uses today: a chip whose program the kernel evaluates badly can need many times the
+      # memory it needs time, and should fail here rather than exhaust the machine.
       - name: Check each module's time
         run: |
           over=0
           for file in $(git ls-files -- 'Epoch/*.lean'); do
             start=$(date +%s)
-            lake env lean "$file" > /dev/null
+            lake env lean -M 4000 "$file" > /dev/null || over=1
             seconds=$(( $(date +%s) - start ))
             echo "$seconds s $file"
             if [ "$seconds" -gt 45 ]; then
@@ -85,12 +105,30 @@ jobs:
       # Re-checks every module's compiled output with a fresh kernel, catching
       # declarations that skipped kernel checking during the build. One module at a time:
       # replaying them in parallel crashes leanchecker v4.36.0 here, and uses about 4 GB.
-      # It takes seconds today; move it to a weekly scheduled job once it slows PRs.
+      # It takes minutes today; move it to a weekly scheduled job once it slows PRs.
+      # Each module is named before it is checked, so a crash names its module. A module
+      # that fails is checked twice more, to tell a crash that comes and goes from one that
+      # stays; the step fails if any attempt failed.
       - name: Re-check with leanchecker
         run: |
+          failed=0
           for module in $(git ls-files -- 'Epoch/*.lean' 'Epoch.lean' | sed 's|\.lean$||; s|/|.|g'); do
-            lake env leanchecker "$module"
+            echo "checking $module"
+            status=0
+            lake env leanchecker "$module" || status=$?
+            if [ "$status" -ne 0 ]; then
+              failed=1
+              again=0
+              for attempt in 2 3; do
+                retry=0
+                lake env leanchecker "$module" || retry=$?
+                echo "attempt $attempt of $module: exit $retry"
+                if [ "$retry" -ne 0 ]; then again=$((again + 1)); fi
+              done
+              echo "::error::leanchecker exited $status on $module; $again of 2 further attempts failed"
+            fi
           done
+          exit $failed
 
       # The soundness theorem is about every chip system the Merkle path circuit lowers to.
       # This lowers it, and checks that the reduction's witness satisfies the system on the
@@ -107,6 +145,32 @@ jobs:
       - name: Check the hash gadget against BLAKE3
         run: lake exe check-hash-gadget
 
+      # The field product chip, run as a circuit of one call: it accepts true products and
+      # rejects a wrong remainder, and an invocation takes the 512 words and 512 gates the
+      # Recovery JoinSplit's size rests on.
+      - name: Check the field product chip
+        run: lake exe check-field-product
+
+      # The point addition by the chord, run as a circuit of one call of the chord chip and two
+      # of the field product chip: its public sum is the curve's, a wrong sum and equal points
+      # are rejected, and an invocation of the chord chip takes 512 words and 512 gates. `all`
+      # adds the other cases: a point at infinity and opposite points.
+      - name: Check the chord addition
+        run: lake exe check-chord all
+
+      # The hints, which no proof checks (to the rows a hinted vector is free): one case of each
+      # chip kind, and the two cases that must fail, run on given private inputs, every hint
+      # computed and every AND constraint checked. `lake exe check-hints` runs the fast set,
+      # `all` every case.
+      - name: Check the hints satisfy the chips
+        run: |
+          for name in "product" "scalar product" "chord, opposite" "chord, equal" "table step" \
+              "split 0" "square" "curve point" "double and add, entry" "wide reduction, mixed" \
+              "complete addition, equal" "poseidon partial" "poseidon basis map, small" \
+              "poseidon full round"; do
+            lake exe check-hints "$name"
+          done
+
       # The transaction circuit's soundness theorem is about every chip system it lowers to, for
       # each number of Actions. This lowers it for 2 and 16 Actions, the fewest and the most, and
       # checks that the reduction's witness for a test vector satisfies the system on the
@@ -117,3 +181,27 @@ jobs:
           for actions in 2 16; do
             lake exe check-transaction "$actions"
           done
+
+  # The facts about the Pallas curve, which use mathlib, and the theorems that read the circuits'
+  # statements on the curve. Mathlib comes prebuilt from its cache.
+  curve:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # leanprover/lean-action v1.7.1
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
+        with:
+          lake-package-directory: curve
+          use-mathlib-cache: true
+          build-args: --wfail
+
+      - name: Check no compiled checks in the curve package
+        run: |
+          if git grep -n 'native_decide' -- 'curve/EpochCurve/*.lean'; then
+            echo "::error::native_decide in curve/"
+            exit 1
+          fi

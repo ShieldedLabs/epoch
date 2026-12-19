@@ -1,0 +1,21 @@
+name = "epoch-curve"
+version = "0.1.0"
+defaultTargets = ["EpochCurve"]
+
+# The one part of the project that uses mathlib: facts about the Pallas curve and field. The
+# `epoch` package, with every chip and every proof about a chip, does not depend on it.
+
+[[require]]
+name = "epoch"
+path = ".."
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+git = "https://github.com/leanprover-community/mathlib4"
+rev = "v4.36.0"
+
+[[lean_lib]]
+name = "EpochCurve"
+allowNonModules = true
+globs = ["EpochCurve.+"]

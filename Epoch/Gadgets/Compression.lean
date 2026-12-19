@@ -6,7 +6,7 @@ import Epoch.Arithmetization.TypedChip
 # The BLAKE3 compression chip
 
 The compression chip, built with the chip builder, and its interface as a typed chip. Its kernel
-check (`compression.checks`) is the slowest part of the build, so this module imports only the
+check (`compressionChecks`) is the slowest part of the build, so this module imports only the
 chip builder and typed chips; the circuit gadgets that call it are in
 `Epoch/Gadgets/Blake3.lean`.
 
@@ -188,11 +188,14 @@ def compressionInterface : Interface where
     ⟨32, 1, #v[flagsId]⟩, ⟨1, 1, #v[swapWideId]⟩, ⟨1, 1, #v[swapNarrowId]⟩]
   outputs := [⟨32, 8, Vector.ofFn outputId⟩]
 
-/-- The compression chip, with its interface: one kernel check, which builds the chip once. -/
+/-- Every check of the compression chip: one kernel check, which builds the chip once. -/
+theorem compressionChecks : ChipChecks compressionInterface compressionChip := by decide +kernel
+
+/-- The compression chip, with its interface. -/
 def compression : TypedChip where
   name := "blake3 compression"
   chip := compressionChip
   interface := compressionInterface
-  checks := by decide +kernel
+  sound := compressionChecks.sound
 
 end Gadgets.Blake3

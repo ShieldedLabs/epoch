@@ -169,6 +169,19 @@ theorem input_complete (name : String) (w : Nat) : CompleteSpec A (input name w)
         (fun _ _ => True) (fun _ _ => by simp [BuildState.ComputesRev, WitnessSource.Holds])
         (fun _ _ _ _ => by simp)
 
+theorem hint_complete (w : Nat) (op : HintOp) (arguments : List (List (Nat × Nat)))
+    (low : Nat) : CompleteSpec A (hint w op arguments low) :=
+  CompleteSpec.ofRun
+    (fun s => by
+      rw [hint, run_addCommitted]
+      exact ⟨⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩,
+        fun h => ⟨by simp [h.1], by simp [h.2]⟩⟩)
+    fun s _ hc g => by
+      rw [hint, run_addCommitted] at g ⊢
+      exact completeWhen_of_parts hc g (by simp [hc.1.1]) [] [] rfl rfl (fun _ => rfl)
+        (fun _ _ => True) (fun _ _ => by simp [BuildState.ComputesRev, WitnessSource.Holds])
+        (fun _ _ _ _ => by simp)
+
 theorem inputs_complete (name : String) (n w : Nat) : CompleteSpec A (inputs name n w) :=
   CompleteSpec.ofFnM fun _ => input_complete _ _
 
@@ -458,10 +471,14 @@ theorem CompleteSpec.holds_iff {prog : BuilderM Unit} (h : CompleteSpec A prog)
       (build prog).Computes v ∧ ∀ c ∈ (prog.run {}).2.assertions, (build prog).RowHolds v c := by
   obtain ⟨-, -, hc, -⟩ := h {} ⟨rfl, rfl⟩
     ⟨⟨rfl, fun _ _ _ _ => by simp [BuildState.ComputesRev]⟩, fun _ => rfl⟩
-  unfold build at hwf ⊢
+  have hbuild : build prog = (prog.run {}).2.finish.checked (prog.run {}).2.finish := rfl
+  rw [hbuild] at hwf ⊢
   -- The final state, kept opaque so that nothing evaluates the builder program.
   generalize (prog.run {}).2 = F at hc hwf ⊢
-  have key := hc.1.2 F v (Grows.refl F) (readsEarlier_of_wellFormed F hwf)
+  -- A well-formed chip passed its check, so it is the state's.
+  have hpass := Chip.checked_of_wellFormed hwf
+  rw [hpass] at hwf ⊢
+  have key := hc.1.2 F v (Grows.refl F) (readsEarlier_of_sound F (Chip.WellFormed.sound hwf))
   have hval : value v F.expressions.reverse = F.val v := by
     funext j; simp [value, BuildState.val]
   have hcomp : F.finish.Computes v ↔ F.ComputesRev v F.committed F.sources := by
@@ -496,6 +513,16 @@ theorem WitnessSource.holds_compute (val : Nat → Bits) (w : Nat) (input : Bits
   | .sumWithCarry _ _ _ => (toWord_eq_iff _ _).mpr fun _ _ => rfl
   | .carryOut _ _ _ _ => fun _ _ => rfl
   | .expression _ => fun _ _ => rfl
+  | .andXor _ _ _ => fun _ _ => rfl
+  | .hint _ _ _ => trivial
+
+theorem limbsValue_congr {j : Nat} {val val' : Nat → Bits} (hv : ∀ a < j, val a = val' a) :
+    ∀ {limbs : List (Nat × Nat)}, (limbs.all fun limb => limb.1 < j) = true →
+      limbsValue val limbs = limbsValue val' limbs
+  | [], _ => rfl
+  | (x, w) :: rest, h => by
+    simp only [List.all_cons, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [limbsValue, hv x h.1, limbsValue_congr hv h.2]
 
 theorem WitnessSource.compute_congr {j : Nat} {source : WitnessSource}
     (h : source.readsBelow j = true) {val val' : Nat → Bits} (hv : ∀ a < j, val a = val' a)
@@ -518,6 +545,15 @@ theorem WitnessSource.compute_congr {j : Nat} {source : WitnessSource}
   | expression x =>
     simp only [WitnessSource.readsBelow, decide_eq_true_eq] at h
     simp only [WitnessSource.compute, hv x h]
+  | andXor x y z =>
+    simp only [WitnessSource.readsBelow, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [WitnessSource.compute, hv x h.1.1, hv y h.1.2, hv z h.2]
+  | hint op args low =>
+    simp only [WitnessSource.readsBelow, List.all_eq_true] at h
+    have : args.map (limbsValue val) = args.map (limbsValue val') :=
+      List.map_congr_left fun limbs hl =>
+        limbsValue_congr hv (List.all_eq_true.mpr (h limbs hl))
+    simp only [WitnessSource.compute, hintValue, this]
 
 theorem computeRev_of_ge (sources : List WitnessSource) (widths : List Nat)
     (inputs : Nat → Bits) : ∀ (l : List Expression) {j : Nat}, l.length ≤ j →
@@ -548,20 +584,40 @@ theorem readsEarlierFrom_getElem? : ∀ {j : Nat} {es : List Expression},
       have := readsEarlierFrom_getElem? hr.2 (k := k) (by simpa using h)
       rwa [show j + 1 + k = j + (k + 1) from by omega] at this
 
-theorem sourcesReadEarlierFrom_getElem? {sources : List WitnessSource} :
-    ∀ {j : Nat} {es : List Expression}, sourcesReadEarlierFrom sources j es = true →
+/-- An expression that reads a committed vector comes after every position the vector's source
+reads: the sources are taken in step with those expressions, so from `next` on they are the
+sources after the first `next`. -/
+theorem sourcesReadEarlierFrom_getElem? (sources : List WitnessSource) :
+    ∀ {es : List Expression} {next j : Nat},
+      sourcesReadEarlierFrom (sources.drop next) j next es = true →
       ∀ {k : Nat} {e : Expression} {id : Nat}, es[k]? = some e → e.op = .committed id →
         (sources.getD id .input).readsBelow (j + k) = true
-  | _, [], _, _, _, _, h, _ => by simp at h
-  | j, e' :: es, hr, k, e, id, h, hop => by
-    simp only [sourcesReadEarlierFrom, Bool.and_eq_true] at hr
-    cases k with
-    | zero =>
-      simp at h; subst h
-      simpa [hop] using hr.1
-    | succ k =>
-      have := sourcesReadEarlierFrom_getElem? hr.2 (k := k) (by simpa using h) hop
-      rwa [show j + 1 + k = j + (k + 1) from by omega] at this
+  | [], _, _, _, _, _, _, h, _ => by simp at h
+  | e' :: es, next, j, hr, k, e, id, h, hop => by
+    unfold sourcesReadEarlierFrom at hr
+    split at hr
+    · next id' hop' =>
+      simp only [Bool.and_eq_true, beq_iff_eq, List.tail_drop, List.head?_drop] at hr
+      cases k with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+        subst h
+        rw [hop] at hop'
+        cases hop'
+        rw [hr.1.1]
+        simpa [List.getD_eq_getElem?_getD] using hr.1.2
+      | succ k =>
+        have := sourcesReadEarlierFrom_getElem? sources hr.2 (k := k) (by simpa using h) hop
+        rwa [show j + 1 + k = j + (k + 1) from by omega] at this
+    · next hno =>
+      cases k with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+        subst h
+        exact absurd hop (hno id)
+      | succ k =>
+        have := sourcesReadEarlierFrom_getElem? sources hr (k := k) (by simpa using h) hop
+        rwa [show j + 1 + k = j + (k + 1) from by omega] at this
 
 /-- On a suffix `rest` of the reversed expressions, the positions computed in order are the
 values of the committed vectors computed from all of them. -/
@@ -607,7 +663,8 @@ theorem valueRev_eq_computeRev (sources : List WitnessSource) (widths : List Nat
         simp only [Op.eval]
         rw [hv id]
         exact WitnessSource.compute_congr (hS _ e id hlast hop) hpos' _ _
-      | constant _ | xor _ _ | rotateRight _ _ | shiftLeft _ _ | broadcast _ | slice _ _ => rfl
+      | constant _ | xor _ _ | rotateRight _ _ | shiftLeft _ _ | broadcast _ | slice _ _
+        | place _ _ _ | linear _ _ => rfl
     · next hj =>
       exact ih k (by simp at hk; omega)
 
@@ -623,8 +680,10 @@ theorem Chip.computes_compute (chip : Chip) (hwf : chip.WellFormed = true)
     · refine valueRev_eq_computeRev chip.witnessSources chip.committedWidths inputs pos _
         (fun _ => rfl) _ (fun k e h => ?_) (fun k e id h hop => ?_) (fun _ _ => rfl) k hk
       · simpa using readsEarlierFrom_getElem? (Chip.WellFormed.readsEarlier hwf) (by simpa using h)
-      · simpa using sourcesReadEarlierFrom_getElem? (Chip.WellFormed.sourcesReadEarlier hwf)
+      · have := sourcesReadEarlierFrom_getElem? chip.witnessSources (next := 0) (j := 0)
+          (by simpa using Chip.WellFormed.sourcesReadEarlier hwf) (k := k) (e := e) (id := id)
           (by simpa using h) hop
+        simpa using this
     · rw [valueRev_of_ge _ _ (by omega)]
       exact (computeRev_of_ge _ _ _ _ (by omega)).symm
   intro id source hsource

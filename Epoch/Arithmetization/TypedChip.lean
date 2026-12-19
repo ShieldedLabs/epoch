@@ -4,8 +4,8 @@ import Epoch.Arithmetization.IR
 # Typed chips
 
 A chip a circuit program calls, with its interface: its inputs and outputs in segments of one
-width, checked once by the kernel. This module needs only the chip IR, so that a chip's kernel
-check (`TypedChip.checks`) is not redone when the circuit builder or the log model changes.
+width. This module needs only the chip IR, so that a chip's kernel check (`ChipChecks`) is not
+redone when the circuit builder or the log model changes.
 -/
 
 namespace Arithmetization
@@ -35,23 +35,49 @@ structure Interface where
 def Segment.flatten (segments : List Segment) : List (Nat × Nat) :=
   segments.flatMap fun g => g.ids.toList.map (·, g.width)
 
-/-- `I` is `chip`'s interface: its inputs and outputs, with their widths, in order. A
-`TypedChip` checks this once, in the kernel. -/
+/-- `I`'s inputs are `chip`'s, with their widths, in order: what a call binds, input by
+input. -/
+def Interface.InputsOf (I : Interface) (chip : Chip) : Prop :=
+  chip.inputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.inputs
+
+/-- `I` is `chip`'s interface: its inputs and outputs, with their widths, in order. -/
 def Interface.Of (I : Interface) (chip : Chip) : Prop :=
-  chip.inputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.inputs ∧
+  I.InputsOf chip ∧
   chip.outputs.map (fun n => (n.id, chip.committedWidth n.id)) = Segment.flatten I.outputs
+
+instance (I : Interface) (chip : Chip) : Decidable (I.InputsOf chip) := by
+  unfold Interface.InputsOf; infer_instance
 
 instance (I : Interface) (chip : Chip) : Decidable (I.Of chip) := by
   unfold Interface.Of; infer_instance
 
-/-- A chip a program can call: the chip, its name, and its interface, with the kernel's check
-that the interface is the chip's, that the chip is well formed, and that every vector of it is at
-most 64 bits, which a copy constraint can hold. -/
+/-- Every check of a chip with interface `I`, which evaluating the chip decides at once: `I` is
+its interface, it is well formed, and every vector of it is at most 64 bits, which a copy
+constraint can hold. Soundness rests on part of this (`TypedChip.sound`); completeness takes the
+chip's well-formedness as a hypothesis. -/
+def ChipChecks (I : Interface) (chip : Chip) : Prop :=
+  I.Of chip ∧ chip.WellFormed = true ∧
+    chip.committedWidths.all (· ≤ 64) ∧ chip.expressions.all (·.width ≤ 64)
+
+instance (I : Interface) (chip : Chip) : Decidable (ChipChecks I chip) := by
+  unfold ChipChecks; infer_instance
+
+theorem ChipChecks.wellFormed {I : Interface} {chip : Chip} (h : ChipChecks I chip) :
+    chip.WellFormed = true := h.2.1
+
+/-- The checks soundness rests on, from all of them. -/
+theorem ChipChecks.sound {I : Interface} {chip : Chip} (h : ChipChecks I chip) :
+    I.InputsOf chip ∧ chip.Sound = true ∧ chip.committedWidths.all (· ≤ 64) = true :=
+  ⟨h.1.1, Chip.WellFormed.sound h.2.1, h.2.2.1⟩
+
+/-- A chip a program can call: the chip, its name, and its interface, with what soundness rests
+on: the interface's inputs are the chip's, the chip is sound, and every committed vector of it is
+at most 64 bits, which a copy constraint can hold. -/
 structure TypedChip where
   name      : String
   chip      : Chip
   interface : Interface
-  checks    : interface.Of chip ∧ chip.WellFormed = true ∧
-    chip.committedWidths.all (· ≤ 64) ∧ chip.expressions.all (·.width ≤ 64)
+  sound     : interface.InputsOf chip ∧ chip.Sound = true ∧
+    chip.committedWidths.all (· ≤ 64) = true
 
 end Arithmetization

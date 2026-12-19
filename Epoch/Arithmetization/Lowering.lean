@@ -47,6 +47,11 @@ def Form.add (f g : Form) : Form := ⟨addColumns f.cols g.cols, f.const ^^ g.co
 
 def Form.zero : Form := ⟨[], false⟩
 
+/-- The sum of the forms of `f` below `n` at the set bits of `mask`: `maskedParity` with forms. -/
+def maskedForm (f : Nat → Form) (mask : Nat) : Nat → Form
+  | 0 => Form.zero
+  | n + 1 => if mask.testBit n then (maskedForm f mask n).add (f n) else maskedForm f mask n
+
 /-- An expression's forms bit by bit, given the first column of each committed vector and the
 forms of the expressions before it: `Op.eval` with forms for bits. -/
 def Op.form (col : Nat → Nat) (prior : Nat → Nat → Form) (width : Nat) : Op → Nat → Form
@@ -57,6 +62,8 @@ def Op.form (col : Nat → Nat) (prior : Nat → Nat → Form) (width : Nat) : O
   | .shiftLeft x n     => fun i => if n ≤ i then prior x (i - n) else Form.zero
   | .broadcast x       => fun _ => prior x 0
   | .slice x low       => fun i => prior x (i + low)
+  | .place x low width => fun i => if low ≤ i ∧ i < low + width then prior x (i - low) else Form.zero
+  | .linear x masks    => fun i => maskedForm (prior x) (masks.getD i 0) 64
 
 /-- The forms of the expression at each position of a list given in reverse: `valueRev` with
 forms. -/
@@ -107,13 +114,17 @@ def Chip.column (chip : Chip) (id : Nat) : Nat := chip.columns.getD id 0
 def Chip.formTable (chip : Chip) : Array (Array Form) :=
   formTableRev chip.column chip.expressions.reverse
 
-/-- The form on side `side` of row `r` of `chip`, from its form table `table` and its placed
-constraints `placed`, or zero on a padding row. -/
-def Chip.rowForm (chip : Chip) (table : Array (Array Form)) (placed : List PlacedConstraint)
+/-- The constraint that holds each row of placed constraints, row by row: each constraint once for
+every row of its width. Constraints placed one after another from row 0 (`placeConstraints`)
+have the constraint of row `r` at position `r`. -/
+def rowOwners (placed : List PlacedConstraint) : Array PlacedConstraint :=
+  (placed.flatMap fun c => List.replicate c.width c).toArray
+
+/-- The form on side `side` of row `r`, or zero on a padding row: `owners` holds each row's
+constraint, and `lookup` gives the form of a bit of an expression. -/
+def rowForm (lookup : Nat → Nat → Form) (owners : Array PlacedConstraint)
     (side : AndConstraint → Nat) (r : Nat) : Form :=
-  ((placed.find? fun c => c.row ≤ r ∧ r < c.row + c.width).map
-    fun c => lookupForm chip.column chip.expressions.reverse table (side c.toAndConstraint)
-      (r - c.row)).getD Form.zero
+  (owners[r]?.map fun c => lookup (side c.toAndConstraint) (r - c.row)).getD Form.zero
 
 /-- A port reading bits `low` to `low + length - 1` of committed vector `id` at lanes
 `lane` onward. -/
@@ -124,38 +135,97 @@ structure PortSpec where
   length : Nat
   deriving DecidableEq, Repr
 
-/-- The operands on side `side` of the `count` gates of `chip`, from its form table `table`:
-lane `k` of gate `g` is the form of row `64 * g + k`. The lowered chip looks gates up in this
-array, so evaluation finds each row's constraint once, not once per invocation. -/
-def Chip.gateOperands (chip : Chip) (table : Array (Array Form)) (placed : List PlacedConstraint)
+/-- The operands on side `side` of `count` gates: lane `k` of gate `g` is the form of row
+`64 * g + k`. The lowered chip looks gates up in this array, so evaluation finds each row's
+constraint once, not once per invocation. -/
+def gateOperands (lookup : Nat → Nat → Form) (owners : Array PlacedConstraint)
     (side : AndConstraint → Nat) (numWords count : Nat) : Array (LocalOperand numWords) :=
   Array.ofFn fun g : Fin count =>
-    operandOfForms numWords fun k => chip.rowForm table placed side (64 * g.val + k.val)
+    operandOfForms numWords fun k => rowForm lookup owners side (64 * g.val + k.val)
 
 /-- One invocation of `chip` as an R1CS chip named `name`, with ports `ports`, at the size its
-layout gives it. -/
+layout gives it. The form table, the reversed expressions and each row's constraint are computed
+once, before any gate. -/
 def Chip.lower (chip : Chip) (name : String) (ports : List PortSpec) : R1CS.Chip :=
   let col := chip.column
   let table := chip.formTable
-  let placed := chip.placedConstraints
+  let reversed := chip.expressions.reverse
+  let lookup := lookupForm col reversed table
+  let owners := rowOwners chip.placedConstraints
   let numWords := 2 ^ (chip.columnBits - 6)
   let gates := 2 ^ (chip.rowBits - 6)
-  let aOperands := chip.gateOperands table placed (·.a) numWords gates
-  let bOperands := chip.gateOperands table placed (·.b) numWords gates
-  let cOperands := chip.gateOperands table placed (·.c) numWords gates
+  let aOperands := gateOperands lookup owners (·.a) numWords gates
+  let bOperands := gateOperands lookup owners (·.b) numWords gates
+  let cOperands := gateOperands lookup owners (·.c) numWords gates
   { name    := name
     wordLog := chip.columnBits - 6
     gateLog := chip.rowBits - 6
     numIO   := ports.length
-    a := fun g => aOperands[g.val]'(by simp [aOperands, gates, Chip.gateOperands])
-    b := fun g => bOperands[g.val]'(by simp [bOperands, gates, Chip.gateOperands])
-    c := fun g => cOperands[g.val]'(by simp [cOperands, gates, Chip.gateOperands])
+    a := fun g => aOperands[g.val]'(by simp [aOperands, gates, gateOperands])
+    b := fun g => bOperands[g.val]'(by simp [bOperands, gates, gateOperands])
+    c := fun g => cOperands[g.val]'(by simp [cOperands, gates, gateOperands])
     io := fun p =>
       let port := ports[p.val]'(by simp)
       operandOfForms numWords fun k =>
         if port.lane ≤ k.val ∧ k.val < port.lane + port.length then
           ⟨[col port.id + port.low + (k.val - port.lane)], false⟩
         else Form.zero }
+
+/-! ### Placing the columns once
+
+`Chip.column` places every committed vector at each use, and the forms use it for every bit.
+Compiled code runs the two definitions below in their place, with the columns placed once
+(`Chip.formTable_eq_formTableOnce`, `Chip.lower_eq_lowerOnce`). -/
+
+/-- The first column of each committed vector, from an array. -/
+theorem Chip.column_eq_getD (chip : Chip) :
+    (fun id => chip.columns.toArray.getD id 0) = chip.column := by
+  funext id
+  simp [Chip.column]
+
+theorem Chip.column_eq_getD_at (chip : Chip) (id : Nat) :
+    chip.columns.toArray.getD id 0 = chip.column id := by
+  simp [Chip.column]
+
+/-- `Chip.formTable`, with the columns placed once. -/
+def Chip.formTableOnce (chip : Chip) : Array (Array Form) :=
+  let columns := chip.columns.toArray
+  formTableRev (fun id => columns.getD id 0) chip.expressions.reverse
+
+@[csimp] theorem Chip.formTable_eq_formTableOnce : @Chip.formTable = @Chip.formTableOnce := by
+  funext chip
+  simp only [Chip.formTableOnce, Chip.formTable, Chip.column_eq_getD]
+
+/-- `Chip.lower`, with the columns placed once. -/
+def Chip.lowerOnce (chip : Chip) (name : String) (ports : List PortSpec) : R1CS.Chip :=
+  let columns := chip.columns.toArray
+  let col := fun id => columns.getD id 0
+  let table := chip.formTable
+  let reversed := chip.expressions.reverse
+  let lookup := lookupForm col reversed table
+  let owners := rowOwners chip.placedConstraints
+  let numWords := 2 ^ (chip.columnBits - 6)
+  let gates := 2 ^ (chip.rowBits - 6)
+  let aOperands := gateOperands lookup owners (·.a) numWords gates
+  let bOperands := gateOperands lookup owners (·.b) numWords gates
+  let cOperands := gateOperands lookup owners (·.c) numWords gates
+  { name    := name
+    wordLog := chip.columnBits - 6
+    gateLog := chip.rowBits - 6
+    numIO   := ports.length
+    a := fun g => aOperands[g.val]'(by simp [aOperands, gates, gateOperands])
+    b := fun g => bOperands[g.val]'(by simp [bOperands, gates, gateOperands])
+    c := fun g => cOperands[g.val]'(by simp [cOperands, gates, gateOperands])
+    io := fun p =>
+      let port := ports[p.val]'(by simp)
+      operandOfForms numWords fun k =>
+        if port.lane ≤ k.val ∧ k.val < port.lane + port.length then
+          ⟨[col port.id + port.low + (k.val - port.lane)], false⟩
+        else Form.zero }
+
+@[csimp] theorem Chip.lower_eq_lowerOnce : @Chip.lower = @Chip.lowerOnce := by
+  funext chip name ports
+  simp only [Chip.lowerOnce, Chip.lower, Chip.column_eq_getD_at]
 
 /-- The committed vectors of `chip` that an invocation's words hold. -/
 def Chip.decode (chip : Chip) {numWords : Nat} (words : Fin numWords → Word) :

@@ -30,6 +30,12 @@ def ROOT : Word := 0x08#32
 /-- Domain flag: the hash is keyed. -/
 def KEYED_HASH : Word := 0x10#32
 
+/-- The flag of the hash of a context string, in `derive_key`. -/
+def DERIVE_KEY_CONTEXT : Word := 0x20#32
+
+/-- The flag of the hash of key material, in `derive_key`. -/
+def DERIVE_KEY_MATERIAL : Word := 0x40#32
+
 /-- The message word permutation applied between rounds. -/
 def MSG_PERMUTATION : Vector (Fin 16) 16 :=
   #v[2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8]
@@ -176,5 +182,15 @@ def keyWords (key : Vector Byte 32) : Vector Word 8 :=
 /-- BLAKE3 `keyed_hash` under a 32-byte key, with its default 32-byte output. -/
 def keyedHash (key : Vector Byte 32) (msg : List Byte) : Vector Byte 32 :=
   digest (hashWords (keyWords key) KEYED_HASH (wordsOfBytes msg) msg.length)
+
+/-- The key of a context, in `derive_key`: the hash of the context's bytes with the context
+flag. -/
+def contextKey (context : List Byte) : Vector Byte 32 :=
+  digest (hashWords IV DERIVE_KEY_CONTEXT (wordsOfBytes context) context.length)
+
+/-- BLAKE3 `derive_key` of `material` under `context`, with its default 32-byte output. -/
+def deriveKey (context material : List Byte) : Vector Byte 32 :=
+  digest (hashWords (keyWords (contextKey context)) DERIVE_KEY_MATERIAL (wordsOfBytes material)
+    material.length)
 
 end Blake3

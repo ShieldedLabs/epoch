@@ -13,8 +13,8 @@ vectors under which `F`'s constraints hold. Values are always read in that final
 they never need carrying from one state to the next. Widths are in the vectors' types, so
 specifications say nothing about them.
 
-`F` is also assumed to read each expression only from earlier ones (`ReadsEarlier`). The kernel
-checks this once on a finished chip (`Chip.WellFormed`), so specifications need no hypotheses
+`F` is also assumed to read each expression only from earlier ones (`ReadsEarlier`), which a
+finished chip that is sound does (`Chip.Sound`), so specifications need no hypotheses
 that the vectors they are given exist.
 
 A chip's proof walks its program with `ChipSpec.step` and `ChipSpec.done` (or `ChipSpec.last`), with
@@ -71,14 +71,8 @@ include h
 theorem Chip.WellFormed.readsEarlier : readsEarlierFrom 0 chip.expressions = true := by
   simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.1.1
 
-theorem Chip.WellFormed.inputsNodup : decide (chip.inputs.map (·.name)).Nodup = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.1.2
-
-theorem Chip.WellFormed.outputsNodup : decide (chip.outputs.map (·.name)).Nodup = true := by
-  simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.1.2
-
 theorem Chip.WellFormed.sourcesReadEarlier :
-    sourcesReadEarlierFrom chip.witnessSources 0 chip.expressions = true := by
+    sourcesReadEarlierFrom chip.witnessSources 0 0 chip.expressions = true := by
   simp only [Chip.WellFormed, Bool.and_eq_true] at h; exact h.1.1.2
 
 theorem Chip.WellFormed.widthsFit : chip.WidthsFit = true := by
@@ -89,11 +83,27 @@ theorem Chip.WellFormed.inputsPlain : chip.InputsPlain = true := by
 
 end WellFormed
 
+section Sound
+
+variable {chip : Chip} (h : chip.Sound = true)
+include h
+
+theorem Chip.Sound.readsEarlier : readsEarlierFrom 0 chip.expressions = true := by
+  simp only [Chip.Sound, Bool.and_eq_true] at h; exact h.1.1
+
+theorem Chip.Sound.inputsNodup : decide (chip.inputs.map (·.name)).Nodup = true := by
+  simp only [Chip.Sound, Bool.and_eq_true] at h; exact h.1.2
+
+theorem Chip.Sound.outputsNodup : decide (chip.outputs.map (·.name)).Nodup = true := by
+  simp only [Chip.Sound, Bool.and_eq_true] at h; exact h.2
+
+end Sound
+
 theorem holds_finish (s : BuildState) (v : Nat → Bits) : s.finish.Holds v ↔ s.Sat v := by
   simp [Chip.Holds, BuildState.finish, BuildState.Sat, BuildState.val, value]
 
-/-- A finished state whose chip is well formed reads only earlier positions. -/
-theorem readsEarlier_of_wellFormed (s : BuildState) (h : s.finish.WellFormed = true) :
+/-- A finished state whose chip is sound reads only earlier positions. -/
+theorem readsEarlier_of_sound (s : BuildState) (h : s.finish.Sound = true) :
     s.ReadsEarlier := by
   have reads : ∀ (es : List Expression) (j : Nat), readsEarlierFrom j es = true →
       ∀ k (e : Expression), es[k]? = some e → e.op.readsBelow (j + k) = true := by
@@ -109,7 +119,7 @@ theorem readsEarlier_of_wellFormed (s : BuildState) (h : s.finish.WellFormed = t
         have := ih (j + 1) hj.2 k e (by simpa using he)
         rwa [show j + 1 + k = j + (k + 1) from by omega] at this
   intro j e hat
-  simpa [BuildState.finish] using reads _ 0 (Chip.WellFormed.readsEarlier h) j e hat
+  simpa [BuildState.finish] using reads _ 0 (Chip.Sound.readsEarlier h) j e hat
 
 /-- `t` keeps every expression, constraint and named vector of `s`, with new ones in front, and
 keeps the counters right. -/
@@ -186,7 +196,7 @@ theorem Op.eval_congr {op : Op} {j : Nat} (h : op.readsBelow j = true) (v : Nat 
   | xor a b =>
     simp only [Op.readsBelow, Bool.and_eq_true, decide_eq_true_eq] at h
     simp only [Op.eval, hpq a h.1, hpq b h.2]
-  | rotateRight x _ | shiftLeft x _ | broadcast x | slice x _ =>
+  | rotateRight x _ | shiftLeft x _ | broadcast x | slice x _ | place x _ _ | linear x _ =>
     simp only [Op.readsBelow, decide_eq_true_eq] at h
     simp only [Op.eval, hpq x h]
 
@@ -330,6 +340,18 @@ theorem slice_spec (a : Vec w) (low width : Nat) :
       (fun r F v => F.val v r.expr = fun i => F.val v a.expr (i + low)) :=
   addExpression_spec _ _
 
+theorem linear_spec (a : Vec w) (masks : List Nat) (width : Nat) :
+    ChipSpec (linear a masks width)
+      (fun r F v => F.val v r.expr = fun i =>
+        maskedParity (F.val v a.expr) (masks.getD i 0) 64) :=
+  addExpression_spec _ _
+
+theorem place_spec (a : Vec w) (low width : Nat) :
+    ChipSpec (place a low width)
+      (fun r F v => F.val v r.expr = fun i =>
+        decide (low ≤ i ∧ i < low + w) && F.val v a.expr (i - low)) :=
+  addExpression_spec _ _
+
 theorem run_addCommitted (w : Nat) (source : WitnessSource) (s : BuildState) :
     (addCommitted w source).run s =
       (⟨s.numExpressions⟩,
@@ -346,6 +368,11 @@ theorem addCommitted_spec (w : Nat) (source : WitnessSource) :
   rw [run_addCommitted]
   exact ⟨⟨⟨[_], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, ⟨[], rfl⟩, fun h => ⟨by simp [h.1], by simp [h.2]⟩⟩,
     fun _ _ _ _ _ => trivial⟩
+
+/-- A hinted vector is free: its run says nothing of its bits. -/
+theorem hint_spec (w : Nat) (op : HintOp) (arguments : List (List (Nat × Nat))) (low : Nat) :
+    ChipSpec (hint w op arguments low) (fun _ _ _ => True) :=
+  addCommitted_spec w _
 
 theorem run_input (name : String) (w : Nat) (s : BuildState) :
     (input name w).run s =
@@ -586,22 +613,22 @@ theorem NamedVector.lookup_of_mem {l : List NamedVector} {name : String} {id : N
       simp only [NamedVector.lookup, List.find?_cons, hne] at this ⊢
       exact this
 
-/-- In a well-formed finished state, input `name` is the chip's input of that name. -/
+/-- In a sound finished state, input `name` is the chip's input of that name. -/
 theorem BuildState.Input.val_eq {w : Nat} {s : BuildState} {v : Nat → Bits} {name : String}
     {x : Vec w}
-    (h : s.Input v name x) (hwf : s.finish.WellFormed = true) :
+    (h : s.Input v name x) (hsound : s.finish.Sound = true) :
     s.val v x.expr = v (s.finish.input name) := by
   obtain ⟨id, hmem, hval⟩ := h
   rw [hval, Chip.input,
-    NamedVector.lookup_of_mem (of_decide_eq_true (Chip.WellFormed.inputsNodup hwf))
+    NamedVector.lookup_of_mem (of_decide_eq_true (Chip.Sound.inputsNodup hsound))
     (by simpa [BuildState.finish] using hmem)]
 
-/-- In a well-formed finished state, output `name` is the chip's output of that name. -/
+/-- In a sound finished state, output `name` is the chip's output of that name. -/
 theorem BuildState.Output.val_eq {w : Nat} {s : BuildState} {v : Nat → Bits} {name : String}
-    {x : Vec w} (h : s.Output v name x) (hwf : s.finish.WellFormed = true) :
+    {x : Vec w} (h : s.Output v name x) (hsound : s.finish.Sound = true) :
     ∀ i < w, v (s.finish.output name) i = s.val v x.expr i := by
   obtain ⟨id, hmem, hval⟩ := h
-  rw [Chip.output, NamedVector.lookup_of_mem (of_decide_eq_true (Chip.WellFormed.outputsNodup hwf))
+  rw [Chip.output, NamedVector.lookup_of_mem (of_decide_eq_true (Chip.Sound.outputsNodup hsound))
     (by simpa [BuildState.finish] using hmem)]
   exact hval
 
@@ -633,20 +660,85 @@ theorem toWord_ofNat (w c : Nat) : toWord w (fun i => c.testBit i) = BitVec.ofNa
 
 /-! ## A chip's theorem from its program's -/
 
-/-- **A chip satisfies its program's specification.** If `chip` is what `prog` builds and is
-well formed, then whenever its constraints hold on `v`, the specification of `prog` holds of a
-result in a state that finishes as `chip`. -/
-theorem ChipSpec.holds {α : Type} {prog : BuilderM α} {φ : α → BuildState → (Nat → Bits) → Prop}
-    (h : ChipSpec prog φ) {chip : Chip} (hchip : (prog.run {}).2.finish = chip)
-    (hwf : chip.WellFormed = true) (v : Nat → Bits) (hv : chip.Holds v) :
+/-- The refusing chip holds on no assignment. -/
+theorem Chip.not_holds_refusing (widths : List Nat) (inputs : List NamedVector) (v : Nat → Bits) :
+    ¬ (Chip.refusing widths inputs).Holds v := by
+  intro h
+  have := h ⟨0, 0, 1, 2⟩ (by simp [Chip.refusing]) 0 (by decide)
+  simp [Chip.refusing, value, valueRev, Op.eval] at this
+
+/-- The refusing chip is not well formed. -/
+theorem Chip.not_wellFormed_refusing (widths : List Nat) (inputs : List NamedVector) :
+    (Chip.refusing widths inputs).WellFormed = false := by
+  have : (Chip.refusing widths inputs).WidthsFit = false := by
+    simp [Chip.WidthsFit, Chip.refusing, packWidths, packedWidth]
+  simp [Chip.WellFormed, this]
+
+/-- A checked chip is the chip checked, or the refusing chip. -/
+theorem Chip.checked_eq_or (chip declared : Chip) : chip.checked declared = chip ∨
+    chip.checked declared = Chip.refusing declared.committedWidths declared.inputs := by
+  unfold Chip.checked
+  split
+  · exact .inl rfl
+  · exact .inr rfl
+
+/-- A checked chip that holds on some assignment passed its check: it is the chip checked. -/
+theorem Chip.checked_of_holds {chip declared : Chip} {v : Nat → Bits}
+    (h : (chip.checked declared).Holds v) : chip.checked declared = chip := by
+  rcases Chip.checked_eq_or chip declared with hpass | hrefused
+  · exact hpass
+  · rw [hrefused] at h
+    exact absurd h (Chip.not_holds_refusing _ _ v)
+
+/-- A checked chip that is well formed passed its check: it is the chip checked. -/
+theorem Chip.checked_of_wellFormed {chip declared : Chip}
+    (h : (chip.checked declared).WellFormed = true) : chip.checked declared = chip := by
+  rcases Chip.checked_eq_or chip declared with hpass | hrefused
+  · exact hpass
+  · rw [hrefused, Chip.not_wellFormed_refusing] at h
+    cases h
+
+/-- A chip built in two parts is its whole program's, checked against what the first declares. -/
+theorem build_bind {α : Type} (declare : BuilderM α) (body : α → BuilderM Unit) :
+    build declare body =
+      ((declare >>= body).run {}).2.finish.checked (declare.run {}).2.finish := rfl
+
+/-- A chip built in one part is its program's, checked against itself. -/
+theorem build_eq (prog : BuilderM Unit) :
+    build prog = (prog.run {}).2.finish.checked (prog.run {}).2.finish := rfl
+
+/-- **A chip satisfies its program's specification.** If `chip` is the chip of `prog`, checked,
+and is sound, then whenever its constraints hold on `v`, the specification of `prog` holds of a
+result in a state that finishes as `chip`: a chip that holds passed its check. -/
+theorem ChipSpec.holds_checked {α : Type} {prog : BuilderM α}
+    {φ : α → BuildState → (Nat → Bits) → Prop} (h : ChipSpec prog φ) {declared chip : Chip}
+    (hchip : (prog.run {}).2.finish.checked declared = chip)
+    (hsound : chip.Sound = true) (v : Nat → Bits) (hv : chip.Holds v) :
     ∃ (r : α) (F : BuildState), F.finish = chip ∧ φ r F v := by
   obtain ⟨-, -, -, sem⟩ := h {} ⟨rfl, rfl⟩ trivial
   -- The result and final state, kept opaque so that nothing evaluates the builder program.
   generalize (prog.run {}).1 = r at sem
   generalize (prog.run {}).2 = F at sem hchip
   subst hchip
+  have hpass := Chip.checked_of_holds hv
+  rw [hpass] at hv hsound ⊢
   exact ⟨r, F, rfl, sem F v (Grows.refl _)
-    ⟨readsEarlier_of_wellFormed F hwf, (holds_finish F v).mp hv⟩⟩
+    ⟨readsEarlier_of_sound F hsound, (holds_finish F v).mp hv⟩⟩
+
+/-- `ChipSpec.holds_checked`, of the chip a program builds in one part. -/
+theorem ChipSpec.holds {prog : BuilderM Unit} {φ : Unit → BuildState → (Nat → Bits) → Prop}
+    (h : ChipSpec prog φ) {chip : Chip} (hchip : build prog = chip)
+    (hsound : chip.Sound = true) (v : Nat → Bits) (hv : chip.Holds v) :
+    ∃ (r : Unit) (F : BuildState), F.finish = chip ∧ φ r F v :=
+  h.holds_checked ((build_eq prog).symm.trans hchip) hsound v hv
+
+/-- `ChipSpec.holds_checked`, of the chip built from a declaration and a body. -/
+theorem ChipSpec.holds_declared {α : Type} {declare : BuilderM α} {body : α → BuilderM Unit}
+    {φ : Unit → BuildState → (Nat → Bits) → Prop} (h : ChipSpec (declare >>= body) φ)
+    {chip : Chip} (hchip : build declare body = chip)
+    (hsound : chip.Sound = true) (v : Nat → Bits) (hv : chip.Holds v) :
+    ∃ (r : Unit) (F : BuildState), F.finish = chip ∧ φ r F v :=
+  h.holds_checked ((build_bind declare body).symm.trans hchip) hsound v hv
 
 section Names
 
@@ -654,33 +746,33 @@ variable {F : BuildState} {chip : Chip} {v : Nat → Bits} {w : Nat}
 
 /-- An input of the state a chip finishes as: its word is the chip's input's. -/
 theorem BuildState.Input.word {name : String} {x : Vec w} (h : F.Input v name x)
-    (hF : F.finish = chip) (hwf : chip.WellFormed = true) :
+    (hF : F.finish = chip) (hsound : chip.Sound = true) :
     F.word v x = toWord w (v (chip.input name)) := by
   show toWord w (F.val v x.expr) = _
-  rw [h.val_eq (hF ▸ hwf), hF]
+  rw [h.val_eq (hF ▸ hsound), hF]
 
 /-- A one-bit input of the state a chip finishes as: its bit is the chip's input's. -/
 theorem BuildState.Input.bit {name : String} {x : Vec 1} (h : F.Input v name x)
-    (hF : F.finish = chip) (hwf : chip.WellFormed = true) :
+    (hF : F.finish = chip) (hsound : chip.Sound = true) :
     F.val v x.expr 0 = v (chip.input name) 0 := by
-  rw [h.val_eq (hF ▸ hwf), hF]
+  rw [h.val_eq (hF ▸ hsound), hF]
 
 /-- Inputs `name_0` onward of the state a chip finishes as: their words are the chip's
 inputs'. -/
 theorem BuildState.words_of_inputs {n : Nat} {name : String} {xs : Vector (Vec w) n}
     (h : ∀ k : Fin n, F.Input v (name ++ "_" ++ toString k.val) xs[k]) (hF : F.finish = chip)
-    (hwf : chip.WellFormed = true) :
+    (hsound : chip.Sound = true) :
     (Vector.ofFn fun k : Fin n => F.word v xs[k]) =
       Vector.ofFn fun k : Fin n => toWord w (v (chip.input (name ++ "_" ++ toString k.val))) := by
   apply Vector.ext; intro k hk
   simp only [Vector.getElem_ofFn]
-  exact (h ⟨k, hk⟩).word hF hwf
+  exact (h ⟨k, hk⟩).word hF hsound
 
 /-- An output of the state a chip finishes as: the chip's output's word is its. -/
 theorem BuildState.Output.word {name : String} {x : Vec w} (h : F.Output v name x)
-    (hF : F.finish = chip) (hwf : chip.WellFormed = true) :
+    (hF : F.finish = chip) (hsound : chip.Sound = true) :
     toWord w (v (chip.output name)) = F.word v x := by
-  have e := h.val_eq (hF ▸ hwf)
+  have e := h.val_eq (hF ▸ hsound)
   rw [hF] at e
   exact toWord_congr fun i hi => e i hi
 
