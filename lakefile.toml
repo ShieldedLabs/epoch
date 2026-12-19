@@ -15,5 +15,33 @@ name = "check-hash-gadget"
 root = "Epoch.Check.HashGadget"
 
 [[lean_exe]]
+name = "check-field-product"
+root = "Epoch.Check.FieldProduct"
+
+[[lean_exe]]
 name = "check-transaction"
 root = "Epoch.Check.Transaction"
+
+[[lean_exe]]
+name = "check-chord"
+root = "Epoch.Check.Chord"
+
+[[lean_exe]]
+name = "export-flat"
+root = "Epoch.Check.FlatExport"
+
+[[lean_exe]]
+name = "export-witness"
+root = "Epoch.Check.WitnessExport"
+
+[[lean_exe]]
+name = "export-step"
+root = "Epoch.Check.StepWitness"
+
+[[lean_exe]]
+name = "export-joinsplit"
+root = "Epoch.Check.JoinSplitWitness"
+
+[[lean_exe]]
+name = "check-hints"
+root = "Epoch.Check.Hints"

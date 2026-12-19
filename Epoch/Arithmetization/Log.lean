@@ -98,10 +98,19 @@ abbrev wordOf {w : Nat} (env : Env) (v : Value w) : BitVec w := toWord w (v.term
 abbrev wordsOf {w n : Nat} (env : Env) (v : Vector (Value w) n) : Vector (BitVec w) n :=
   Vector.ofFn fun k => wordOf env v[k]
 
+/-- What computes a private input that a program's chips check but nothing gives: bits `low` on of
+what hint `op` computes from `arguments`, each a number in limbs, least significant first. A limb
+is a value of the program made before the input. Only witness generation reads it. -/
+structure HintSource where
+  op : HintOp
+  arguments : List (List Term)
+  low : Nat
+
 /-- An entry of a log. -/
 inductive Entry where
-  /-- Private input `id`, of `width` bits. -/
-  | privateInput (id width : Nat)
+  /-- Private input `id`, of `width` bits, which `source` computes if there is one. A private
+  input is free whatever its source: the source says how an honest prover fills it. -/
+  | privateInput (id width : Nat) (source : Option HintSource := none)
   /-- Call `call`, of chip `chip`, with `inputs`. -/
   | call (chip : TypedChip) (call : Nat) (inputs : Values chip.interface.inputs)
   /-- An assertion that `value` is zero. -/
@@ -128,6 +137,13 @@ instance : Monad CircuitM where
 def privateInput (w : Nat) : CircuitM (Value w) := fun c =>
   (Value.whole w (.privateInput c.privateInputs), { c with privateInputs := c.privateInputs + 1 },
     [.privateInput c.privateInputs w])
+
+/-- A private input of `w` bits that a hint computes: bits `low` on of what `op` computes from
+`arguments`. To the program it is a private input like any other, which chips must check. -/
+def hintedInput (w : Nat) (op : HintOp) (arguments : List (List Term)) (low : Nat) :
+    CircuitM (Value w) := fun c =>
+  (Value.whole w (.privateInput c.privateInputs), { c with privateInputs := c.privateInputs + 1 },
+    [.privateInput c.privateInputs w (some ⟨op, arguments, low⟩)])
 
 /-- `n` private inputs of `w` bits. -/
 def privateInputs (n w : Nat) : CircuitM (Vector (Value w) n) :=
@@ -173,7 +189,7 @@ mutual
 /-- The counters after `e`, from `c`, if it numbers its calls and private inputs as they come
 and reads only those before it, and asserts only values of at most 64 bits. -/
 def Entry.numbered (c : Counters) : Entry → Option Counters
-  | .privateInput id _ =>
+  | .privateInput id _ _ =>
     if id = c.privateInputs then some { c with privateInputs := id + 1 } else none
   | .call _ k inputs =>
     if k = c.calls ∧ inputs.terms.all (·.Reads c.calls c.privateInputs) then
@@ -224,7 +240,7 @@ mutual
 /-- `e`'s calls and private inputs, made in the circuit builder, after calls placed as `homes`
 says. Returns where every call so far lives. -/
 def Entry.replay (homes : Homes) : Entry → AssemblyM Homes
-  | .privateInput _ width => do
+  | .privateInput _ width _ => do
     let _ ← Internal.privateInput width
     pure homes
   | .call T _ inputs => do
@@ -286,6 +302,28 @@ def assemble {α : Type} (program : CircuitM α) (publics : α → List Term) : 
   { c with errors := logErrors program publics ++
       ((if c.errors.isEmpty && !c.PlacementsFit then
           ["a copy constraint reads past a vector's width"] else []) ++ c.errors) }
+
+/-- `assemble`, running the program once: `assembled` and `logErrors` each run it, and a program
+is a function, which runs anew at each use. Compiled code runs this in place of `assemble`
+(`assemble_eq_assembleOnce`). -/
+def assembleOnce {α : Type} (program : CircuitM α) (publics : α → List Term) : Circuit :=
+  let r := program {}
+  let c := ((replayProgram r.2.2 (publics r.1)).run {}).2.finish
+  let logErrors :=
+    match Entry.numberedAll {} r.2.2 with
+    | none => ["the log numbers a call or private input out of order, or reads one before it"]
+    | some n =>
+      if (publics r.1).all fun t => t.width ≤ 64 && t.Reads n.calls n.privateInputs then
+        if (Entry.termsAll r.2.2 ++ publics r.1).all (·.ReadsPublicInputs (publics r.1)) then []
+        else ["a value reads a public value that is not a public input"]
+      else ["a public value is wider than 64 bits, or reads what does not exist"]
+  { c with errors := logErrors ++
+      ((if c.errors.isEmpty && !c.PlacementsFit then
+          ["a copy constraint reads past a vector's width"] else []) ++ c.errors) }
+
+@[csimp] theorem assemble_eq_assembleOnce : @assemble = @assembleOnce := by
+  funext α program publics
+  rfl
 
 /-- The bits of each variable, in the circuit `program` assembles, under assignment `e`. -/
 def assembledVal {α : Type} (program : CircuitM α) (publics : α → List Term) (e : Assignment) :

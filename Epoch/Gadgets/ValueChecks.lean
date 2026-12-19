@@ -93,12 +93,15 @@ def valueChecksInterface : Interface where
     ⟨1, 2, #v[enableSpendsId, enableOutputsId]⟩, ⟨64, 2, #v[balanceLowId, balanceHighId]⟩]
   outputs := [⟨64, 2, #v[nextBalanceLowId, nextBalanceHighId]⟩]
 
-/-- The value checks chip, with its interface: one kernel check, which builds the chip once. -/
+/-- Every check of the value checks chip: one kernel check, which builds the chip once. -/
+theorem valueChecksChecks : ChipChecks valueChecksInterface valueChecksChip := by decide +kernel
+
+/-- The value checks chip, with its interface. -/
 def valueChecks : TypedChip where
   name := "value checks"
   chip := valueChecksChip
   interface := valueChecksInterface
-  checks := by decide +kernel
+  sound := valueChecksChecks.sound
 
 /-! ## In a circuit -/
 

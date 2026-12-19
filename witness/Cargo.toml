@@ -1,0 +1,15 @@
+[package]
+name = "epoch-witness"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Witness generation for circuits written in the Lean builder of this repository"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+num-bigint = "0.4"
+num-integer = "0.1"
+rayon = "1.10"
+
+[profile.release]
+codegen-units = 1

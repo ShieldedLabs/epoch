@@ -353,7 +353,7 @@ theorem fits_of_misfits {s : CircuitBuilder} (h : s.misfits = []) :
 up to `cnt`, its public terms `ts`, and the checks lowering passed. -/
 structure AssemblyFacts (F : CircuitBuilder) (H : Homes) (log : List Entry) (ts : List Term)
     (cnt : Counters) : Prop where
-  inv      : ReplayInv F H
+  inv      : ReplayInv (·.WellFormed = true) F H
   placed   : Entry.PlacedAll F H log
   num      : Entry.numberedAll {} log = some cnt
   size     : cnt.calls = H.size
@@ -367,7 +367,8 @@ structure AssemblyFacts (F : CircuitBuilder) (H : Homes) (log : List Entry) (ts 
   inputs   : ∀ t ∈ Entry.termsAll log ++ ts, t.ReadsPublicInputs ts = true
 
 /-- Two private inputs do not live in one vector. -/
-theorem home_inj {F : CircuitBuilder} {H : Homes} (hinv : ReplayInv F H) {p q : Nat}
+theorem home_inj {F : CircuitBuilder} {H : Homes}
+    (hinv : ReplayInv (·.WellFormed = true) F H) {p q : Nat}
     {home : InvocationVector} (hp : F.home? p = some home) (hq : F.home? q = some home) :
     p = q := by
   obtain ⟨-, i, hi, hci, hsi⟩ := hinv.homeOK p home hp
@@ -385,7 +386,8 @@ theorem home_inj {F : CircuitBuilder} {H : Homes} (hinv : ReplayInv F H) {p q : 
   simpa using hsj
 
 /-- A vector a private input lives in holds that private input's bits. -/
-theorem assignmentOf_home {F : CircuitBuilder} {H : Homes} (hinv : ReplayInv F H) (env : Env)
+theorem assignmentOf_home {F : CircuitBuilder} {H : Homes}
+    (hinv : ReplayInv (·.WellFormed = true) F H) (env : Env)
     (ts : List Term) {pid : Nat} {home : InvocationVector} (hh : F.home? pid = some home) :
     (assignmentOf F H env ts).vec home = env (.privateInput pid) := by
   have hlt : pid < F.privateInputs.size := by
@@ -405,7 +407,8 @@ theorem assignmentOf_home {F : CircuitBuilder} {H : Homes} (hinv : ReplayInv F H
   rw [hfind]
 
 /-- A vector no private input lives in holds its call's bits. -/
-theorem assignmentOf_call {F : CircuitBuilder} {H : Homes} (hinv : ReplayInv F H) (env : Env)
+theorem assignmentOf_call {F : CircuitBuilder} {H : Homes}
+    (hinv : ReplayInv (·.WellFormed = true) F H) (env : Env)
     (ts : List Term) {k : Nat} (hk : k < H.toList.length) (id : Nat)
     (hnot : ∀ pid, F.home? pid ≠ some ⟨H.toList[k].1, H.toList[k].2, id⟩) :
     (assignmentOf F H env ts).vec ⟨H.toList[k].1, H.toList[k].2, id⟩ = env (.call k id) := by
@@ -531,7 +534,7 @@ theorem AssemblyFacts.home_bits {env : Env} (hlog : Entry.HoldsAll env log) {pid
     -- The call passes this private input whole, and its input vector holds what it passes.
     have hholds := Entry.holdsAll_calls env log hlog ce hce
     have hfl := (flatten_of_inputsAre env ce.k ce.inputs hholds.2).getElem i'
-      (by rw [← (congrArg List.length ce.T.checks.1.1)]; simpa using hi')
+      (by rw [← (congrArg List.length ce.T.inputs_flatten)]; simpa using hi')
       (by rw [terms_length]; exact hi')
     rw [flatten_inputs ce.T hi'] at hfl
     rw [hci] at hi ⊢
@@ -707,7 +710,7 @@ theorem AssemblyFacts.holds {env : Env} (hlog : Entry.HoldsAll env log) :
           assignmentOf_call hf.inv env ts hk _ (by rw [hkeq]; exact hnot)]
         have hholds := (Entry.holdsAll_calls env log hlog ce hce).2
         have hfl := (flatten_of_inputsAre env ce.k ce.inputs hholds).getElem i
-          (by rw [← (congrArg List.length ce.T.checks.1.1)]; simpa using hi)
+          (by rw [← (congrArg List.length ce.T.inputs_flatten)]; simpa using hi)
           (by rw [terms_length]; exact hi)
         rw [flatten_inputs ce.T hi] at hfl
         exact hfl row hrow
@@ -749,17 +752,19 @@ end Facts
 
 /-! ## The assembled circuit, from lowering -/
 
-/-- What the circuit builder holds after a program is assembled, if its circuit lowers; and its
-public terms are at most 64 bits. -/
+/-- What the circuit builder holds after a program whose chips are well formed is assembled, if
+its circuit lowers; and its public terms are at most 64 bits. -/
 theorem assemblyFacts_of_lower {α : Type} {program : CircuitM α} {publics : α → List Term}
-    {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C) :
+    {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
+    (hchips : Entry.ChipsSatisfyAll (·.WellFormed = true) (program {}).2.2) :
     ∃ cnt, AssemblyFacts (assembled program publics).1 (assembled program publics).2
       (program {}).2.2 (publics (program {}).1) cnt ∧
       (assembled program publics).1.finish.PlacementsFit = true ∧
       ∀ t ∈ publics (program {}).1, t.width ≤ 64 := by
   obtain ⟨cnt, hnum, hpub, hin⟩ := log_of_lower hC
   obtain ⟨-, -, ⟨hpw, hpo, hsize, hpriv, hinv, hpl, ha⟩, -⟩ :=
-    replayProgram_spec _ _ hnum (fun t ht => (hpub t ht).1) {} (fun _ h => absurd h (by simp)) rfl
+    replayProgram_spec _ _ _ hnum hchips (fun t ht => (hpub t ht).1) {}
+      (fun _ h => absurd h (by simp)) rfl
   -- What lowering checked of the circuit itself: no misfits, and placements that fit.
   have herr := errors_of_lower hC
   simp only [assemble, List.append_eq_nil_iff] at herr
@@ -779,17 +784,19 @@ theorem assemblyFacts_of_lower {α : Type} {program : CircuitM α} {publics : α
 /-- **Assembling is complete.** If the circuit a program assembles lowers to `C`, then from
 private inputs `privates` and public values `publicValues` under which each call's chip holds on
 what it computes from what the call passes, and each asserted value is zero
-(`Entry.CallsHoldAll`, which `CallsComplete` gives for any bits), the witness generation computes
+(`Entry.CallsHoldAll`, which `CallsComplete` gives for any bits), and whose chips are well formed
+(which `CallsComplete` gives too), the witness generation computes
 satisfies `C` on the public input of its public terms' bits: for a public input, public value `j`
 made public as itself, `publicValues j` below its width. -/
 theorem assemble_complete {α : Type} (program : CircuitM α) (publics : α → List Term)
     {C : R1CS.ChipSystem} (hC : (assemble program publics).lower = some C)
     (privates publicValues : Nat → Bits)
+    (hchips : Entry.ChipsSatisfyAll (·.WellFormed = true) (program {}).2.2)
     (hcalls : Entry.CallsHoldAll (computedEnv program privates publicValues) (program {}).2.2) :
     C.Satisfies (assembledPublic program publics C privates publicValues)
       (assembledWitness program publics C privates publicValues) := by
-  obtain ⟨cnt, hf, hpfit, hw⟩ := assemblyFacts_of_lower hC
-  have hlog := holdsAll_computedEnv hf.num privates publicValues hcalls
+  obtain ⟨cnt, hf, hpfit, hw⟩ := assemblyFacts_of_lower hC hchips
+  have hlog := holdsAll_computedEnv hf.num privates publicValues hchips hcalls
   have hholds := hf.holds hlog
   -- The assembled circuit is the builder's, finished, with more errors that lowering ruled out.
   have hregions : (assemble program publics).regions = (assembled program publics).1.regions :=

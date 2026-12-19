@@ -3,23 +3,12 @@ import Epoch.Arithmetization.Lowering
 /-!
 # Layout: blocks do not overlap
 
-Placing blocks in order, each at the next multiple of its width, puts each after the one before,
+Placing blocks in order, each where the one before ends, puts each after the one before,
 and all before where the last ends; a power of two at least as large holds them. So a chip's
 committed vectors have disjoint columns inside its invocation's words.
 -/
 
 namespace Arithmetization
-
-theorem le_nextMultiple (cursor w : Nat) : cursor ≤ nextMultiple cursor w := by
-  unfold nextMultiple
-  split
-  · exact Nat.le_refl _
-  · next hw =>
-    have hpos : 0 < w := Nat.pos_of_ne_zero hw
-    have := Nat.div_add_mod (cursor + w - 1) w
-    have := Nat.mod_lt (cursor + w - 1) hpos
-    have : (cursor + w - 1) / w * w = w * ((cursor + w - 1) / w) := Nat.mul_comm _ _
-    omega
 
 theorem length_placeBlocks : ∀ (cursor : Nat) (ws : List Nat), (placeBlocks cursor ws).length =
     ws.length
@@ -29,8 +18,7 @@ theorem length_placeBlocks : ∀ (cursor : Nat) (ws : List Nat), (placeBlocks cu
 theorem le_blocksEnd : ∀ (cursor : Nat) (ws : List Nat), cursor ≤ blocksEnd cursor ws
   | _, [] => Nat.le_refl _
   | cursor, w :: ws => by
-    have := le_nextMultiple cursor w
-    have := le_blocksEnd (nextMultiple cursor w + w) ws
+    have := le_blocksEnd (cursor + w) ws
     simp only [blocksEnd]; omega
 
 /-- Each block starts at or after the cursor, ends by the end of all, and ends before each later
@@ -44,19 +32,18 @@ theorem placeBlocks_spec : ∀ (cursor : Nat) (ws : List Nat) (i : Nat) (hi : i 
         (placeBlocks cursor ws)[j]'(by rw [length_placeBlocks]; exact hj)
   | _, [], _, hi => absurd hi (by simp)
   | cursor, w :: ws, i, hi => by
-    have hn := le_nextMultiple cursor w
-    have hend := le_blocksEnd (nextMultiple cursor w + w) ws
+    have hend := le_blocksEnd (cursor + w) ws
     cases i with
     | zero =>
       simp only [placeBlocks, List.getElem_cons_zero, blocksEnd]
-      refine ⟨hn, hend, fun j hj hij => ?_⟩
+      refine ⟨Nat.le_refl _, hend, fun j hj hij => ?_⟩
       cases j with
       | zero => omega
       | succ j =>
         simp only [List.getElem_cons_succ]
         exact (placeBlocks_spec _ ws j (by simpa using hj)).1
     | succ i =>
-      have rest := placeBlocks_spec (nextMultiple cursor w + w) ws i (by simpa using hi)
+      have rest := placeBlocks_spec (cursor + w) ws i (by simpa using hi)
       simp only [placeBlocks, List.getElem_cons_succ, blocksEnd]
       refine ⟨by omega, rest.2.1, fun j hj hij => ?_⟩
       cases j with

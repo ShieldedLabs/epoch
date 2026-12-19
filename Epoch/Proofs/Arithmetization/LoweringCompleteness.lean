@@ -28,13 +28,14 @@ theorem lower_complete (chip : Chip) (name : String) (ports : List PortSpec)
   apply BitVec.eq_of_getLsbD_eq
   intro k hk
   rw [BitVec.getLsbD_and]
-  simp only [Chip.lower, getElem_gateOperands _ _ _ _ _ _ _ hg']
+  simp only [Chip.lower, getElem_gateOperands _ _ _ _ _ _ hg']
   rw [lane_operandOfForms (numWords := 2 ^ (chip.columnBits - 6)) w _ ⟨k, hk⟩,
     lane_operandOfForms (numWords := 2 ^ (chip.columnBits - 6)) w _ ⟨k, hk⟩,
     lane_operandOfForms (numWords := 2 ^ (chip.columnBits - 6)) w _ ⟨k, hk⟩]
   dsimp only
-  simp only [Chip.rowForm]
+  simp only [rowForm]
   generalize hr : 64 * g + k = r
+  simp only [rowOwners_getElem?]
   cases hfind : chip.placedConstraints.find?
       (fun c => decide (c.row ≤ r) && decide (r < c.row + c.width)) with
   | none =>

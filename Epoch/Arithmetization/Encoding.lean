@@ -86,7 +86,7 @@ def Memo.bits (m : Memo) : Bits := fun i =>
   if i < m.width ∧ i < 64 then m.word.getLsbD i else m.rest i
 
 /-- The bits below `w` and 64 of what source `source` computes (`WitnessSource.compute`) for a
-vector of width `w`, a sum computed once rather than once per bit. -/
+vector of width `w`, a sum or a hint computed once rather than once per bit. -/
 def WitnessSource.word (val : Nat → Bits) (w : Nat) (input : Bits) : WitnessSource → BitVec 64
   | .sum x y mask => ((toWord w (val x) + toWord w (val y)) ^^^
       ((mask.map fun m => toWord w (val m)).getD 0)).setWidth 64
@@ -95,6 +95,7 @@ def WitnessSource.word (val : Nat → Bits) (w : Nat) (input : Bits) : WitnessSo
   | .carryOut x y c width =>
     if ((toWord width (val x)).toNat + (toWord width (val y)).toNat +
       (val c 0).toNat).testBit width then 1 else 0
+  | .hint op args low => (BitVec.ofNat w (hintValue val op args >>> low)).setWidth 64
   | source => toWord 64 fun i => decide (i < w) && source.compute val w input i
 
 /-- Entry `i` of `table`, or `default` past its end. -/

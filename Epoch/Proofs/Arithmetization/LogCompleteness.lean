@@ -25,9 +25,11 @@ namespace Arithmetization
 
 /-! ## Complete chips -/
 
-/-- Chip `T` holds on what it computes from any inputs: it asserts nothing its sources do not
-compute, as with a chip whose program adds no assertions (`CompleteSpec.holds_compute`). -/
-def TypedChip.Complete (T : TypedChip) : Prop := ∀ inputs, T.chip.Holds (T.chip.compute inputs)
+/-- Chip `T` is well formed, and holds on what it computes from any inputs: it asserts nothing
+its sources do not compute, as with a chip whose program adds no assertions
+(`CompleteSpec.holds_compute`). -/
+def TypedChip.Complete (T : TypedChip) : Prop :=
+  T.chip.WellFormed = true ∧ ∀ inputs, T.chip.Holds (T.chip.compute inputs)
 
 mutual
 /-- Every chip entry `e` calls is complete, and it asserts nothing, since an assertion holds only
@@ -78,7 +80,7 @@ mutual
 /-- Complete chips hold on what they compute, in any environment. -/
 theorem callsHold_of_complete (env : Env) : ∀ e : Entry, e.CallsComplete → e.CallsHold env
   | .privateInput .., _ => trivial
-  | .call _ _ _, h => h _
+  | .call _ _ _, h => h.2 _
   | .assertZero _, h => h.elim
   | .composite _ entries, h => callsHoldAll_of_complete env entries h
 
@@ -87,6 +89,22 @@ theorem callsHoldAll_of_complete (env : Env) : ∀ es : List Entry, Entry.CallsC
     Entry.CallsHoldAll env es
   | [], _ => trivial
   | e :: es, h => ⟨callsHold_of_complete env e h.1, callsHoldAll_of_complete env es h.2⟩
+end
+
+mutual
+/-- Complete chips are well formed. -/
+theorem chipsSatisfy_of_complete : ∀ e : Entry, e.CallsComplete →
+    e.ChipsSatisfy (·.WellFormed = true)
+  | .privateInput .., _ => trivial
+  | .call _ _ _, h => h.1
+  | .assertZero _, _ => trivial
+  | .composite _ entries, h => chipsSatisfyAll_of_complete entries h
+
+/-- `chipsSatisfy_of_complete`, over a list. -/
+theorem chipsSatisfyAll_of_complete : ∀ es : List Entry, Entry.CallsCompleteAll es →
+    Entry.ChipsSatisfyAll (·.WellFormed = true) es
+  | [], _ => trivial
+  | e :: es, h => ⟨chipsSatisfy_of_complete e h.1, chipsSatisfyAll_of_complete es h.2⟩
 end
 
 /-- Every chip program `prog` calls, from any counters, is complete. -/
@@ -251,19 +269,18 @@ theorem inputBits_congr {segments : List Segment} {env env' : Env} (inputs : Val
     exact h t (List.of_mem_zip (List.mem_of_find?_eq_some hf)).2
 
 /-- A call's computed input vectors are the values it passes. -/
-theorem compute_inputs {T : TypedChip} {env envF : Env} {k : Nat} {c : Counters}
-    (inputs : Values T.interface.inputs)
+theorem compute_inputs {T : TypedChip} (hwf : T.chip.WellFormed = true) {env envF : Env}
+    {k : Nat} {c : Counters} (inputs : Values T.interface.inputs)
     (hreads : inputs.terms.all (·.Reads c.calls c.privateInputs) = true)
     (hcalls : ∀ k' id, k' < c.calls → envF (.call k' id) = env (.call k' id))
     (hprivates : ∀ id, envF (.privateInput id) = env (.privateInput id))
     (hpublics : ∀ id, envF (.publicValue id) = env (.publicValue id))
     (hk : ∀ id, envF (.call k id) = T.chip.compute (inputBits env T.interface.inputs inputs) id) :
     InputsAre envF k T.interface.inputs inputs := by
-  have hwf := T.checks.2.1
   have hplain := Chip.WellFormed.inputsPlain hwf
   simp only [Chip.InputsPlain, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true,
     beq_iff_eq] at hplain
-  have hof := T.checks.1.1
+  have hof := T.inputs_flatten
   have hflatIds : (Segment.flatten T.interface.inputs).map (·.1) = T.chip.inputs.map (·.id) := by
     rw [← hof, List.map_map]; rfl
   have hlen : (Segment.flatten T.interface.inputs).length = inputs.terms.length := by
@@ -298,14 +315,15 @@ theorem compute_inputs {T : TypedChip} {env envF : Env} {k : Nat} {c : Counters}
 mutual
 /-- **An entry holds in the computed environment**: in every environment that agrees with
 it on the calls so far, the private inputs and the public values, if each call's chip holds there
-on what it computes from what the call passes and each value it asserts is zero there. -/
+on what it computes from what the call passes and each value it asserts is zero there, and the
+chips it calls are well formed. -/
 theorem compute_holds : ∀ (e : Entry) (c c' : Counters) (env envF : Env),
-    e.numbered c = some c' → e.CallsHold envF →
+    e.numbered c = some c' → e.ChipsSatisfy (·.WellFormed = true) → e.CallsHold envF →
     (∀ k id, k < c'.calls → envF (.call k id) = e.compute env (.call k id)) →
     (∀ id, envF (.privateInput id) = env (.privateInput id)) →
     (∀ id, envF (.publicValue id) = env (.publicValue id)) → e.Holds envF
-  | .privateInput .., _, _, _, _, _, _, _, _, _ => trivial
-  | .call T k inputs, c, c', env, envF, h, hT, hcalls, hprivates, hpublics => by
+  | .privateInput .., _, _, _, _, _, _, _, _, _, _ => trivial
+  | .call T k inputs, c, c', env, envF, h, hwf, hT, hcalls, hprivates, hpublics => by
     simp only [Entry.numbered] at h
     split at h
     · next hk =>
@@ -313,7 +331,7 @@ theorem compute_holds : ∀ (e : Entry) (c c' : Counters) (env envF : Env),
       have hk' : ∀ id, envF (.call k id) =
           T.chip.compute (inputBits env T.interface.inputs inputs) id := fun id => by
         rw [hcalls k id (by simp)]; simp [Entry.compute]
-      refine ⟨?_, compute_inputs (c := c) inputs hk.2 (fun k' id hk'' => ?_) hprivates hpublics
+      refine ⟨?_, compute_inputs hwf (c := c) inputs hk.2 (fun k' id hk'' => ?_) hprivates hpublics
         hk'⟩
       · have : (fun id => envF (.call k id)) =
             T.chip.compute (inputBits env T.interface.inputs inputs) := funext hk'
@@ -327,26 +345,27 @@ theorem compute_holds : ∀ (e : Entry) (c c' : Counters) (env envF : Env),
         simp only [Entry.compute]
         rw [ite_eq_right_iff.mpr (fun h => absurd h (by omega))]
     · cases h
-  | .assertZero _, _, _, _, _, _, hT, _, _, _ => hT
-  | .composite _ entries, c, c', env, envF, h, hT, hcalls, hprivates, hpublics =>
-    computeAll_holds entries c c' env envF h hT hcalls hprivates hpublics
+  | .assertZero _, _, _, _, _, _, _, hT, _, _, _ => hT
+  | .composite _ entries, c, c', env, envF, h, hwf, hT, hcalls, hprivates, hpublics =>
+    computeAll_holds entries c c' env envF h hwf hT hcalls hprivates hpublics
 
 /-- **Entries hold in the computed environment.** -/
 theorem computeAll_holds : ∀ (es : List Entry) (c c' : Counters) (env envF : Env),
-    Entry.numberedAll c es = some c' → Entry.CallsHoldAll envF es →
+    Entry.numberedAll c es = some c' → Entry.ChipsSatisfyAll (·.WellFormed = true) es →
+    Entry.CallsHoldAll envF es →
     (∀ k id, k < c'.calls → envF (.call k id) = Entry.computeAll env es (.call k id)) →
     (∀ id, envF (.privateInput id) = env (.privateInput id)) →
     (∀ id, envF (.publicValue id) = env (.publicValue id)) → Entry.HoldsAll envF es
-  | [], _, _, _, _, _, _, _, _, _ => trivial
-  | e :: es, c, c', env, envF, h, hT, hcalls, hprivates, hpublics => by
+  | [], _, _, _, _, _, _, _, _, _, _ => trivial
+  | e :: es, c, c', env, envF, h, hwf, hT, hcalls, hprivates, hpublics => by
     simp only [Entry.numberedAll] at h
     cases he : e.numbered c with
     | none => simp [he] at h
     | some c₁ =>
       simp only [he, Option.bind_some] at h
       have h₂ := (numberedAll_le es c₁ c' h).1
-      refine ⟨compute_holds e c c₁ env envF he hT.1 (fun k id hk => ?_) hprivates hpublics,
-        computeAll_holds es c₁ c' (e.compute env) envF h hT.2 hcalls (fun id => ?_)
+      refine ⟨compute_holds e c c₁ env envF he hwf.1 hT.1 (fun k id hk => ?_) hprivates hpublics,
+        computeAll_holds es c₁ c' (e.compute env) envF h hwf.2 hT.2 hcalls (fun id => ?_)
           (fun id => ?_)⟩
       · rw [hcalls k id (by omega)]
         exact computeAll_frame es c₁ c' _ h _ fun k' id' hv => by cases hv; omega
@@ -372,13 +391,14 @@ theorem computedEnv_publicValue {α : Type} {program : CircuitM α} {c : Counter
 
 /-- **A program's log holds in the environment witness generation computes**, from private
 inputs `privates` and public values `publicValues`, if each call's chip holds there on what it
-computes from what the call passes, and each value it asserts zero is zero there, and the log is
-numbered as lowering checks. -/
+computes from what the call passes, and each value it asserts zero is zero there, the chips it
+calls are well formed, and the log is numbered as lowering checks. -/
 theorem holdsAll_computedEnv {α : Type} {program : CircuitM α} {c : Counters}
     (hnum : Entry.numberedAll {} (program {}).2.2 = some c) (privates publicValues : Nat → Bits)
+    (hchips : Entry.ChipsSatisfyAll (·.WellFormed = true) (program {}).2.2)
     (hcalls : Entry.CallsHoldAll (computedEnv program privates publicValues) (program {}).2.2) :
     Entry.HoldsAll (computedEnv program privates publicValues) (program {}).2.2 :=
-  computeAll_holds _ {} c _ _ hnum hcalls (fun _ _ _ => rfl)
+  computeAll_holds _ {} c _ _ hnum hchips hcalls (fun _ _ _ => rfl)
     (computedEnv_privateInput hnum privates publicValues)
     (computedEnv_publicValue hnum privates publicValues)
 
@@ -396,6 +416,9 @@ theorem WitnessSource.getLsbD_word (val : Nat → Bits) (w : Nat) (input : Bits)
   | carryOut x y c width =>
     simp only [WitnessSource.word, WitnessSource.compute]
     split <;> rename_i ht <;> simp [ht]
+  | hint op args low =>
+    simp only [WitnessSource.word, WitnessSource.compute, BitVec.getLsbD_setWidth,
+      BitVec.getLsbD_ofNat, Nat.testBit_shiftRight, h, hw, decide_true, Bool.true_and]
   | _ => simp [WitnessSource.word, WitnessSource.compute, h, hw]
 
 /-- A table whose entries hold `f`: looking it up is `f`. -/
@@ -490,7 +513,7 @@ theorem callsEnv_computeCalls (privates publicValues : Nat → Bits) : ∀ (e : 
     calls.size = c.calls → (e.computeCalls privates publicValues calls).size = c'.calls ∧
       callsEnv privates publicValues (e.computeCalls privates publicValues calls) =
         e.compute (callsEnv privates publicValues calls)
-  | .privateInput id w, calls, c, c', h, hs => by
+  | .privateInput id w _, calls, c, c', h, hs => by
     simp only [Entry.numbered] at h
     split at h
     · cases h; exact ⟨hs, rfl⟩

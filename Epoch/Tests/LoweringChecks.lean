@@ -34,7 +34,7 @@ def idTyped : TypedChip where
   name := "id"
   chip := idChip
   interface := ⟨[⟨8, 1, #v[0]⟩], [⟨8, 1, #v[1]⟩]⟩
-  checks := by decide +kernel
+  sound := by decide +kernel
 
 /-- A chip with no inputs, whose output is a constant. -/
 def constantTyped : TypedChip where
@@ -43,7 +43,7 @@ def constantTyped : TypedChip where
     let c ← constant 8 1
     output "c" c
   interface := ⟨[], [⟨8, 1, #v[0]⟩]⟩
-  checks := by decide +kernel
+  sound := by decide +kernel
 
 /-- A chip with a 128-bit input it asserts is zero. -/
 def wideChip : Chip := build do

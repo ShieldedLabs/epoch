@@ -162,7 +162,7 @@ theorem valueChecksProgram_spec :
     rw [wones] at hnextHigh
     omega
 
-theorem valueChecksChip_wellFormed : valueChecksChip.WellFormed = true := valueChecks.checks.2.1
+theorem valueChecksChip_sound : valueChecksChip.Sound = true := valueChecks.sound.2.1
 
 /-- **Soundness of the value checks chip.** If its constraints hold on committed vectors `v`: a
 spent note of non-zero value has every word of its root XOR the anchor zero, spends and outputs
@@ -178,16 +178,17 @@ theorem valueChecks_sound (v : Nat → Bits) (h : valueChecksChip.Holds v) :
         (toWord 64 (v valueOldId)).toNat - (toWord 64 (v valueNewId)).toNat) % 2 ^ 128 := by
   obtain ⟨-, F, hF, vo, vn, bl, bh, nl, nh, rxa, enS, enO, hvo, hvn, hrxa, henS, henO, hbl, hbh,
     hnl, hnh, hroot, hspend, houtput, hbalance⟩ :=
-    valueChecksProgram_spec.holds valueChecksChip_eq.symm valueChecksChip_wellFormed v h
-  have hwf := valueChecksChip_wellFormed
-  rw [hvo.word hF hwf] at hroot hspend hbalance
-  rw [hvn.word hF hwf] at houtput hbalance
-  rw [hbl.word hF hwf, hbh.word hF hwf, ← hnl.word hF hwf, ← hnh.word hF hwf] at hbalance
-  rw [henS.bit hF hwf] at hspend
-  rw [henO.bit hF hwf] at houtput
+    valueChecksProgram_spec.holds valueChecksChip_eq.symm valueChecksChip_sound v h
+  have hsound := valueChecksChip_sound
+  rw [hvo.word hF hsound] at hroot hspend hbalance
+  rw [hvn.word hF hsound] at houtput hbalance
+  rw [hbl.word hF hsound, hbh.word hF hsound, ← hnl.word hF hsound,
+    ← hnh.word hF hsound] at hbalance
+  rw [henS.bit hF hsound] at hspend
+  rw [henO.bit hF hsound] at houtput
   refine ⟨fun hne k => ?_, hspend, houtput, hbalance⟩
   show toWord 32 (v (valueChecksChip.input ("root_xor_anchor" ++ "_" ++ toString k.val))) = 0
-  rw [← (hrxa k).word hF hwf]
+  rw [← (hrxa k).word hF hsound]
   exact hroot hne k
 
 /-- **The value checks of one Action, in a circuit program.** A spent note of non-zero value has

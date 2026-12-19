@@ -5,9 +5,11 @@ import Epoch.Arithmetization.Circuit
 
 Where everything goes.
 
-- One invocation of a chip: each committed vector and AND constraint goes at the next multiple
-  of its width, in order; the invocation has the least power of two of columns, and of rows,
-  that holds them, and at least one 64-bit word of each.
+- One invocation of a chip: its committed vectors go one after another, in order, with no gap,
+  and so do its AND constraints; the invocation has the least power of two of columns, and of
+  rows, that holds them, and at least one 64-bit word of each. Lowering reads columns and rows
+  bit by bit, so a vector may start at any column and cross a word, and a gap would only add
+  words: a chip of odd-width vectors that fills its invocation needs them packed.
 - A circuit: each region's invocations are one span of columns and one of rows, aligned to
   an invocation. Spans go in order of alignment, largest first.
 -/
@@ -17,28 +19,20 @@ namespace Arithmetization
 /-- The least `k` with `n ≤ 2 ^ k`: log2 of the power of two that holds `n` items. -/
 def ceilLog2 (n : Nat) : Nat := if n ≤ 1 then 0 else Nat.log2 (n - 1) + 1
 
-/-- The first multiple of `w` at or after `cursor`: where a block of width `w` goes. A block of
-width 0 goes at the cursor. -/
-def nextMultiple (cursor w : Nat) : Nat := if w = 0 then cursor else (cursor + w - 1) / w * w
-
-/-- The first column of each block of widths `widths`, placed in order from `cursor`, each at
-the next multiple of its width. -/
+/-- The first column of each block of widths `widths`, placed in order from `cursor`, each
+where the one before ends. -/
 def placeBlocks : Nat → List Nat → List Nat
   | _, [] => []
-  | cursor, w :: ws =>
-    let column := nextMultiple cursor w
-    column :: placeBlocks (column + w) ws
+  | cursor, w :: ws => cursor :: placeBlocks (cursor + w) ws
 
 /-- An AND constraint with its first row: bit `i` is at row `row + i`. -/
 structure PlacedConstraint extends AndConstraint where
   row : Nat
 
-/-- The constraints placed in order from row `cursor`, each at the next multiple of its width. -/
+/-- The constraints placed in order from row `cursor`, each where the one before ends. -/
 def placeConstraints : Nat → List AndConstraint → List PlacedConstraint
   | _, [] => []
-  | cursor, c :: cs =>
-    let row := nextMultiple cursor c.width
-    { c with row } :: placeConstraints (row + c.width) cs
+  | cursor, c :: cs => { c with row := cursor } :: placeConstraints (cursor + c.width) cs
 
 /-- The first column of each committed vector of `chip`. -/
 def Chip.columns (chip : Chip) : List Nat := placeBlocks 0 chip.committedWidths
@@ -57,7 +51,7 @@ def rowsFitFrom (bound : Nat) : Nat → List PlacedConstraint → Bool
 /-- Where the last of the blocks of widths `widths` ends, placed in order from `cursor`. -/
 def blocksEnd : Nat → List Nat → Nat
   | cursor, [] => cursor
-  | cursor, w :: ws => blocksEnd (nextMultiple cursor w + w) ws
+  | cursor, w :: ws => blocksEnd (cursor + w) ws
 
 /-- log2 of the size of an invocation whose blocks end at `cursor`: the least power of two at
 or above it, and at least one word. -/
@@ -76,6 +70,9 @@ def Chip.RowsFit (chip : Chip) : Bool :=
   rowsFitFrom (2 ^ chip.rowBits) 0 chip.placedConstraints
 
 /-! ## Circuits -/
+
+/-- The first multiple of `w` at or after `cursor`, or `cursor` if `w` is 0. -/
+def nextMultiple (cursor w : Nat) : Nat := if w = 0 then cursor else (cursor + w - 1) / w * w
 
 /-- Places spans of `(log2 of alignment, length)`, largest alignment first and otherwise in the
 order given, each at the next multiple of its alignment. Returns each span's offset, in the

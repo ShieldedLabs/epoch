@@ -50,6 +50,18 @@ theorem Form.eval_add (bit : Nat → Bool) (f g : Form) :
   cases xorColumns bit f.cols <;> cases xorColumns bit g.cols <;> cases f.const <;>
     cases g.const <;> rfl
 
+theorem eval_maskedForm (bit : Nat → Bool) (f : Nat → Form) (g : Nat → Bool) (mask : Nat)
+    (h : ∀ n, (f n).eval bit = g n) :
+    ∀ n : Nat, (maskedForm f mask n).eval bit = maskedParity g mask n
+  | 0 => rfl
+  | n + 1 => by
+    simp only [maskedForm, maskedParity]
+    split
+    · next hm => rw [Form.eval_add, eval_maskedForm bit f g mask h n, h n, hm, Bool.true_and]
+    · next hm =>
+      rw [eval_maskedForm bit f g mask h n, Bool.not_eq_true] at *
+      simp [hm]
+
 /-- **Forms compute values.** Each bit's form, evaluated on the invocation's columns, is the bit's
 value on the committed vectors those columns hold. -/
 theorem eval_formRev (col : Nat → Nat) (bit : Nat → Bool) (es : List Expression) (j i : Nat) :
@@ -71,6 +83,14 @@ theorem eval_formRev (col : Nat → Nat) (bit : Nat → Bool) (es : List Express
         · rfl
       | broadcast x => simp only [Op.form, Op.eval, ih]
       | slice x low => simp only [Op.form, Op.eval, ih]
+      | place x low width =>
+        simp only [Op.form, Op.eval]
+        split
+        · next h => simp [h, ih]
+        · next h => simp [h, Form.zero, Form.eval]
+      | linear x masks =>
+        simp only [Op.form, Op.eval]
+        exact eval_maskedForm bit _ _ _ (fun n => ih x n) 64
     · exact ih _ _
 
 /-! ## The form table -/
@@ -159,14 +179,39 @@ theorem placeConstraints_getElem : ∀ (cursor : Nat) (cs : List AndConstraint) 
     simp only [placeConstraints, List.getElem_cons_succ]
     exact placeConstraints_getElem _ cs k _
 
+/-- Position `r` of the row owners of constraints placed from `cursor` is the constraint that
+holds row `cursor + r`. -/
+theorem rowOwners_placeConstraints : ∀ (cs : List AndConstraint) (cursor r : Nat),
+    ((placeConstraints cursor cs).flatMap fun c => List.replicate c.width c)[r]? =
+      (placeConstraints cursor cs).find? fun c => c.row ≤ cursor + r ∧ cursor + r < c.row + c.width
+  | [], _, _ => by simp [placeConstraints]
+  | c :: cs, cursor, r => by
+    simp only [placeConstraints, List.flatMap_cons, List.find?_cons]
+    by_cases hr : r < c.width
+    · have : cursor + r < cursor + c.width := by omega
+      simp [List.getElem?_append_left, hr, this]
+    · have hge : ¬ cursor + r < cursor + c.width := by omega
+      rw [List.getElem?_append_right (by simpa using Nat.le_of_not_lt hr)]
+      simp only [List.length_replicate, Nat.le_add_right, hge, and_false, decide_false]
+      rw [rowOwners_placeConstraints cs (cursor + c.width) (r - c.width)]
+      congr 1
+      funext p
+      rw [show cursor + c.width + (r - c.width) = cursor + r from by omega]
+
+/-- Each row's owner is the constraint placed over it. -/
+theorem rowOwners_getElem? (chip : Chip) (r : Nat) :
+    (rowOwners chip.placedConstraints)[r]? =
+      chip.placedConstraints.find? fun c => c.row ≤ r ∧ r < c.row + c.width := by
+  have := rowOwners_placeConstraints chip.andConstraints 0 r
+  simpa [rowOwners, Chip.placedConstraints] using this
+
 /-- Row `row + i` of a placed constraint holds that constraint's bit `i`. -/
 theorem rowForm_at (chip : Chip) (hfit : chip.RowsFit = true)
-    (table : Array (Array Form)) (side : AndConstraint → Nat)
+    (lookup : Nat → Nat → Form) (side : AndConstraint → Nat)
     {ci : Nat} (hci : ci < chip.placedConstraints.length) {i : Nat}
     (hi : i < chip.placedConstraints[ci].width) :
-    chip.rowForm table chip.placedConstraints side (chip.placedConstraints[ci].row + i) =
-      lookupForm chip.column chip.expressions.reverse table
-        (side chip.placedConstraints[ci].toAndConstraint) i := by
+    rowForm lookup (rowOwners chip.placedConstraints) side (chip.placedConstraints[ci].row + i) =
+      lookup (side chip.placedConstraints[ci].toAndConstraint) i := by
   have spec := rowsFitFrom_spec _ _ 0 hfit
   have hfind : chip.placedConstraints.find?
       (fun c => decide (c.row ≤ chip.placedConstraints[ci].row + i ∧
@@ -177,8 +222,8 @@ theorem rowForm_at (chip : Chip) (hfit : chip.RowsFit = true)
     have := (spec j (by omega)).2.2 ci hci hj
     simp only [Bool.not_eq_eq_eq_not, Bool.not_true, decide_eq_false_iff_not, not_and, Nat.not_lt]
     intro _; omega
-  simp only [Chip.rowForm]
-  rw [hfind]
+  simp only [rowForm]
+  rw [rowOwners_getElem?, hfind]
   simp
 
 theorem foldl_xor_filterMap {numWords : Nat} (words : Fin numWords → Word) (cols : List Nat)
@@ -212,13 +257,13 @@ theorem lane_operandOfForms {numWords : Nat} (words : Fin numWords → Word) (F 
 /-! ## Soundness -/
 
 /-- Gate `g` of the lowered chip, on side `side`: lane `k` is the form of row `64 * g + k`. -/
-theorem getElem_gateOperands (chip : Chip) (table : Array (Array Form))
-    (placed : List PlacedConstraint) (side : AndConstraint → Nat) (numWords count g : Nat)
+theorem getElem_gateOperands (lookup : Nat → Nat → Form)
+    (owners : Array PlacedConstraint) (side : AndConstraint → Nat) (numWords count g : Nat)
     (hg : g < count) :
-    (chip.gateOperands table placed side numWords count)[g]'(by
-        simp [Chip.gateOperands, hg]) =
-      operandOfForms numWords fun k => chip.rowForm table placed side (64 * g + k.val) := by
-  simp [Chip.gateOperands]
+    (gateOperands lookup owners side numWords count)[g]'(by
+        simp [gateOperands, hg]) =
+      operandOfForms numWords fun k => rowForm lookup owners side (64 * g + k.val) := by
+  simp [gateOperands]
 
 /-- **Lowering is sound.** If the constraints of `chip` fit its chip's gates and the gates hold on
 an invocation's words, every AND constraint of `chip` holds on the committed vectors the words
@@ -255,7 +300,8 @@ theorem lower_sound (chip : Chip) (name : String) (ports : List PortSpec)
   -- Each side's lane `r % 64` of gate `r / 64` is that side's bit `i`.
   have key : ∀ side : AndConstraint → Nat,
       (evalLocalOperand w (operandOfForms (2 ^ (chip.columnBits - 6)) fun k =>
-        chip.rowForm chip.formTable chip.placedConstraints side (64 * (r / 64) + k.val))).getLsbD
+        rowForm (lookupForm chip.column chip.expressions.reverse chip.formTable)
+          (rowOwners chip.placedConstraints) side (64 * (r / 64) + k.val))).getLsbD
           (r % 64) =
         value (chip.decode w) chip.expressions (side chip.placedConstraints[ci].toAndConstraint)
           i := by
@@ -271,7 +317,7 @@ theorem lower_sound (chip : Chip) (name : String) (ports : List PortSpec)
   have kc := key (·.c)
   change (_ && _) = _ at hlane
   have hg' : r / 64 < 2 ^ (chip.rowBits - 6) := hg
-  simp only [Chip.lower, getElem_gateOperands _ _ _ _ _ _ _ hg'] at hlane
+  simp only [Chip.lower, getElem_gateOperands _ _ _ _ _ _ hg'] at hlane
   rw [← ka, ← kb, ← kc]
   exact hlane
 
