@@ -16,7 +16,7 @@ chip vector at most 64 bits.
 Each test breaks only its rule (`breaksOne`): its circuit has that one error, and would lower
 without it, beside circuits that keep every rule and lower.
 
-Tests run by compiled evaluation.
+Tests run by Lean's interpreter (`#guard`).
 -/
 
 namespace Arithmetization.Tests

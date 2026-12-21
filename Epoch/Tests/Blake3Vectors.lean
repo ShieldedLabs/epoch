@@ -5,7 +5,7 @@ import Epoch.Spec.Blake3
 
 The spec in `Epoch/Spec/Blake3.lean` against BLAKE3's published test vectors: input byte `i` is
 `i mod 251`, and the key is `"whats the Elvish word for friend"`. These are tests of the
-specification, run by compiled evaluation, not proofs.
+specification, run by Lean's interpreter (`#guard`), not proofs.
 -/
 
 namespace Blake3.Vectors

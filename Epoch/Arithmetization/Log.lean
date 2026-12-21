@@ -16,7 +16,9 @@ first call input that takes it whole, and publishes the values the program retur
 
 namespace Arithmetization
 
-/-- A variable: committed vector `id` of call `call`, or private input `id`. -/
+/-- A variable: committed vector `id` of call `call`, or private input `id`. The vector may be any
+of the chip's, not only an output, though `callTyped` returns only outputs: a gadget that reads
+another needs a fact about it from the chip's program, as the chip's theorem may not give one. -/
 inductive Var where
   | call (call id : Nat)
   | privateInput (id : Nat)

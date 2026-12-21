@@ -13,7 +13,7 @@ their shared definition. Runs of one name nested in each other, and a composite 
 calls a composite first run after its earlier run, are described too. `describe` succeeding means
 its description expands to the circuit's copy constraints.
 
-Tests run by compiled evaluation.
+Tests run by Lean's interpreter (`#guard`).
 -/
 
 namespace Arithmetization.Tests

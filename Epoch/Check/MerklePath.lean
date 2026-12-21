@@ -33,11 +33,7 @@ namespace Check
 
 /-- Check the depth-`n` circuit on the test vector cut to depth `n`. -/
 def merklePath (n : Nat) : Out Unit := do
-  let some C := (MerklePath.circuit n).lower
-    | let c := MerklePath.circuit n
-      let reasons := c.errors ++
-        (if c.privatesHomed then [] else ["a private input lives in no call input"])
-      throw s!"the circuit does not lower to a chip system: {reasons}"
+  let C ← lowered (MerklePath.circuit n)
   if let .error e := describe (MerklePath.program n) MerklePath.publics then
     fail s!"the circuit has no nested description: {e}"
   let leaf := TreeVector.leaf

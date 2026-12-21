@@ -98,12 +98,16 @@ Lean, which are checked by compiled code, and which do not exist yet.
 - Lean's kernel, for steps 1 and 2. leanchecker re-checks every module with a fresh kernel; CI
   runs it on one module at a time, because replaying all modules in parallel crashes
   leanchecker v4.36.0 here.
-- Lean's compiler and runtime, and the check programs, for step 3 (`check-merkle-path`), for the
-  hash gadget run as a circuit against BLAKE3's test vectors (`check-hash-gadget`), and for the
-  specification's test vectors, which are `#guard`s run by compiled evaluation. Once the chip system is exported
-  (step 4), also for the exported system being the `C` of step 2: the theorems are about the
-  system Lean's definition of lowering gives, and the export would come from running that
-  definition compiled.
+- Lean's compiler and runtime, and the check programs, for step 3 (`check-merkle-path`) and for the
+  hash gadget run as a circuit against BLAKE3's test vectors (`check-hash-gadget`). Once the chip
+  system is exported (step 4), also for the exported system being the `C` of step 2: the theorems
+  are about the system Lean's definition of lowering gives, and the export would come from running
+  that definition compiled.
+- Lean's interpreter, for the tests in `Epoch/Tests`, the specification's test vectors among them.
+  They are `#guard`s, which the build evaluates outside the kernel: the interpreter runs the
+  compiler's intermediate code for this library's definitions, which are not precompiled to native
+  code (`precompileModules` is not set). So the compiler's translation to that code is trusted for
+  them too.
 - The references the test vectors come from: BLAKE3's published inputs with the `blake3` crate's
   outputs, and the independent implementation of the tree the tree vector's root was computed
   with.

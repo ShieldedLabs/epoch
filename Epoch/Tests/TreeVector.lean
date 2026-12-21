@@ -11,7 +11,7 @@ from them.
 
 The BLAKE3 vectors test the hash; this tests the tree around it: the domain keys, their names
 per height, the keys' layers, and which side the position's bits put each node on. It is a test
-of the specification, run by compiled evaluation, not a proof.
+of the specification, run by Lean's interpreter (`#guard`), not a proof.
 -/
 
 namespace Transaction.TreeVector

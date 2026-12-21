@@ -367,7 +367,8 @@ def CircuitBuilder.originWidth? (s : CircuitBuilder) : Origin → Option Nat
   | .privateInput id => (s.privateInputs[id]?).map (·.1)
 
 /-- `e` fits: at most 64 bits, its constant below `2 ^ width`, and each placement inside its
-source, which exists, and inside `e`'s width. -/
+source, which exists, and inside `e`'s width. A source may be any committed vector of an
+invocation, not only an input or output of its chip. -/
 def CircuitBuilder.Fits (s : CircuitBuilder) (e : LinearExpression) : Bool :=
   e.width ≤ 64 && e.constant < 2 ^ e.width && e.terms.all fun p =>
     p.destinationLow + p.length ≤ e.width &&

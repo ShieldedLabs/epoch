@@ -4,8 +4,9 @@ import Epoch.Proofs.R1CS
 /-!
 # Checks of a lowered circuit
 
-What a check of any circuit needs: a monad that collects failures, and `checkWitness`, which
-decides with `System.check` that a generated witness satisfies a chip system on a public input.
+What a check of any circuit needs: a monad that collects failures, `lowered`, which lowers a
+circuit or says why it does not lower, and `checkWitness`, which decides with `System.check` that a
+generated witness satisfies a chip system on a public input.
 
 This program and Lean's compiler are trusted: they run outside the kernel.
 -/
@@ -17,6 +18,14 @@ namespace Check
 abbrev Out := ExceptT String (StateM (Array String))
 
 def fail (msg : String) : Out Unit := modify (·.push msg)
+
+/-- The chip system `S` lowers to, or an error with the reasons it does not lower. -/
+def lowered (S : Circuit) : Out ChipSystem := do
+  let some C := S.lower
+    | let reasons := S.errors ++
+        (if S.privatesHomed then [] else ["a private input lives in no call input"])
+      throw s!"the circuit does not lower to a chip system: {reasons}"
+  return C
 
 /-- The public input of `C` holding the words `words`; any later words are zero. -/
 def publicInput (C : ChipSystem) (words : Array Word) : PublicInput C.publicWords :=
