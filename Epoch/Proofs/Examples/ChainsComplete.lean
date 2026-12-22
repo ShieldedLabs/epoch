@@ -778,6 +778,30 @@ theorem signatureBits_extract (i : Nat) (hi : i < signatureBitCount) :
       rw [extract_values env _ _ chain word, getLsbD_toWord]
       simp [lane]
 
+/-- No two statements have the same public words. -/
+theorem encodePublic_distinct (x y : Statement) (h : encodePublic x = encodePublic y) :
+    x = y := by
+  have word : ∀ k < 16, (words x).getD k 0 = (words y).getD k 0 := fun k hk => by
+    have both := joined_inj (((encodePublic_eq x (k / 2) (by omega)).symm.trans
+      (congrFun h ⟨k / 2, by omega⟩)).trans (encodePublic_eq y (k / 2) (by omega)))
+    rcases Nat.mod_two_eq_zero_or_one k with even | odd
+    · have at' : 2 * (k / 2) = k := by omega
+      simpa only [at'] using both.1
+    · have at' : 2 * (k / 2) + 1 = k := by omega
+      simpa only [at'] using both.2
+  obtain ⟨seed, message, key⟩ := x
+  obtain ⟨seed', message', key'⟩ := y
+  have hseed : seed = seed' := Vector.ext fun k hk => by
+    have := word k (by omega)
+    rwa [words_seed _ k hk, words_seed _ k hk] at this
+  have hmessage : message = message' := Vector.ext fun k hk => by
+    have := word (4 + k) (by omega)
+    rwa [words_message _ k hk, words_message _ k hk] at this
+  have hkey : key = key' := Vector.ext fun k hk => by
+    have := word (8 + k) (by omega)
+    rwa [words_key _ k hk, words_key _ k hk] at this
+  rw [hseed, hmessage, hkey]
+
 /-- **The chains' system holds a signature.** It accepts every statement that has a signature;
 and whatever satisfies it holds, at fixed places, a signature in the relation with the public
 input's statement. -/
@@ -785,7 +809,7 @@ theorem decodes (forProver : Bool) :
     (circuit.exported forProver).Decodes encodePublic signatureBitCount signatureBits
       Relation := by
   refine Circuit.decodes circuit forProver encodePublic signatureBitCount signatureBits Relation
-    extract rfl holds signatureBits_distinct signatureBits_extract ?_
+    extract rfl holds encodePublic_distinct signatureBits_distinct signatureBits_extract ?_
   intro pub W hsat
   -- `obtain` here makes Lean evaluate the circuit.
   refine (public_encodes pub).elim fun x hx => ?_

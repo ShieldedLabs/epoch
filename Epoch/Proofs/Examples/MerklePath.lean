@@ -225,6 +225,20 @@ theorem digest_eq_of_bits {d d' : Digest} (h : ∀ j < 256, digestBit d j = dige
   have lane : (32 * i + k) % 32 = k := by omega
   simpa [digestBit, word, lane, hi] using this
 
+/-- No two roots have the same public words. -/
+theorem encodePublic_distinct (root root' : Digest)
+    (h : encodePublic root = encodePublic root') : root = root' := by
+  rw [← Blake3.digest_keyWords root, ← Blake3.digest_keyWords root']
+  congr 1
+  apply Vector.ext
+  intro i hi
+  have word := joined_inj (congrFun h ⟨i / 2, by omega⟩)
+  rcases Nat.mod_two_eq_zero_or_one i with even | odd
+  · have at' : 2 * (i / 2) = i := by omega
+    simpa only [at'] using word.1
+  · have at' : 2 * (i / 2) + 1 = i := by omega
+    simpa only [at'] using word.2
+
 /-- No two witnesses are written as the same bits. -/
 theorem toBits_distinct (n : Nat) (w w' : PathWitness n)
     (h : ∀ i < PathWitness.bitCount n, w.toBits i = w'.toBits i) : w = w' := by
@@ -298,7 +312,8 @@ theorem decodes (n : Nat) (forProver : Bool) :
     ((circuit n).exported forProver).Decodes encodePublic (PathWitness.bitCount n)
       PathWitness.toBits (Relation n) := by
   refine Circuit.decodes (circuit n) forProver encodePublic (PathWitness.bitCount n)
-    PathWitness.toBits (Relation n) (extract n) rfl (holds n) (toBits_distinct n)
+    PathWitness.toBits (Relation n) (extract n) rfl (holds n) encodePublic_distinct
+    (toBits_distinct n)
     (toBits_extract n) ?_
   intro pub W hsat
   obtain ⟨root, rfl⟩ := public_encodes pub

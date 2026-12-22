@@ -193,6 +193,7 @@ theorem Circuit.decodes {Stmt SemWit : Type} {publicWords : Nat} (circuit : Circ
     (complete : ∀ stmt w, Spec stmt w → ∃ W : Witness circuit.compiled.toSystem.wordLog,
       circuit.compiled.toSystem.Satisfies (words ▸ encodePublic stmt) W ∧
         decode (circuit.env circuit.compiled W) = w)
+    (apart : ∀ x y : Stmt, encodePublic x = encodePublic y → x = y)
     (distinct : ∀ w w' : SemWit, (∀ i < bits, toBits w i = toBits w' i) → w = w')
     (held : ∀ i < bits, ∃ (t : Term) (j : Nat), ∀ env, toBits (decode env) i = t.eval env j)
     (sound : ∀ (pub : PublicInput publicWords) (W : Witness circuit.compiled.toSystem.wordLog),
@@ -214,7 +215,7 @@ theorem Circuit.decodes {Stmt SemWit : Type} {publicWords : Nat} (circuit : Circ
           (2 ^ circuit.compiled.wordLog) (exportOffset circuit.compiled forProver) z))) i :=
     fun i hi z => (moved_of _ z _ _ ((read i).choose_spec hi).1).trans
       (((read i).choose_spec hi).2 _)
-  refine ⟨exportPad circuit.compiled forProver, rfl, distinct,
+  refine ⟨exportPad circuit.compiled forProver, rfl, apart, distinct,
     fun i => moved (exportWordLog circuit.compiled forProver)
       (exportOffset circuit.compiled forProver) (read i).choose,
     fun i _ => moved_bound _ _, fun stmt w spec v hv => ?_, fun v z unit sat => ?_⟩
@@ -228,3 +229,21 @@ theorem Circuit.decodes {Stmt SemWit : Type} {publicWords : Nat} (circuit : Circ
     exact ⟨stmt, _, eq ▸ hv, spec, fun i hi => at' i hi z⟩
 
 end Arithmetization
+
+/-- **What satisfies a system on a statement's words holds a witness of that statement**, and
+not only of some statement with those words: no two statements have the same. -/
+theorem R1CS.System.Decodes.direct {Stmt SemWit : Type} {publicWords : Nat} {S : R1CS.System}
+    {encodePublic : Stmt → R1CS.PublicInput publicWords} {bits : Nat}
+    {toBits : SemWit → Nat → Bool} {Spec : Stmt → SemWit → Prop}
+    (decodes : S.Decodes encodePublic bits toBits Spec) :
+    ∃ (pad : Nat) (h : S.publicWords = 1 + publicWords + pad) (reads : Nat → R1CS.Read),
+      ∀ (stmt : Stmt) (v : R1CS.PublicInput (1 + publicWords + pad))
+        (W : R1CS.Witness S.wordLog), R1CS.Prefixed pad v (encodePublic stmt) →
+          S.Satisfies (h ▸ v) W →
+            ∃ w : SemWit, Spec stmt w ∧ ∀ i < bits, (reads i).of W = toBits w i := by
+  obtain ⟨pad, h, apart, -, reads, -, -, sound⟩ := decodes
+  refine ⟨pad, h, reads, fun stmt v W hv sat => ?_⟩
+  obtain ⟨stmt', w, hv', spec, held⟩ := sound v W hv.1 sat
+  have same : stmt' = stmt :=
+    apart _ _ (funext fun j => ((hv'.2 j).symm.trans (hv.2 j)))
+  exact ⟨w, same ▸ spec, held⟩

@@ -228,6 +228,18 @@ theorem valuesBits_extract (n i : Nat) (hi : i < valuesBitCount n) :
     simp only [valuesBits, action, spent, ↓reduceIte, ↓reduceDIte]
     simp [extract, lane]
 
+/-- No two statements have the same public words. -/
+theorem encodePublic_distinct (x y : Statement) (h : encodePublic x = encodePublic y) :
+    x = y := by
+  obtain ⟨balance, spends, outputs⟩ := x
+  obtain ⟨balance', spends', outputs'⟩ := y
+  have first : balance = balance' := congrFun h ⟨0, by omega⟩
+  have flags : BitVec.ofNat 64 (spends.toNat + 2 * outputs.toNat) =
+      BitVec.ofNat 64 (spends'.toNat + 2 * outputs'.toNat) := congrFun h ⟨1, by omega⟩
+  subst first
+  cases spends <;> cases outputs <;> cases spends' <;> cases outputs' <;>
+    first | rfl | exact absurd flags (by decide)
+
 /-- **The value balance's system holds the values.** For at least one action and fewer than
 `2 ^ 63`, it accepts every statement whose values balance; and whatever satisfies it holds, at
 fixed places, values that are zero unless enabled and have the statement's balance. -/
@@ -235,7 +247,8 @@ theorem decodes (n : Nat) (h0 : 0 < n) (hn : n < 2 ^ 63) (forProver : Bool) :
     ((circuit n).exported forProver).Decodes encodePublic (valuesBitCount n) valuesBits
       (Relation n) := by
   refine Circuit.decodes (circuit n) forProver encodePublic (valuesBitCount n) valuesBits
-    (Relation n) (extract n) rfl (holds n) (valuesBits_distinct n) (valuesBits_extract n) ?_
+    (Relation n) (extract n) rfl (holds n) encodePublic_distinct (valuesBits_distinct n)
+    (valuesBits_extract n) ?_
   intro pub W hsat
   obtain ⟨x, rfl⟩ := public_encodes n h0 pub W hsat
   obtain ⟨w, hw, hrel⟩ := sound n hn x W hsat

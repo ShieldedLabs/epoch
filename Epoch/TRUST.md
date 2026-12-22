@@ -16,7 +16,7 @@ Lean, which are checked by compiled code, and which do not exist yet.
 | 6. The witness the prover computes is one the system accepts | Lean's kernel for the generator in Lean; a comparison in CI for the two faster generators | proved of one generator, tested of the others |
 
 What a person must read to know what links 2 and 3 say is `Statements.lean` and the files in
-`Epoch/Spec`, and nothing else: 716 lines for what the circuits accept and hold (link 2), and 333
+`Epoch/Spec`, and nothing else: 718 lines for what the circuits accept and hold (link 2), and 333
 for what a verifying key's bytes mean (link 3). `lake env lean Surface.lean` lists and counts
 them, and fails if a statement reads anything outside them but a circuit by name. The compiler,
 the circuits and their gadgets are not among them, and the proofs, which only the kernel need
@@ -81,7 +81,9 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
      statement's, and the bits at the places are a witness of it in the relation.
 
    A witness is written as bits by a function of the specification (`toBits`) that writes no
-   two the same. A relation with a hash in it has a witness for nearly every statement, so
+   two the same, and no two statements have the same public words. So what satisfies the
+   system on a statement's words holds a witness of that statement, and of no other
+   (`System.Decodes.direct`, a lemma). A relation with a hash in it has a witness for nearly every statement, so
    that one exists says little; this says the prover's vector holds one, and a reader of
    fixed bits cannot search for it. The first clause is for each witness, so a circuit that
    took only some witnesses of a statement would not meet it. Each bit read is an XOR of the

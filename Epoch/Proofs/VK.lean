@@ -110,8 +110,8 @@ theorem same_decodes {Stmt SemWit : Type} {publicWords : Nat} {S T : System}
           System.Satisfies ⟨shape, a', b', c', copy'⟩ pub W := fun pub W => by
       unfold System.Satisfies System.GatesHold System.CopiesHold
       simp only [sameSide_eval ha, sameSide_eval hb, sameSide_eval hc, sameSide_eval hcopy]
-    obtain ⟨pad, words, distinct, reads, bound, complete, sound⟩ := decodes
-    refine ⟨pad, words, distinct, reads, bound, fun stmt w spec v hv => ?_,
+    obtain ⟨pad, words, apart, distinct, reads, bound, complete, sound⟩ := decodes
+    refine ⟨pad, words, apart, distinct, reads, bound, fun stmt w spec v hv => ?_,
       fun v W unit sat => sound v W unit ((alike _ W).mp sat)⟩
     obtain ⟨W, sat, held⟩ := complete stmt w spec v hv
     exact ⟨W, (alike _ W).mpr sat, held⟩
@@ -133,8 +133,8 @@ theorem padCopies_decodes {Stmt SemWit : Type} {publicWords : Nat} {S : System}
       · simpa [padCopies, own] using holds ⟨p.val, own⟩
       · simp only [padCopies, own, dite_false]
         exact evalOperand_zero _ _⟩
-  obtain ⟨pad, words, distinct, reads, bound, complete, sound⟩ := decodes
-  refine ⟨pad, words, distinct, reads, bound, fun stmt w spec v hv => ?_,
+  obtain ⟨pad, words, apart, distinct, reads, bound, complete, sound⟩ := decodes
+  refine ⟨pad, words, apart, distinct, reads, bound, fun stmt w spec v hv => ?_,
     fun v W unit sat => sound v W unit ((alike _ W).mp sat)⟩
   obtain ⟨W, sat, held⟩ := complete stmt w spec v hv
   exact ⟨W, (alike _ W).mpr sat, held⟩

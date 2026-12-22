@@ -173,8 +173,9 @@ def Prefixed {publicWords : Nat} (pad : Nat) (v : PublicInput (1 + publicWords +
   (v ⟨0, by omega⟩).getLsbD 0 = true ∧ ∀ j : Fin publicWords, v ⟨1 + j.val, by omega⟩ = pub j
 
 /-- **`S` is a circuit for `Spec`, whose witnesses hold a witness of `Spec`.** Its public words
-are the unit, `publicWords` words and some more. A semantic witness is `bits` bits, as `toBits`
-writes it, and no two are written the same. There are fixed places, the same for every
+are the unit, `publicWords` words and some more. No two statements have the same public words.
+A semantic witness is `bits` bits, as `toBits` writes it, and no two are written the same.
+There are fixed places, the same for every
 statement and witness, such that:
 
 * for every statement and semantic witness of it meeting `Spec`, on any words a verifier may
@@ -186,6 +187,7 @@ def System.Decodes {Stmt SemWit : Type} {publicWords : Nat} (S : System)
     (encodePublic : Stmt → PublicInput publicWords) (bits : Nat) (toBits : SemWit → Nat → Bool)
     (Spec : Stmt → SemWit → Prop) : Prop :=
   ∃ (pad : Nat) (h : S.publicWords = 1 + publicWords + pad),
+    (∀ x y : Stmt, encodePublic x = encodePublic y → x = y) ∧
     (∀ w w' : SemWit, (∀ i < bits, toBits w i = toBits w' i) → w = w') ∧
     ∃ reads : Nat → Read, (∀ i < bits, ∀ p ∈ (reads i).places, p < 64 * 2 ^ S.wordLog) ∧
       (∀ (stmt : Stmt) (w : SemWit), Spec stmt w →
