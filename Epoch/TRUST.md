@@ -289,6 +289,27 @@ links 3 and 4 below are its two steps, proved in `Epoch/Proofs` and not statemen
   scope bookkeeping (`Wires.Below`), which the `scope` tactic discharges where a hypothesis
   puts the value in scope.
 
+Of the export, which no theorem is about:
+
+- **A caller's values from a call are one block.** The reference's generator returns the first
+  bits of a chip's output to consecutive columns of its caller. So the vectors a caller stores
+  from one call must be next to each other in its columns, and every caller of a chip stores
+  the same leading bits. `and`, `wrappingAdd` and `swap` store a call's value where they use it,
+  which can put other vectors between: store a call's results first (`own`), then use them. The
+  exporter refuses a program that does otherwise, after it compiles. The reference's builder
+  takes the block when it writes the call; this one could.
+- **A call's argument reads one frame.** It is the caller's own values, or one earlier call's
+  with no constant: the reference's argument spans say no more.
+- **Two things the reference's builder does for speed are not done.** It packs copies narrower
+  than a word, from different places, into one check of 64 lanes; here each is a check of its
+  own. And its generator can fill many frames of a chip at once, for which the exporter does
+  not write the steps. Neither is ruled out by the files' format.
+- **The reference prover takes no circuit with more copy checks than packets**, in powers of
+  two, nor one of fewer than 4,096 checks. The exporter refuses the first when it writes for
+  the prover; small chips called very many times meet it.
+- **The exporter's time grows faster than the circuit**, as the compiler's does: seconds at the
+  transaction's size, and not made to scale past it.
+
 ## Outside the chain
 
 - **Witness generation for the export** is the exporter's (`Epoch/Check/Witness.lean`), which

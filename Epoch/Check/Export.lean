@@ -165,6 +165,8 @@ structure Program where
   calls : Array ByteArray := #[]
   /-- Each call site's frame, relative to the caller's, and its chip. -/
   sites : Array (Nat × Nat) := #[]
+  /-- The call site of each frame: its index in `sites`. -/
+  siteOf : Std.HashMap Nat Nat := {}
   /-- The steps written. -/
   steps : ByteArray := .empty
   /-- The number of steps. -/
@@ -274,7 +276,7 @@ def argBit (T : Tables) (returned : Array Nat) (l : ChipLayout) (p : Program) (a
       throw "an earlier call's bit with a constant: store the call's value (`own`) first"
     match q.source with
     | .vec f id =>
-      let some site := p.sites.findIdx? (·.1 == f)
+      let some site := p.siteOf[f]?
         | throw s!"it reads frame {f}, which is not an earlier call of this chip: the chip \
             called must return the value from its own frame (`own`)"
       let chip := p.sites[site]!.2
@@ -365,6 +367,7 @@ def addEntry (T : Tables) (ends returned : Array Nat) (returns : Array Return) (
     let site := putU32 (putSpans (putU32 (putU32 (putU32 .empty callee) retPin) retBits) bits) 0
     return { p with
       calls := p.calls.push site, sites := p.sites.push (frame, callee),
+      siteOf := p.siteOf.insert frame p.sites.size,
       slots := if taken == 0 then p.slots else p.slots + 1, errors,
       steps := putU32 (putU8 p.steps 9) p.calls.size, count := p.count + 1 }
   | _ => return p
@@ -533,7 +536,12 @@ def writeCircuit (dir : System.FilePath) (name : String) (circuit : Circuit)
   let portLog := max 7 (ceilLog2 C.ioChecks.size)
   let (key, runs) := verifyingKey C layouts publicWords offset wordLog portLog
   let (prover, errors) := proverFile circuit C publicWords
-  for e in errors do IO.eprintln s!"their witness steps cannot say: {e}"
+  -- Their prover takes no circuit with more copy checks than gates' rows, in powers of two.
+  let errors := if forProver && C.gateLog < portLog then
+      errors.push s!"2^{portLog} copy checks and 2^{C.gateLog} packets: their prover takes \
+        no more checks than packets"
+    else errors
+  for e in errors do IO.eprintln s!"the reference cannot take this: {e}"
   let (left, priv) := stream circuit.log (privates, .empty)
   if !left.isEmpty then IO.eprintln s!"{left.length} private inputs are left over"
   if !errors.isEmpty || !left.isEmpty then return 1

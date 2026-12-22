@@ -8,7 +8,10 @@ It imports only Lean, and loads `Statements` as data, so that no syntax a module
 repository defines can change how this file is read. It fails unless:
 
 - the theorems `Statements.lean` states are exactly those `comparator.json` lists, so that none
-  is stated and left unchecked;
+  is stated and left unchecked, and `comparator.json` checks `Epoch.Theorems` against
+  `Statements` with the standard axioms and no others;
+- no module of this repository that `Statements.lean` imports defines syntax, a macro or an
+  elaborator, so that the file is read as Lean reads it;
 - `Statements.lean` imports no proof module, directly or through another;
 - every definition a statement reads, through any number of definitions, is in a module to be
   audited (`Statements.lean` and `Epoch/Spec`), outside this repository, or
@@ -118,6 +121,24 @@ def reads (ci : ConstantInfo) : Array Name :=
     unless stated.contains n do
       ok := false
       IO.eprintln s!"listed in comparator.json but not stated in Statements.lean: {n}"
+  -- The comparator is asked what this file takes it to be asked.
+  let field (name : String) : Json := (json.getObjVal? name).toOption.getD .null
+  unless field "challenge_module" == "Statements" && field "solution_module" == "Epoch.Theorems"
+      && field "permitted_axioms" == toJson #["propext", "Quot.sound", "Classical.choice"] do
+    ok := false
+    IO.eprintln "comparator.json does not check Epoch.Theorems against Statements with the \
+      standard axioms"
+  -- No module of this repository that the statements import defines syntax, a macro or an
+  -- elaborator: one could change how `Statements.lean` is read, and leave no constant to find.
+  for (m, i) in env.header.moduleNames.zipIdx do
+    unless outside m do
+      let defined := (Parser.parserExtension.ext.getModuleEntries env i).size +
+        (Elab.macroAttribute.ext.ext.getModuleEntries env i).size +
+        (Elab.Term.termElabAttribute.ext.ext.getModuleEntries env i).size +
+        (Elab.Command.commandElabAttribute.ext.ext.getModuleEntries env i).size
+      if defined != 0 then
+        ok := false
+        IO.eprintln s!"{m} defines syntax, a macro or an elaborator"
   -- No proof module is imported, and an audited module imports only audited modules.
   for (m, data) in env.header.moduleNames.zip env.header.moduleData do
     if (`Epoch.Proofs).isPrefixOf m || m == `Epoch.Theorems then
@@ -166,6 +187,13 @@ def reads (ci : ConstantInfo) : Array Name :=
     if !outside m && !audited m then
       ok := false
       IO.eprintln s!"a statement reads {c}, in {m}, which is neither audited nor named"
+    -- An audited definition names no circuit: only a statement does, of the system it is about.
+    if audited m && !stated.contains c then
+      for r in reads ci do
+        if let some ri := env.find? r then
+          if !audited (moduleOf r) && named ri.type then
+            ok := false
+            IO.eprintln s!"the audited definition {c} reads {r}, which is named"
     todo := todo ++ reads ci
   -- What a file's bytes mean is counted apart: it has other readers than what is proved of a
   -- circuit, which is all but the last statement.

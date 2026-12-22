@@ -207,6 +207,7 @@ jobs:
       - name: Check what the statements read
         run: |
           set -o pipefail
+          lake build Statements
           lake env lean Surface.lean | tee surface.txt
 
       # The check above, seen to fail: each of a few statements it must refuse is added to

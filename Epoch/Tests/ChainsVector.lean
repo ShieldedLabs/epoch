@@ -44,4 +44,24 @@ instance (x : Statement) (w : Signature) : Decidable (Relation x w) := by
 #guard decide (Relation statement signature)
 #guard !decide (Relation { statement with key := statement.key.set 0 0 } signature)
 
+/-- The signature with another counter, whose digits do not sum to what they must. -/
+def otherCounter : Signature := { signature with counter := 0 }
+
+/-- The key the chains' ends of `w` hash to: the relation's second part, for a statement that
+fails the first alone. -/
+def keyOf (x : Statement) (w : Signature) : Vector Blake3.Word 8 :=
+  tweak x.seed (addressWords 5 w.leaf 0 0)
+    ((List.ofFn fun i : Fin chains =>
+      (chainEnd x.seed w.leaf i.val (digits x w)[i].toNat w.values[i]).toList).flatten) 64
+
+-- Digits of another sum are refused, though the chains' ends hash to the key.
+#guard ((digits statement otherCounter).toList.map (·.toNat)).sum != digitSum
+#guard keyOf statement signature == statement.key
+#guard !decide (Relation { statement with key := keyOf statement otherCounter } otherCounter)
+
+-- The public input: the seed, the message, then the key, a pair of words to a public word.
+#guard (List.ofFn fun j : Fin 8 => (encodePublic statement j).toNat) ==
+  [0x714e63e454c16e60, 0x19174461b667bcc6, 0xf276dbbada66d74b, 0xcaee097e873bb146,
+    0x8b4524de9e1ae81c, 0x93f6463d7361f349, 0x2d2d651f2ccf1fd4, 0x87bb889e8206b170]
+
 end Examples.Chains.Vector

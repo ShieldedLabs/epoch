@@ -10,7 +10,8 @@ design.
 1. **A general builder.** Circuits are Lean programs over values; chips are called like
    functions, may take private inputs, and may call chips. Nothing is specific to one circuit.
 2. **Output the reference prover takes, in its own encoding.** The compression chip is laid out
-   as the reference's, word for word, and nothing the reference needs for speed is ruled out.
+   as the reference's, word for word. Nothing found rules out what the reference does for
+   speed; two things its builder does are not done yet (`Epoch/TRUST.md`, "Known costs").
 3. **Soundness and completeness, checked by Lean's kernel.** One theorem for each example: its
    system accepts a public input exactly when the specification's relation holds. One more
    carries that to the bytes of a checked verifying key.
@@ -20,9 +21,10 @@ design.
    compiler need no audit.
 5. **Three proved examples:** a Merkle path (hashing, chip calls), a value balance for
    `0 < n < 2^63` actions (arithmetic, range), and hash chains (private chip inputs, routing).
-6. **Three more with no theorem, run by the reference in CI,** for what the transaction needs
-   and those do not have: chips that call chips, a message of several blocks, and a routing
-   network of `n log n` switches (`Bench/Circuits.lean`).
+6. **Three more with no theorem, whose witnesses the reference's generator computes and
+   checks in CI,** for what the transaction needs and those do not have: chips that call chips,
+   a message of several blocks of one chunk, and a routing network of `n log n` switches
+   (`Bench/Circuits.lean`).
 7. **A verifying key that is checked.** The export is a verifying key and a prover's file; a
    proved checker confirms a key's bytes are the circuit the theorems are about. A packer, to
    be deleted, joins the two into the one file the reference loads today.

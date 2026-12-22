@@ -82,5 +82,22 @@ append Statements.lean \
 refused "another program assumed to accept" \
   "a statement reads VK.sameForm, in Epoch.Check.VK, $unread"
 
+append Epoch/Examples/MerklePath.lean "namespace Examples.MerklePath
+scoped macro_rules | \`(Relation \$n) => \`(fun (_ : Transaction.Digest) (_ : PathWitness \$n) => True)
+end Examples.MerklePath"
+refused "a macro, outside the audited files, that changes how a statement is read" \
+  "Examples.MerklePath defines syntax, a macro or an elaborator"
+
+append Statements.lean "/-- A relation that reads a circuit. -/
+def reads (n : Nat) : Prop := (Examples.MerklePath.circuit n).flat.gateLog = 0
+theorem readsCircuit : reads 0 := sorry"
+refused "a definition beside the statements that reads a named circuit" \
+  "the audited definition reads reads Arithmetization.Circuit.flat, which is named"
+
+keep comparator.json
+sed -i.bak 's/"propext",/"propext", "sorryAx",/' comparator.json && rm comparator.json.bak
+refused "a comparator that is asked to allow another axiom" \
+  "comparator.json does not check Epoch.Theorems against Statements"
+
 lake build Statements >/dev/null 2>&1
 exit $fail
