@@ -174,24 +174,115 @@ structure Program where
   /-- What their steps cannot say. -/
   errors : Array String := #[]
 
-/-- What a call gives bit `i` of an input whose argument is `arg`. -/
-def argBit (T : Tables) (l : ChipLayout) (p : Program) (arg : Term) (i : Nat) :
-    Except String Arg := do
+/-- The frames other than the chip's own that `t` reads. -/
+def framesRead (t : Term) : List Nat :=
+  (t.terms.filterMap fun q => match q.source with
+    | .vec 0 _ => none
+    | .vec f _ => some f).eraseDups
+
+/-- Bit `i` of `v` as a form over the pins of the chip called at frame `f`, whose layout is
+`callee`, if `v` reads no other frame there: the unit first if the bit's constant is set. -/
+def childForm (callee : ChipLayout) (f : Nat) (v : Term) (i : Nat) : Option (Array Nat) := do
+  let mut pins := if v.constant.testBit i then #[0] else #[]
+  for q in v.terms do
+    if q.destinationLow ≤ i ∧ i < q.destinationLow + q.length then
+      match q.source with
+      | .vec g id =>
+        if g != f then none
+        if let some col := callee.column? id (q.sourceLow + (i - q.destinationLow)) then
+          pins := pins.push (col + 1)
+  return pins
+
+/-- What a call returns to its caller: the caller's pin it writes from, and the forms, over the
+called chip's pins, of the bits it writes there. -/
+structure Return where
+  /-- The frame of the call, relative to the caller's. -/
+  frame : Nat
+  /-- The chip called. -/
+  callee : Nat
+  /-- The caller's first pin written. -/
+  pin : Nat
+  /-- Each bit written, as a form over the called chip's pins. -/
+  forms : Array (Array Nat)
+  deriving Inhabited
+
+/-- What the calls of a chip, whose layout is `l` and log `body`, return to it. The reference's
+generator moves a value from a called chip to its caller in one way: when the call ends, it
+copies the first bits of the chip's output to consecutive pins of the caller. So each vector
+the caller stores from a call (`Entry.store`, as `own` writes) must read that call's frame
+alone, and those of one call must be next to each other in the caller's columns. -/
+def returnsOf (T : Tables) (l : ChipLayout) (body : List Entry) :
+    Array Return × Array String := Id.run do
+  let sites := body.filterMap fun
+    | .call name inputs _ callee frame _ =>
+      some (frame, T.chips.findIdx (·.same ⟨name, inputs, callee⟩))
+    | _ => none
+  let mut errors : Array String := #[]
+  let mut stored : Array (Nat × Nat × Nat × Term) := #[]
+  for e in body do
+    if let .store id w v := e then
+      if !v.IsOwn then
+        match framesRead v with
+        | [f] =>
+          if !v.terms.all (fun q => match q.source with | .vec 0 _ => false | _ => true) then
+            errors := errors.push s!"store {id} reads a call's frame and its own: store the \
+              call's value alone (`own`), then combine"
+          else if sites.any (·.1 == f) then
+            stored := stored.push (f, (l.columns.getD id (0, 0)).1, w, v)
+          else errors := errors.push s!"store {id} reads frame {f}, which is not a call of this \
+            chip: the chip called must return the value from its own frame (`own`)"
+        | _ => errors := errors.push s!"store {id} reads more than one call's frame: store each \
+          call's value alone (`own`), then combine"
+  let mut returns : Array Return := #[]
+  for (frame, callee) in sites do
+    let mine := (stored.filter (·.1 == frame)).qsort (·.2.1 < ·.2.1)
+    if let some (_, first, _, _) := mine[0]? then
+      let lc := T.layouts.getD callee {}
+      let mut forms : Array (Array Nat) := #[]
+      for (_, col, w, v) in mine do
+        if col != first + forms.size then
+          errors := errors.push s!"the vectors stored from the call at frame {frame} are not \
+            next to each other in the caller's columns"
+        for i in [0:w] do forms := forms.push ((childForm lc frame v i).getD #[])
+      returns := returns.push { frame, callee, pin := first + 1, forms }
+  return (returns, errors)
+
+/-- For each chip, the bits its calls return: its output begins with them. Every call of a chip
+that returns anything returns the first bits of the same output. -/
+def chipReturns (T : Tables) : Array (Array (Array Nat)) × Array String := Id.run do
+  let mut out : Array (Array (Array Nat)) := Array.replicate T.chips.size #[]
+  let mut errors : Array String := #[]
+  for (chip, i) in T.chips.zipIdx do
+    for r in (returnsOf T (T.layouts.getD i {}) chip.body).1 do
+      let have' := out.getD r.callee #[]
+      if r.forms.extract 0 have'.size == have'.extract 0 r.forms.size then
+        if have'.size < r.forms.size then out := out.set! r.callee r.forms
+      else errors := errors.push s!"calls of {(T.chips.getD r.callee default).name} return \
+        different values to their callers: their generator returns one, from the first bit"
+  return (out, errors)
+
+/-- What a call gives bit `i` of an input whose argument is `arg`. `returned` is the number of
+bits each chip returns, which its output begins with, before its columns. -/
+def argBit (T : Tables) (returned : Array Nat) (l : ChipLayout) (p : Program) (arg : Term)
+    (i : Nat) : Except String Arg := do
   let hits := arg.terms.filter fun q => q.destinationLow ≤ i ∧ i < q.destinationLow + q.length
   if hits.all (fun q => match q.source with | .vec 0 _ => true | _ => false) then
     return .bound (formOf l arg i)
   match hits with
   | [q] =>
-    if arg.constant.testBit i then throw "an earlier call's bit with a constant"
+    if arg.constant.testBit i then
+      throw "an earlier call's bit with a constant: store the call's value (`own`) first"
     match q.source with
     | .vec f id =>
       let some site := p.sites.findIdx? (·.1 == f)
-        | throw s!"it reads frame {f}, which is not an earlier call of this chip"
-      let callee := T.layouts.getD (p.sites[site]!.2) {}
+        | throw s!"it reads frame {f}, which is not an earlier call of this chip: the chip \
+            called must return the value from its own frame (`own`)"
+      let chip := p.sites[site]!.2
+      let callee := T.layouts.getD chip {}
       let some col := callee.column? id (q.sourceLow + (i - q.destinationLow))
         | return .bound #[]
-      return .child site col
-  | _ => throw "it mixes frames"
+      return .child site (returned.getD chip 0 + col)
+  | _ => throw "it mixes frames: store each call's value (`own`) first"
 
 /-- The pin after the last a call writes: after its chip's inputs, whose layout is `l`, and the
 zeros that take its private bits to whole bytes. -/
@@ -211,9 +302,11 @@ def callEnds (T : Tables) : Array Nat :=
       ends.modify callee (max (callEnd (T.layouts.getD callee {}) inputs frame args))
     | _ => ends) ends) (Array.replicate T.chips.size 0)
 
-/-- Adds entry `e` of a chip whose layout is `l` to its program; `ends` is `callEnds`. -/
-def addEntry (T : Tables) (ends : Array Nat) (l : ChipLayout) (p : Program) (e : Entry) :
-    Program := Id.run do
+/-- Adds entry `e` of a chip whose layout is `l` to its program; `ends` is `callEnds`,
+`returned` the number of bits each chip returns, and `returns` what this chip's calls return
+to it (`returnsOf`). -/
+def addEntry (T : Tables) (ends returned : Array Nat) (returns : Array Return) (l : ChipLayout)
+    (p : Program) (e : Entry) : Program := Id.run do
   let pin (id : Nat) := (l.columns.getD id (0, 0)).1 + 1
   let own (ts : List Term) := ts.all (·.IsOwn)
   let add (steps : ByteArray) (n : Nat := 1) : Program := { p with steps, count := p.count + n }
@@ -240,7 +333,8 @@ def addEntry (T : Tables) (ends : Array Nat) (l : ChipLayout) (p : Program) (e :
     let s := putU32s (putU32 (putU8 p.steps 2) (pin id)) (formOf l bit 0)
     return add (putBus (putBus s (busOf l x w)) (busOf l y w))
   | .store id w v =>
-    if !v.IsOwn then return fail s!"store {id} reads another frame"
+    -- A vector stored from a call is written when the call returns (`returnsOf`).
+    if !v.IsOwn then return p
     return add (putBus (putU32 (putU8 p.steps 3) (pin id)) (busOf l v w))
   | .call name inputs _ body frame args =>
     let callee := T.chips.findIdx (·.same ⟨name, inputs, body⟩)
@@ -256,7 +350,7 @@ def addEntry (T : Tables) (ends : Array Nat) (l : ChipLayout) (p : Program) (e :
         taken := taken + w
       else
         for i in [0:w] do
-          match argBit T l p arg i with
+          match argBit T returned l p arg i with
           | .ok a => bits := bits.push a
           | .error m =>
             errors := errors.push s!"call of {name}, input {j}: {m}"
@@ -265,7 +359,10 @@ def addEntry (T : Tables) (ends : Array Nat) (l : ChipLayout) (p : Program) (e :
     bits := bits ++ (Array.range ((taken + 7) / 8 * 8 - taken)).map fun i =>
       Arg.priv p.slots (taken + i)
     bits := bits ++ Array.replicate (ends.getD callee 0 - bits.size) (.bound #[])
-    let site := putU32 (putSpans (putU32 (putU32 (putU32 .empty callee) 0) 0) bits) 0
+    let (retPin, retBits) := match returns.find? (·.frame == frame) with
+      | some r => (r.pin, r.forms.size)
+      | none => (0, 0)
+    let site := putU32 (putSpans (putU32 (putU32 (putU32 .empty callee) retPin) retBits) bits) 0
     return { p with
       calls := p.calls.push site, sites := p.sites.push (frame, callee),
       slots := if taken == 0 then p.slots else p.slots + 1, errors,
@@ -358,21 +455,25 @@ def proverFile (circuit : Circuit) (C : ChipSystem) (publicWords : Nat) :
   let T := circuit.tables
   let layouts := T.layouts
   let ends := callEnds T
-  let mut errors : Array String := #[]
+  let (outputs, returnErrors) := chipReturns T
+  let returned := outputs.map (·.size)
+  let mut errors : Array String := returnErrors
   let mut b := putU32 "EPK1".toUTF8 C.regions.size
   for (reg, i) in C.regions.zipIdx do
     let l := layouts.getD i {}
     let chip := T.chips.getD i default
     let root := i == 0
     let (used, _) := frameSize reg l i publicWords
-    let p := chip.body.foldl (addEntry T ends l) {}
-    errors := errors ++ p.errors.map (s!"{chip.name}: " ++ ·)
+    let (returns, storeErrors) := returnsOf T l chip.body
+    let p := chip.body.foldl (addEntry T ends returned returns l) {}
+    errors := errors ++ (storeErrors ++ p.errors).map (s!"{chip.name}: " ++ ·)
     b := putString b reg.chip.name
     for v in [if root then 64 * publicWords else ends.getD i 0, 64 * used, p.slots] do
       b := putU32 b v
-    -- A chip's output is its whole frame, so that a later call's argument can read any of it.
+    -- A chip's output is what its calls return, then its whole frame, so that a later call's
+    -- argument can read any of it.
     let output := if root then putU32 .empty 0
-      else putBus .empty ((Array.range l.usedColumns).map fun c => #[c + 1])
+      else putBus .empty (outputs.getD i #[] ++ (Array.range l.usedColumns).map fun c => #[c + 1])
     let calls := p.calls.foldl (· ++ ·) (putU32 output p.calls.size)
     let program := putU32 calls p.count ++ p.steps
     b := putU32 b program.size ++ program

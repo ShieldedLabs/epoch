@@ -16,7 +16,8 @@ as calls of the compression chip, inline, or with a private block of each call's
 chip's columns. `export-bench mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]`
 writes a circuit shaped like a transaction, and `export-bench signatures DIR COUNT` the chains
 example `COUNT` times in one circuit, which is large enough for the reference prover where the
-example alone is not. Each is written as `Check.Export.writeCircuit`
+example alone is not; `export-bench nested DIR COUNT` writes chips that call chips. Each is
+written as `Check.Export.writeCircuit`
 writes the examples.
 -/
 
@@ -188,7 +189,73 @@ def runSignatures (dir : System.FilePath) (count : Nat) : IO UInt32 := do
     ((List.replicate count publics).flatten.toArray)
     ((List.replicate count (Examples.Chains.inputNumbers x w)).flatten)
 
+/-! ## Chips that call chips
+
+A chip that calls a chip and returns what it called returns, a caller that uses two calls'
+results in rows of its own, and an argument made of two calls' results and a constant. The
+examples' chips call none, so this is where a value's way from a called chip to its caller is
+run: the caller stores it (`own`), which the reference's generator writes as the call returns
+(`Check.Export.returnsOf`). -/
+
+namespace Nested
+
+open Gadgets Gadgets.Blake3
+
+/-- `words`, each stored in the caller's frame if it reads a call's. -/
+def owned (words : Vector (Value 32) 8) : CircuitM (Vector (Value 32) 8) :=
+  Vector.ofFnM fun i : Fin 8 => own words[i]
+
+/-- One compression of `block` from `cv`. -/
+def once (cv : Vector (Value 32) 8) (block : Vector (Value 32) 16) :
+    CircuitM (Vector (Value 32) 8) :=
+  call compression (cv, block, Value.constant 64 0, Value.constant 32 64, Value.constant 32 0)
+
+/-- A chip that calls a chip twice: two compressions in a chain. It returns the second's
+result from its own frame. -/
+def twice : Template (Vector (Value 32) 8 × Vector (Value 32) 16) (Vector (Value 32) 8) :=
+  Template.of "two compressions" fun (cv, block) => do
+    let middle ← once cv block
+    owned (← once middle block)
+
+/-- A chip that calls `twice`, a chip that calls a chip, and combines what it returns with its
+own input in a row of its own. -/
+def outer : Template (Vector (Value 32) 8 × Vector (Value 32) 16) (Vector (Value 32) 8) :=
+  Template.of "two compressions, masked" fun (cv, block) => do
+    let inner ← owned (← call twice (cv, block))
+    Vector.ofFnM fun i : Fin 8 => and inner[i] (cv[i].xor (Value.constant 32 0xFFFF0000))
+
+/-- `count` times: two calls of chips that call chips, the second on the first's result; their
+results in rows of the root's own; and a compression from the XOR of the two and a constant.
+The last chaining value is public. -/
+def program (count : Nat) (publics : Vector (Value 64) 4) : CircuitM (Vector (Value 32) 8) := do
+  let cv ← privateInputs 8 32
+  let block ← privateInputs 16 32
+  let last ← (List.range count).foldlM (fun cv _ => do
+    let first ← call twice (cv, block)
+    let second ← call outer (first, block)
+    let first ← owned first
+    let second ← owned second
+    let both ← Vector.ofFnM fun i : Fin 8 => and first[i] second[i]
+    once (Vector.ofFn fun i : Fin 8 =>
+      (first[i].xor second[i]).xor (both[i].xor (Value.constant 32 0x5A5A5A5A))) block) cv
+  assertPublicWords last publics
+  return last
+
+/-- Writes the circuit and a witness of it, from arbitrary private inputs. -/
+def run (dir : System.FilePath) (count : Nat) : IO UInt32 := do
+  let circuit := Circuit.of 4 (program count)
+  let out := ((program count (publicValues 4)).run (Circuit.start 4)).1
+  let privates := (List.range 24).map fun i =>
+    (0x9E3779B9 * (i + 1) + 0x85EBCA6B * (i / 7)) % 2 ^ 32
+  -- Run the generator once to read the public value.
+  let s := Check.Witness.entries 0 { privates } circuit.log
+  let publics := Check.publicWords (out.toList.map fun word => Check.Witness.eval s 0 word.term)
+  Check.Export.writeCircuit dir "nested" circuit publics privates
+
+end Nested
+
 /-- `export-bench chain DIR N [inline|private]`, `export-bench signatures DIR COUNT`,
+`export-bench nested DIR COUNT`,
 `export-bench mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]`. -/
 def main (args : List String) : IO UInt32 :=
   match args with
@@ -198,13 +265,14 @@ def main (args : List String) : IO UInt32 :=
         ((rest.head?.bind String.toNat?).getD 0)
     else do IO.eprintln s!"mix: unknown variant {variant}, or too many arguments"; return 2
   | ["signatures", dir, count] => runSignatures dir count.toNat!
+  | ["nested", dir, count] => Nested.run dir count.toNat!
   | ["chain", dir, n] => runChain dir n.toNat! true
   | ["chain", dir, n, "inline"] => runChain dir n.toNat! false
   | ["chain", dir, n, "private"] =>
     let (circuit, publics, privates) := privateChainCase n.toNat!
     Check.Export.writeCircuit dir "private" circuit publics privates
   | _ => do
-    IO.eprintln "usage: export-bench chain DIR N [inline|private] | signatures DIR COUNT | \
+    IO.eprintln "usage: export-bench chain DIR N [inline|private] | signatures DIR COUNT | nested DIR COUNT | \
       mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]"
     return 2
 
