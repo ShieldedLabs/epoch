@@ -370,39 +370,73 @@ def order (n : Nat) : Array Nat := Id.run do
     source := (source.set! i y).set! j x
   return source
 
-/-- `2 ^ k` private items of four words, routed through the network, each asserted to be the
-private item wanted at its place. A hash of the first four routed is public. -/
-def program (k : Nat) (publics : Vector (Value 64) 4) : CircuitM (Vector (Value 32) 8) := do
-  let items ← Vector.ofFnM fun _ : Fin (2 ^ k) => privateInputs 4 32
-  let wanted ← Vector.ofFnM fun _ : Fin (2 ^ k) => privateInputs 4 32
-  let routed ← route (network k) items
-  let _ ← Vector.ofFnM fun i : Fin (2 ^ k) => Vector.ofFnM fun j : Fin 4 =>
+/-- Routes `items` through `net` with the switches' rows in this frame, as the reference writes
+a swap: with `keep` the right result of each is committed, and otherwise it is left the form
+`x ⊕ y ⊕ left`. -/
+def inlineRoute {n w : Nat} (keep : Bool) :
+    Network n → List (Value 1) → Vector (Vector (Value 32) w) n →
+      CircuitM (Vector (Vector (Value 32) w) n)
+  | (i, j) :: net, bit :: bits, items => do
+    let (left, right) ← swap bit items[i] items[j]
+    let right ← if keep then Vector.ofFnM fun t : Fin w => materialize right[t] else pure right
+    inlineRoute keep net bits ((items.set i left).set j right)
+  | _, _, items => pure items
+
+/-- The whole network on `2 ^ k` items of `w` words as one chip: its inputs are the items and
+the settings. -/
+def networkChip (k w : Nat) (keep : Bool) :
+    Template (Vector (Vector (Value 32) w) (2 ^ k) × Vector (Value 1) (network k).length)
+      (Vector (Vector (Value 32) w) (2 ^ k)) :=
+  Template.of s!"network {k} {w} {keep}" fun (items, bits) =>
+    inlineRoute keep (network k) bits.toList items
+
+/-- `2 ^ k` private items of `w` words, routed through the network `layers` times, each
+asserted to be the private item wanted at its place. A hash of the first routed is public.
+`layout` is `switch`, a chip for each switch; `network`, one chip for each layer with right
+results left as forms; or `kept`, the same with them committed. -/
+def program (k w layers : Nat) (layout : String) (publics : Vector (Value 64) 4) :
+    CircuitM (Vector (Value 32) 8) := do
+  let items ← Vector.ofFnM fun _ : Fin (2 ^ k) => privateInputs w 32
+  let wanted ← Vector.ofFnM fun _ : Fin (2 ^ k) => privateInputs w 32
+  let routed ← (List.range layers).foldlM (fun items _ =>
+    if layout == "switch" then route (network k) items
+    else do
+      let (_, out) ← callWhere (networkChip k w (layout == "kept")) fun (_, bits) => (items, bits)
+      -- The exporter writes a call's value read by another call only once it is stored.
+      Vector.ofFnM fun i : Fin (2 ^ k) => Vector.ofFnM fun j : Fin w => own out[i][j]) items
+  let _ ← Vector.ofFnM fun i : Fin (2 ^ k) => Vector.ofFnM fun j : Fin w =>
     assertEqual routed[i][j] wanted[i][j]
   let block : Vector (Value 32) 16 := Vector.ofFn fun i =>
-    ((routed.toList.getD (i.val / 4) (Vector.replicate 4 (Value.constant 32 0))).toList.getD
-      (i.val % 4) (Value.constant 32 0))
+    ((routed.toList.getD (i.val / w) (Vector.replicate w (Value.constant 32 0))).toList.getD
+      (i.val % w) (Value.constant 32 0))
   let start : Vector (Value 32) 8 := Vector.ofFn fun i => Value.constant 32 (_root_.Blake3.IV[i]).toNat
   let hash ← call compression
     (start, block, Value.constant 64 0, Value.constant 32 64, Value.constant 32 11)
   assertPublicWords hash publics
   return hash
 
-/-- Writes the circuit and a witness of it, for an arbitrary order, if the settings found make
-that order. -/
-def run (dir : System.FilePath) (k : Nat) : IO UInt32 := do
+/-- Writes the circuit and a witness of it, for an arbitrary order made and then undone
+`layers / 2` times, if the settings found make that order. -/
+def run (dir : System.FilePath) (k w layers : Nat) (layout : String) : IO UInt32 := do
   let n := 2 ^ k
   let source := order n
+  let back := Id.run do
+    let mut place := Array.replicate n 0
+    for (s, p) in source.zipIdx do place := place.set! s p
+    return place
   let bits := settings k source
   let places : Vector Nat (2 ^ k) := Vector.ofFn fun i => i.val
   if (Network.apply (network k) bits places).toArray != source then
     IO.eprintln "the settings found do not make the order wanted"
     return 1
   IO.println s!"{n} items, {bits.length} switches: the settings make the order wanted"
-  let item (i : Nat) := (List.range 4).map fun j => (0x9E3779B9 * (4 * i + j + 1)) % 2 ^ 32
-  let privates := (List.range n).flatMap item ++ source.toList.flatMap item ++
-    bits.map fun bit => if bit then 1 else 0
-  let circuit := Circuit.of 4 (program k)
-  let out := ((program k (publicValues 4)).run (Circuit.start 4)).1
+  let item (i : Nat) := (List.range w).map fun j => (0x9E3779B9 * (w * i + j + 1)) % 2 ^ 32
+  let last := if layers % 2 == 1 then source.toList else List.range n
+  let set (bits : List Bool) := bits.map fun bit => if bit then 1 else 0
+  let privates := (List.range n).flatMap item ++ last.flatMap item ++
+    (List.range layers).flatMap fun l => set (if l % 2 == 0 then bits else settings k back)
+  let circuit := Circuit.of 4 (program k w layers layout)
+  let out := ((program k w layers layout (publicValues 4)).run (Circuit.start 4)).1
   let s := Check.Witness.entries 0 { privates } circuit.log
   let publics := Check.publicWords (out.toList.map fun word => Check.Witness.eval s 0 word.term)
   Check.Export.writeCircuit dir "benes" circuit publics privates
@@ -410,7 +444,7 @@ def run (dir : System.FilePath) (k : Nat) : IO UInt32 := do
 end Benes
 
 /-- `export-bench chain DIR N [inline|private]`, `export-bench signatures DIR COUNT`,
-`export-bench nested DIR COUNT`, `export-bench blocks DIR COUNT`, `export-bench benes DIR K`,
+`export-bench nested DIR COUNT`, `export-bench blocks DIR COUNT`, `export-bench benes DIR K [WIDTH LAYERS switch|network|kept]`,
 `export-bench mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]`. -/
 def main (args : List String) : IO UInt32 :=
   match args with
@@ -422,7 +456,11 @@ def main (args : List String) : IO UInt32 :=
   | ["signatures", dir, count] => runSignatures dir count.toNat!
   | ["nested", dir, count] => Nested.run dir count.toNat!
   | ["blocks", dir, count] => Blocks.run dir count.toNat!
-  | ["benes", dir, k] => Benes.run dir k.toNat!
+  | ["benes", dir, k] => Benes.run dir k.toNat! 4 1 "switch"
+  | ["benes", dir, k, w, layers, layout] =>
+    if ["switch", "network", "kept"].contains layout then
+      Benes.run dir k.toNat! w.toNat! layers.toNat! layout
+    else do IO.eprintln "the layout is switch, network or kept"; return 2
   | ["chain", dir, n] => runChain dir n.toNat! true
   | ["chain", dir, n, "inline"] => runChain dir n.toNat! false
   | ["chain", dir, n, "private"] =>
