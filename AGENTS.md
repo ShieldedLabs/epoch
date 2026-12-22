@@ -30,7 +30,7 @@ CI (`.github/workflows/lean.yml`) runs, among others:
   whose exports the reference prover's witness generator, prover and verifier check
   (`tools/reference-witness`, `tools/reference-prove`);
 - `lake exe check-vk`, which checks that the verifying key exported of each circuit with a theorem
-  is its own, and refuses it with any field changed;
+  is its own, and refuses it with a field changed, for a sample of each kind of field;
 - the axiom audit and leanchecker;
 - `lake comparator`, which checks `Epoch.Theorems` against `Statements.lean`, and
   `lake env lean Surface.lean`, which checks what the statements read and that they are those

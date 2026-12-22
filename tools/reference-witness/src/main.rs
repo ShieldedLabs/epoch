@@ -9,9 +9,10 @@
 //!   the reference's own check;
 //! - that check rejects the witness with a public bit flipped, with a set bit of a frame
 //!   flipped, and with one frame replaced by another honest frame of the same chip. An export
-//!   that lost constraints or copies accepts one of these. With `--padded`, the export is one
-//!   made for the prover, whose last public word is padding: no constraint reads it, a
-//!   verifier's caller gives it as zero, and it is not flipped.
+//!   that lost a chip's rows or most of its copies accepts one of these; one that lost a single
+//!   copy check may not, which `check-vk` and `reference-constraints` are for. With
+//!   `--padded`, the export is one made for the prover, whose last public word is padding: no
+//!   constraint reads it, a verifier's caller gives it as zero, and it is not flipped.
 //!
 //! A development tool: the times printed are medians of `REPS` runs on this machine, and
 //! nothing is asserted of them.

@@ -141,13 +141,21 @@ jobs:
             "$(cat merkle.packed.key)" "$RUNNER_TEMP/other/merkle" 2
           # The export made for the prover, with its padding, against their witness generator.
           ../reference-witness/target/release/reference-witness --padded "$RUNNER_TEMP/prove/merkle"
+          # The same for twelve of the chains' signatures, which no theorem is about: a circuit
+          # with private chip inputs, a routing network and copies narrower than a word, which
+          # the Merkle path does not have.
+          lake exe export-bench signatures "$RUNNER_TEMP/signatures" 12
+          lake exe pack-iwk1 "$RUNNER_TEMP/signatures/signatures"
+          target/release/reference-prove "$RUNNER_TEMP/signatures/signatures" \
+            "$(cat signatures.key)" "$(cat signatures.packed.key)" "$RUNNER_TEMP/other/merkle" 2
 
       # The constraints that prover's loader holds for each packed file, in the form its verifier
       # evaluates, are those Lean reads from the verifying key. Only the last is large enough to have the packed
       # copies its verifier uses.
       - name: Check that the reference reads the constraints Lean reads
         run: |
-          for circuit in merkle/merkle balance/balance chains/chains nested/nested prove/merkle; do
+          for circuit in merkle/merkle balance/balance chains/chains nested/nested \
+              blocks/blocks benes/benes prove/merkle signatures/signatures; do
             stem="$RUNNER_TEMP/$circuit"
             lake exe check-vk list "$stem.vk" "$stem.list"
             tools/reference-witness/target/release/reference-constraints "$stem.iwk" "$stem.list"

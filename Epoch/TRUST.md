@@ -113,6 +113,8 @@ links 3 and 4 below are its two steps, proved in `Epoch/Proofs` and not statemen
    a system that accepts exactly what the circuit's does. What the bytes mean is `VK.readSystem`
    (`Epoch/Spec/VK.lean`), which is audited and passes over no byte. No theorem is about the
    prover's file: a wrong one can stop a proof from being made, and not make a false one verify.
+   That rests on their loader: it makes the copy checks its verifier uses from the prover's
+   data, and refuses a file in which they are not the key's.
    CI runs the check on the key of each circuit with a theorem, and on each with a field
    changed by one, for the first, middle and last field of each kind, which it must refuse
    unless the change leaves the system the same. A digest of each key CI exports is committed
@@ -180,7 +182,7 @@ links 3 and 4 below are its two steps, proved in `Epoch/Proofs` and not statemen
    having an invalid length. The bounds on the length stay. A verifier for more than one
    circuit needs that check stated of the circuit, which is theirs to do.
 
-   Their verifier takes the whole prefix from its caller. It refuses a unit that is not set
+   Their verifier takes the whole prefix from its caller. It refuses a unit whose lowest bit is not set, and reads no other bit of that word
    (`tools/reference-prove` tests that), and reads the padding as it is given: no constraint
    reads a padding word, so a proof can be made and verified with one that is not zero, and
    says of the public words what it says with zero. `Circuit.exported_prefixes` is about

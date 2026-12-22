@@ -16,7 +16,7 @@ design.
    system accepts a public input exactly when the specification's relation holds. One more
    carries that to the bytes of a checked verifying key.
 4. **A small audit surface.** What a person reads to know what is proved is `Statements.lean`
-   and `Epoch/Spec`: about 655 lines for what the circuits accept and 330 for what a key's
+   and `Epoch/Spec`: about 655 lines for what the circuits accept and 333 for what a key's
    bytes mean. CI checks that the statements read nothing else. Proofs, gadgets and the
    compiler need no audit.
 5. **Three proved examples:** a Merkle path (hashing, chip calls), a value balance for
