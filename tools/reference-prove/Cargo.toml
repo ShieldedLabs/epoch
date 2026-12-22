@@ -1,0 +1,11 @@
+[package]
+name = "reference-prove"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# A development tool, not part of the Lean build. `setup.sh` fetches the reference prover into
+# `reference/` and applies `any-circuit.patch` to it.
+[dependencies]
+blake3 = "1.8"
+epoch-joinsplit = { path = "reference" }

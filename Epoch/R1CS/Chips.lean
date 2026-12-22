@@ -1,118 +1,17 @@
-/-!
-# 64-Bit R1CS
+import Epoch.Spec.R1CS
 
-Spec separating **proof systems** from **circuit definitions** via R1CS.
-Proofs about circuit satisfaction live in `Epoch/Proofs/R1CS.lean`.
+/-!
+# Chip-Structured R1CS
+
+A system built from reusable chips placed in regions, its lowering to a flat `System`
+(`ChipSystem.toSystem`), and a reduction between a specification and a system with a named
+encoder and decoder of witnesses. The compiler produces a `ChipSystem`; the top-level theorems
+are about the `System` it lowers to and do not read these definitions.
 -/
 
 namespace R1CS
 
-/-! ## 1. Word-Based R1CS
-
-A statement (`PublicInput`) is held directly by the verifier, while a private `Witness`
-consists of `2 ^ wordLog` 64-bit words starting at word `0`. The affine maps `a`, `b`,
-`c`, and `copy` map `(pub, W)` (plus virtual 64-bit constants) to 64-bit operand words.
-Gate checks require `a(pub, W) &&& b(pub, W) = c(pub, W)`, and copy checks require
-`copy(pub, W) = 0`.
--/
-
-abbrev Word := BitVec 64
-abbrev Lane := Fin 64
-
-/-- Public input words held directly by the verifier. -/
-abbrev PublicInput (numWords : Nat) := Fin numWords → Word
-
-/-- Private witness of `2 ^ wordLog` 64-bit words. -/
-abbrev Witness (wordLog : Nat) := Fin (2 ^ wordLog) → Word
-
-/-- Pack 64 lane booleans (`0` = LSB) into a 64-bit `Word`. -/
-def pack64 (lane : Lane → Bool) : Word :=
-  (BitVec.ofBoolListLE (List.ofFn lane)).cast List.length_ofFn
-
-/-- In-bounds reference to a 64-bit word in either the public input or the private witness. -/
-inductive WordRef (pubWords numWords : Nat) where
-  | pub (word : Fin pubWords)
-  | wit (word : Fin numWords)
-  deriving DecidableEq, Repr
-
-/-- In-bounds reference to a single bit `(word, bit)` in either `pub` or `W`. -/
-structure BitRef (pubWords numWords : Nat) where
-  word : WordRef pubWords numWords
-  bit  : Lane
-  deriving DecidableEq, Repr
-
-/-- Read `ref` from `pub` or `W`. -/
-def readBit {pubWords wordLog : Nat}
-    (pub : PublicInput pubWords) (W : Witness wordLog)
-    (ref : BitRef pubWords (2 ^ wordLog)) : Bool :=
-  match ref.word with
-  | .pub i => (pub i).getLsbD ref.bit.val
-  | .wit w => (W w).getLsbD ref.bit.val
-
-/-- Witness or public bit references to XOR for one output lane. -/
-abbrev BitForm (pubWords numWords : Nat) := Array (BitRef pubWords numWords)
-
-/-- One 64-bit affine operand: per-lane bit references XORed with a virtual 64-bit `const`. -/
-structure Operand (pubWords numWords : Nat) where
-  lanes : Lane → BitForm pubWords numWords
-  const : Word := 0#64
-
-def Operand.zero {pubWords numWords : Nat} : Operand pubWords numWords :=
-  { lanes := fun _ => #[], const := 0#64 }
-
-def Operand.xor {pubWords numWords : Nat}
-    (x y : Operand pubWords numWords) : Operand pubWords numWords :=
-  { lanes := fun k => x.lanes k ++ y.lanes k, const := x.const ^^^ y.const }
-
-def evalBitForm {pubWords wordLog : Nat}
-    (pub : PublicInput pubWords) (W : Witness wordLog)
-    (f : BitForm pubWords (2 ^ wordLog)) : Bool :=
-  f.foldl (fun acc ref => acc ^^ readBit pub W ref) false
-
-def evalOperand {pubWords wordLog : Nat}
-    (pub : PublicInput pubWords) (W : Witness wordLog)
-    (operand : Operand pubWords (2 ^ wordLog)) : Word :=
-  (pack64 fun k => evalBitForm pub W (operand.lanes k)) ^^^ operand.const
-
-/-- Fixed-length vector of 64-bit affine operands. -/
-abbrev OperandVector (pubWords numWords n : Nat) := Fin n → Operand pubWords numWords
-
-/-- Dimensions of the R1CS: `publicWords` verifier-held public words, `2 ^ wordLog`
-private witness words, `2 ^ gateLog` 64-bit gates, and `2 ^ copyLog` 64-bit copy checks. -/
-structure Shape where
-  publicWords : Nat
-  wordLog     : Nat
-  gateLog     : Nat
-  copyLog     : Nat
-  deriving DecidableEq, Repr
-
-abbrev Shape.numWords  (s : Shape) : Nat := 2 ^ s.wordLog
-abbrev Shape.numGates  (s : Shape) : Nat := 2 ^ s.gateLog
-abbrev Shape.numCopies (s : Shape) : Nat := 2 ^ s.copyLog
-
-/-- Gate `i` uses operands `a i`, `b i`, and `c i`.
-Copy check `i` uses operand `copy i`. -/
-structure System extends Shape where
-  a    : OperandVector publicWords toShape.numWords toShape.numGates
-  b    : OperandVector publicWords toShape.numWords toShape.numGates
-  c    : OperandVector publicWords toShape.numWords toShape.numGates
-  copy : OperandVector publicWords toShape.numWords toShape.numCopies
-
-/-- Bitwise 64-lane multiplication constraints `a(pub, W) &&& b(pub, W) = c(pub, W)`. -/
-def System.GatesHold (S : System) (pub : PublicInput S.publicWords) (W : Witness S.wordLog) : Prop :=
-  ∀ r : Fin S.numGates,
-    evalOperand pub W (S.a r) &&& evalOperand pub W (S.b r) = evalOperand pub W (S.c r)
-
-/-- Bitwise 64-lane linear/copy constraints `copy(pub, W) = 0`. -/
-def System.CopiesHold (S : System) (pub : PublicInput S.publicWords) (W : Witness S.wordLog) : Prop :=
-  ∀ p : Fin S.numCopies,
-    evalOperand pub W (S.copy p) = 0#64
-
-/-- Ground-truth satisfaction of a 64-bit R1CS system on statement `pub` and witness `W`. -/
-def System.Satisfies (S : System) (pub : PublicInput S.publicWords) (W : Witness S.wordLog) : Prop :=
-  S.GatesHold pub W ∧ S.CopiesHold pub W
-
-/-! ## 2. Constructing an R1CS from Chips
+/-! ## 1. Constructing an R1CS from Chips
 
 A `Chip` is a reusable, encapsulated block of logic over `2 ^ wordLog` local private
 witness words and `2 ^ gateLog` 64-bit gates, exposing `numIO` 64-bit affine I/O operands
@@ -122,21 +21,32 @@ table. Global `IOCheck`s wire placed chip I/O ports (`ChipIORef`) to one another
 `PublicInput` without ever reaching into a chip's private internal words.
 -/
 
+/-- One of a gate's three operands, in `a &&& b = c`. -/
 inductive Side where
-  | a | b | c
+  /-- The left operand. -/
+  | a
+  /-- The right operand. -/
+  | b
+  /-- The output operand. -/
+  | c
   deriving DecidableEq, Repr
 
 /-- Reference to a bit inside a `numWords`-word array (a chip's local witness or `PublicInput`). -/
 structure LocalBitRef (numWords : Nat) where
+  /-- The word the bit lies in. -/
   word : Fin numWords
+  /-- The bit's position within that word. -/
   bit  : Lane
   deriving DecidableEq, Repr
 
 /-- One 64-bit affine operand over `numWords` words. -/
 structure LocalOperand (numWords : Nat) where
+  /-- The bit references XORed together to give each lane of the operand. -/
   lanes : Lane → Array (LocalBitRef numWords)
+  /-- The constant XORed into the operand. -/
   const : Word := 0#64
 
+/-- The operand that is zero on every word array. -/
 def LocalOperand.zero {numWords : Nat} : LocalOperand numWords :=
   { lanes := fun _ => #[], const := 0#64 }
 
@@ -144,6 +54,7 @@ def LocalOperand.zero {numWords : Nat} : LocalOperand numWords :=
 def LocalOperand.ofWord {numWords : Nat} (u : Fin numWords) : LocalOperand numWords :=
   { lanes := fun k => #[{ word := u, bit := k }], const := 0#64 }
 
+/-- The 64-bit value of `op` on the word array `words`. -/
 def evalLocalOperand {numWords : Nat}
     (words : Fin numWords → Word) (op : LocalOperand numWords) : Word :=
   (pack64 fun k =>
@@ -158,20 +69,30 @@ def LocalOperand.toPublic {pubWords numWords : Nat}
 /-- Reusable single-invocation chip of width `2 ^ wordLog` words, height `2 ^ gateLog`
 gates, and `numIO` exposed 64-bit I/O operands. -/
 structure Chip where
+  /-- The chip's name; it has no effect on satisfaction. -/
   name    : String
+  /-- The base-2 logarithm of the number of witness words in one invocation. -/
   wordLog : Nat
+  /-- The base-2 logarithm of the number of gates in one invocation. -/
   gateLog : Nat
+  /-- The number of I/O ports the chip exposes. -/
   numIO   : Nat
+  /-- The left operand of each of the chip's gates, over one invocation's witness. -/
   a       : Fin (2 ^ gateLog) → LocalOperand (2 ^ wordLog)
+  /-- The right operand of each of the chip's gates, over one invocation's witness. -/
   b       : Fin (2 ^ gateLog) → LocalOperand (2 ^ wordLog)
+  /-- The output operand of each of the chip's gates, over one invocation's witness. -/
   c       : Fin (2 ^ gateLog) → LocalOperand (2 ^ wordLog)
   /-- Each port gives one payload or return word as an affine function of this invocation's
   witness, whether the chip is the caller or the callee. -/
   io      : Fin numIO         → LocalOperand (2 ^ wordLog)
 
+/-- The number of witness words in one invocation. -/
 abbrev Chip.numWords (chip : Chip) : Nat := 2 ^ chip.wordLog
+/-- The number of gates in one invocation. -/
 abbrev Chip.numGates (chip : Chip) : Nat := 2 ^ chip.gateLog
 
+/-- The chip's operands on side `s`, one per gate. -/
 def Chip.operand (chip : Chip) : Side → Fin chip.numGates → LocalOperand chip.numWords
   | .a => chip.a
   | .b => chip.b
@@ -185,14 +106,20 @@ def Chip.GatesHold (chip : Chip) (w : Witness chip.wordLog) : Prop :=
 
 /-- Contiguous placement of `invocations` instances of `chip` starting at `wordBase` and `gateBase`. -/
 structure Region where
+  /-- The chip each invocation in the region is an instance of. -/
   chip        : Chip
+  /-- The number of invocations placed in the region. -/
   invocations : Nat
+  /-- The global witness address of the region's first word. -/
   wordBase    : Nat
+  /-- The global index of the region's first gate. -/
   gateBase    : Nat
 
+/-- The global witness address just past the region's last word. -/
 abbrev Region.wordEnd (reg : Region) : Nat :=
   reg.wordBase + reg.invocations * reg.chip.numWords
 
+/-- The global index just past the region's last gate. -/
 abbrev Region.gateEnd (reg : Region) : Nat :=
   reg.gateBase + reg.invocations * reg.chip.numGates
 
@@ -249,29 +176,41 @@ def Region.operandAt? {pubWords wordLog : Nat} (reg : Region)
 
 /-- Reference to one declared 64-bit I/O operand (`io port`) of a placed chip invocation. -/
 structure ChipIORef (regions : Array Region) where
+  /-- The region the invocation lies in. -/
   region : Fin regions.size
+  /-- The invocation within that region. -/
   inv    : Fin regions[region].invocations
+  /-- The port of that invocation's chip. -/
   port   : Fin regions[region].chip.numIO
   deriving DecidableEq, Repr
 
 /-- The selected port words and the public operand must XOR to zero. To equate the
 caller's and callee's versions of a word, select those two ports and leave `pub` zero. -/
 structure IOCheck (pubWords : Nat) (regions : Array Region) where
+  /-- The ports whose words the check XORs together. -/
   chipPorts : Array (ChipIORef regions)
+  /-- The public operand XORed into the check. -/
   pub       : LocalOperand pubWords := LocalOperand.zero
 
 /-- Complete chip-structured 64-bit R1CS system. -/
 structure ChipSystem extends Shape where
+  /-- The chip regions, placed in the witness and the gate table. -/
   regions        : Array Region
   /-- Affine checks wiring placed chip I/O ports to one another and to `PublicInput`. -/
   ioChecks       : Array (IOCheck publicWords regions)
+  /-- Every region is aligned to its chip's size. -/
   regionsAligned : ∀ reg ∈ regions.toList, reg.Aligned
+  /-- Every region's words lie in the witness. -/
   regionsFit     : ∀ reg ∈ regions.toList, reg.FitsWitness toShape.wordLog
+  /-- Every region's gates lie in the gate table. -/
   gatesFit       : ∀ reg ∈ regions.toList, reg.gateEnd ≤ toShape.numGates
+  /-- No two regions share a witness word. -/
   wordsDisjoint  : regions.toList.Pairwise fun r₁ r₂ =>
                      DisjointIntervals r₁.wordBase r₁.wordEnd r₂.wordBase r₂.wordEnd
+  /-- No two regions share a gate. -/
   gatesDisjoint  : regions.toList.Pairwise fun r₁ r₂ =>
                      DisjointIntervals r₁.gateBase r₁.gateEnd r₂.gateBase r₂.gateEnd
+  /-- Every I/O check has a copy check to lower into. -/
   ioChecksFit    : ioChecks.size ≤ toShape.numCopies
 
 /-- Look up the single owning region's `Operand` at global gate `r`, or `Operand.zero` on padding gates. -/
@@ -302,7 +241,7 @@ def ChipSystem.toSystem (C : ChipSystem) : System where
 abbrev ChipSystem.Satisfies (C : ChipSystem) (pub : PublicInput C.publicWords) (W : Witness C.wordLog) : Prop :=
   C.toSystem.Satisfies pub W
 
-/-! ## 3. Specification Reduction Boundary
+/-! ## 2. Specification Reduction Boundary
 
 A proof system for `S : System` extracts an `Option (Witness S.wordLog)` and proves it
 satisfies `S` on the public input. Circuit proofs independently establish `Reduction.Sound`
@@ -312,8 +251,11 @@ satisfies `S` on the public input. Circuit proofs independently establish `Reduc
 
 /-- Bridge between an application specification over `(Stmt, SemWit)` and an R1CS `System`. -/
 structure Reduction (S : System) (Stmt SemWit : Type) where
+  /-- Encodes a statement as the system's public input. -/
   encodePublic  : Stmt → PublicInput S.publicWords
+  /-- Encodes a statement and its semantic witness as an R1CS witness. -/
   encodeWitness : Stmt → SemWit → Witness S.wordLog
+  /-- Decodes a semantic witness from an R1CS witness, if it encodes one. -/
   decodeWitness : Stmt → Witness S.wordLog → Option SemWit
 
 /-- **Circuit Soundness (R1CS → Spec):**

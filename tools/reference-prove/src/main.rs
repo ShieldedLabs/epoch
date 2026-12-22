@@ -1,0 +1,112 @@
+//! Proves and verifies a circuit exported by `lake exe export-circuit`, with the prover and
+//! verifier of ShieldedLabs/epoch-joinsplit.
+//!
+//! `reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS]]` reads the circuit from
+//! `DIR/NAME.iwk`, the public words from `DIR/NAME.wit` and the private inputs from
+//! `DIR/NAME.priv`. `KEY` and `PACKED` are BLAKE3 digests in hex, known beforehand and not
+//! taken from the files. `KEY` is the circuit's identity: the digest of `DIR/NAME.vk`, which
+//! `lake exe check-vk` checks. `PACKED` is the digest of
+//! `DIR/NAME.iwk`, which `lake exe pack-iwk1` makes of those two: their verifier is pinned to
+//! that, as the one file their loader reads, until it reads the key itself. That the packed file
+//! has the key's constraints is for `reference-constraints` to test, and not checked here.
+//!
+//! It fails unless a proof is made and verifies, the verifier rejects it for each public word
+//! with a bit flipped and for bytes of the proof flipped, and `OTHER.iwk`, another circuit that
+//! their prover takes under its own digest, is refused under `PACKED`.
+//!
+//! The reference prover is pinned to one circuit. `setup.sh` adds a constructor that takes the
+//! digest to pin (`any-circuit.patch`), and nothing is claimed here of that prover's security on a circuit
+//! it was not made for: this demonstrates that what is exported is a circuit their prover
+//! runs. Their outer argument commits a domain of `2 ^ 21` words and takes a public prefix
+//! of whole pairs of words, so export with `EPOCH_EXPORT_FOR_PROVER=1`; and their loader packs
+//! copies only for a circuit of at least 4,096 checks. The times printed are of this machine; nothing is asserted of
+//! them.
+
+use epoch_joinsplit::composition::{RecoveryCircuit, RecoveryKey};
+use epoch_joinsplit::r1cs::KernelCircuit;
+use std::time::Instant;
+
+fn main() -> Result<(), String> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let [stem, key_digest, packed_digest, other, ..] = args.as_slice() else {
+        return Err("usage: reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS]]".into());
+    };
+    let number = |i: usize, default: usize| match args.get(i) {
+        Some(n) => n.parse::<usize>().map(|n| n.max(1)).map_err(|_| format!("{n} is not a number")),
+        None => Ok(default),
+    };
+    let (workers, reps) = (number(4, 1)?, number(5, 1)?);
+    let read = |ext: &str| {
+        std::fs::read(format!("{stem}.{ext}")).map_err(|e| format!("{stem}.{ext}: {e}"))
+    };
+    let identity = blake3::hash(&read("vk")?);
+    if identity.to_hex().as_str() != key_digest {
+        return Err(format!("{stem}.vk has the digest {identity}, not the key's"));
+    }
+    let kernel = KernelCircuit::load(format!("{stem}.iwk"))?;
+    let public_words = kernel.layout().public_words;
+    let public: Vec<u64> = read("wit")?
+        .chunks_exact(8)
+        .take(public_words)
+        .map(|w| u64::from_le_bytes(w.try_into().unwrap()))
+        .collect();
+    let private = read("priv")?;
+    let digest = |kernel: &KernelCircuit| -> String {
+        kernel.digest().iter().map(|byte| format!("{byte:02x}")).collect()
+    };
+    let found = digest(&kernel);
+    let circuit = RecoveryCircuit::compile_with(kernel, packed_digest)
+        .map_err(|e| format!("{stem}.iwk, whose digest is {found}: {e}"))?;
+    let load_other = || KernelCircuit::load(format!("{other}.iwk"));
+    let own = digest(&load_other()?);
+    RecoveryCircuit::compile_with(load_other()?, &own)
+        .map_err(|e| format!("{other}.iwk is to be a circuit their prover takes: {e}"))?;
+    if RecoveryCircuit::compile_with(load_other()?, packed_digest).is_ok() {
+        return Err(format!("{other}.iwk is taken under the digest of {stem}.iwk"));
+    }
+    let key = RecoveryKey::new(&circuit);
+    let prover = key.prover(workers)?;
+
+    let mut proof = Vec::new();
+    let (mut prove, mut verify) = (f64::MAX, f64::MAX);
+    for _ in 0..reps {
+        let start = Instant::now();
+        proof = prover.prove(&public, &private)?;
+        prove = prove.min(start.elapsed().as_secs_f64() * 1e3);
+        let start = Instant::now();
+        key.verify(&public, &proof)?;
+        verify = verify.min(start.elapsed().as_secs_f64() * 1e3);
+    }
+    println!(
+        "{stem}: proved and verified: {} bytes; {workers} workers, best of {reps}: prove \
+         {prove:.1} ms, verify {verify:.2} ms",
+        proof.len()
+    );
+
+    // The unit is not a public word of the circuit's: the public words follow it.
+    let mut wrong = public.clone();
+    for word in 1..public_words {
+        wrong[word] ^= 1 << (word % 64);
+        if key.verify(&wrong, &proof).is_ok() {
+            return Err(format!("the proof verifies with public word {} changed", word - 1));
+        }
+        wrong[word] = public[word];
+    }
+    let step = (proof.len() / 64).max(1);
+    let mut flipped = 0;
+    for at in (0..proof.len()).step_by(step) {
+        proof[at] ^= 1;
+        if key.verify(&public, &proof).is_ok() {
+            return Err(format!("the proof verifies with byte {at} changed"));
+        }
+        proof[at] ^= 1;
+        flipped += 1;
+    }
+    println!("  refused under its digest: {other}.iwk");
+    println!(
+        "  rejected: each of {} public words with a bit flipped, and {flipped} bytes of the \
+         proof flipped",
+        public_words - 1
+    );
+    Ok(())
+}

@@ -1,9 +1,12 @@
 name: Lean
 
+# Checks affordable on every PR run in `check`. Slower checks that re-check what `check` already
+# checked, more independently, run in `trust`: after a merge to main, or by hand.
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -18,9 +21,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # actions/checkout v7.0.1
+      # Two commits deep, so that a pull request's merge commit has its base to compare with.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       # leanprover/lean-action v1.7.1: installs the toolchain named in
       # lean-toolchain, restores the build cache and runs `lake build`.
@@ -28,13 +33,120 @@ jobs:
         with:
           build-args: --wfail
 
+      # `Statements.lean`, the statements `lake comparator` checks, `Surface.lean`, the check
+      # of what they read, the executables' entry points in `Main`, and the circuits measured
+      # against the reference prover in `Bench`, which have no theorem, are the Lean files
+      # outside the library.
       - name: Check all modules are in the Epoch library
         run: |
-          stray=$(git ls-files -- '*.lean' ':!Epoch/**')
+          stray=$(git ls-files -- '*.lean' ':!Epoch/**' ':!Main/**' ':!Bench/**' ':!Statements.lean' ':!Surface.lean')
           if [ -n "$stray" ]; then
             echo "Lean files outside the Epoch library: $stray"
             exit 1
           fi
+          # The libraries build every file under `Epoch` and `Bench`. A file of `Main` is built
+          # only as an executable's root, and a file that is not built is not checked.
+          for f in $(git ls-files -- 'Main/*.lean'); do
+            root="Main.$(basename "$f" .lean)"
+            grep -q "^root = \"$root\"$" lakefile.toml || { echo "$f is not built"; exit 1; }
+          done
+
+      # The constructs AGENTS.md forbids, and projections chained three deep.
+      - name: Check for forbidden constructs
+        run: |
+          bad=$(grep -rnE '\b(sorry|sorryAx|native_decide|bv_decide|unsafe|opaque|axiom|csimp|implemented_by|extern|ofReduceBool|skipKernelTC)\b|\+native|@\[export|\bpartial +def\b|maxHeartbeats|maxRecDepth|\.[12]\.[12]\.[12]' \
+            --include='*.lean' Epoch Main Bench || true)
+          bad="$bad$(grep -nE 'maxHeartbeats|maxRecDepth|moreLeanArgs|weakLeanArgs' lakefile.toml Statements.lean Surface.lean || true)"
+          if [ -n "$bad" ]; then
+            echo "$bad"
+            exit 1
+          fi
+
+      # Compiled code: the witness generator's witness satisfies the compiled
+      # Merkle path, and a wrong public input does not.
+      - name: Check the Merkle path's witness generator
+        run: |
+          lake exe check-merkle-path 32
+          lake exe check-merkle-path 5
+          lake exe check-merkle-path 1
+
+      # Compiled code: the same for carries, guards and narrow public values.
+      - name: Check the value balance's witness generator
+        run: |
+          lake exe check-value-balance 16
+          lake exe check-value-balance 1
+      # Compiled code: the same for the chains.
+      - name: Check the chains' witness generator
+        run: lake exe check-chains
+
+      # The export, checked against the prover it is written for (ShieldedLabs/epoch-joinsplit,
+      # at a pinned revision): its witness generator computes the Lean witness from each
+      # exported witness program, its check accepts that witness and rejects mutations of it.
+      # A check of correctness: no time is asserted.
+      - name: Check the export against the reference's witness generator
+        run: |
+          lake exe export-circuit merkle "$RUNNER_TEMP/merkle" 5
+          lake exe export-circuit chains "$RUNNER_TEMP/chains"
+          lake exe export-circuit balance "$RUNNER_TEMP/balance" 16
+          # Their loader reads one file. To be deleted with `Epoch/Check/Pack.lean`.
+          for circuit in merkle/merkle balance/balance chains/chains; do
+            lake exe pack-iwk1 "$RUNNER_TEMP/$circuit"
+          done
+          cd tools/reference-witness
+          cargo build --release --locked
+          for circuit in merkle/merkle balance/balance; do
+            target/release/reference-witness --native "$RUNNER_TEMP/$circuit"
+          done
+          # The native walk does not run the switch chip's steps.
+          target/release/reference-witness "$RUNNER_TEMP/chains/chains"
+
+      # Compiled code: each exported file of a circuit with a theorem, read back from disk, is
+      # that circuit's verifying key. `VK.check_prefixes` says what follows when `VK.check` is
+      # true of a file; that it is true of these, and so that the theorem is of something, is
+      # this step. With `fields`, it must also refuse the file with each field changed.
+      - name: Check that the exported files are their circuits' verifying keys
+        run: |
+          lake exe check-vk fields merkle 5 "$RUNNER_TEMP/merkle/merkle.vk"
+          lake exe check-vk fields balance 16 "$RUNNER_TEMP/balance/balance.vk"
+          lake exe check-vk fields chains "$RUNNER_TEMP/chains/chains.vk"
+
+      # The exported Merkle path, proved and verified by that prover, which also rejects the
+      # proof on a wrong public word. The depth is what gives the circuit the 4,096 checks
+      # below which their loader does not pack copies. The key is checked to be the circuit's
+      # and to have the digest committed (`merkle.key`). Their verifier is pinned to the digest
+      # of the packed file, committed too (`merkle.packed.key`), and refuses another circuit's.
+      - name: Prove and verify the exported Merkle path
+        run: |
+          export EPOCH_EXPORT_FOR_PROVER=1
+          lake exe export-circuit merkle "$RUNNER_TEMP/prove" 600
+          lake exe export-circuit merkle "$RUNNER_TEMP/other" 599
+          lake exe check-vk merkle 600 "$RUNNER_TEMP/prove/merkle.vk"
+          # To be deleted with `Epoch/Check/Pack.lean`.
+          lake exe pack-iwk1 "$RUNNER_TEMP/prove/merkle" "$RUNNER_TEMP/other/merkle"
+          cd tools/reference-prove
+          ./setup.sh
+          cargo build --release --locked
+          target/release/reference-prove "$RUNNER_TEMP/prove/merkle" "$(cat merkle.key)" \
+            "$(cat merkle.packed.key)" "$RUNNER_TEMP/other/merkle" 2
+
+      # The constraints that prover's loader holds for each packed file, in the form its verifier
+      # evaluates, are those Lean reads from the verifying key. Only the last is large enough to have the packed
+      # copies its verifier uses.
+      - name: Check that the reference reads the constraints Lean reads
+        run: |
+          for circuit in merkle/merkle balance/balance chains/chains prove/merkle; do
+            stem="$RUNNER_TEMP/$circuit"
+            lake exe check-vk list "$stem.vk" "$stem.list"
+            tools/reference-witness/target/release/reference-constraints "$stem.iwk" "$stem.list"
+          done
+
+      # The exported systems are those whose digests are committed. The theorems are about the
+      # system the compiler's definition gives and the export is that definition run as compiled
+      # code, so a system's bytes are named by their digest: one who holds an exported system
+      # can check it is the one this commit writes. A change to the compiler, a gadget or a
+      # circuit that changes a system changes a digest here, to be reviewed as that.
+      - name: Check the exported systems' digests
+        run: cd "$RUNNER_TEMP" && sha256sum -c "$GITHUB_WORKSPACE/tools/exports.sha256"
 
       # Fails if any declaration depends on an axiom outside the allowlist,
       # which catches `sorry`, `native_decide` and declared axioms.
@@ -57,3 +169,78 @@ jobs:
       # seconds today; move it to a weekly scheduled job once it slows PRs.
       - name: Re-check with leanchecker
         run: lake env leanchecker
+
+      # comparator sandboxes the build with bubblewrap, which needs unprivileged user namespaces;
+      # Ubuntu's AppArmor restricts them by default.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # Checks that `Epoch.Theorems` proves each theorem `Statements.lean` states, with exactly
+      # that statement and only the standard axioms (`comparator.json`), and that Lean's kernel
+      # accepts it, in a sandbox. So a change to a proof cannot weaken a top-level theorem unless
+      # `Statements.lean` changes with it. `trust` runs it again with independent checkers.
+      - name: Check the top-level statements
+        run: lake comparator
+
+      # Fails unless the theorems `Statements.lean` states are exactly those `comparator.json`
+      # lists; every definition a statement reads is in a file to be audited, or is a named
+      # circuit or system, whose definition a statement does not depend on; no audited file
+      # imports one that is not; and the statements, as elaborated, are those
+      # `Statements.pinned` records (`PRINCIPLES.md`, S6). It loads the statements as data, so
+      # that nothing they import can change how it is read.
+      - name: Check what the statements read
+        run: |
+          set -o pipefail
+          lake env lean Surface.lean | tee surface.txt
+
+      # The check above, seen to fail: each of a few statements it must refuse is added to
+      # `Statements.lean` in turn, and it must refuse it for the reason expected.
+      - name: Check that bad statements are refused
+        run: tools/check-surface-rejects.sh
+
+      # Lists the files this PR changes that define what is proved: `comparator.json`,
+      # `Statements.pinned` and the audited files the step above printed. Comparator cannot see
+      # a change to these, so review each as a change to what is proved. It reports, and never
+      # fails.
+      - name: List the statement files this PR changes
+        if: github.event_name == 'pull_request'
+        run: |
+          files="comparator.json Statements.pinned Surface.lean $(sed -n 's/^audit: \(.*\.lean\) (.*/\1/p' surface.txt)"
+          changed=$(git diff --name-only HEAD^1 HEAD -- $files || true)
+          if [ -n "$changed" ]; then
+            {
+              echo "### Statement files this PR changes"
+              echo "Comparator cannot see these changes; review each as a change to what is proved."
+              echo "$changed" | sed 's/^/- /'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # Re-checks, more independently, what `check` checked: after a merge to main, or by hand.
+  trust:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # leanprover/lean-action v1.7.1
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
+        with:
+          build-args: --wfail
+
+      # See `check`.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # `check`'s comparator run, with the independent kernels bundled with Lean as well as
+      # Lean's own.
+      - name: Check the top-level statements with independent kernels
+        run: lake comparator --paranoid

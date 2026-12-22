@@ -1,0 +1,16 @@
+{
+  "challenge_module": "Statements",
+  "solution_module": "Epoch.Theorems",
+  "theorem_names": [
+    "Examples.MerklePath.decides",
+    "Examples.ValueBalance.decides",
+    "Examples.Chains.decides",
+    "Arithmetization.Circuit.exported_prefixes",
+    "VK.check_prefixes"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice"
+  ]
+}

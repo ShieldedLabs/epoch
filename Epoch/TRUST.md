@@ -1,0 +1,269 @@
+# What the circuit proofs establish, and what they rely on
+
+The goal: if a verifier accepts a proof for a statement, the statement's specification holds. This
+note sets out the chain from an accepted proof to the specification: which links are proved in
+Lean, which are checked by compiled code, and which do not exist yet.
+
+## The chain at a glance
+
+| Link | Checked by | State |
+|---|---|---|
+| 1. The specification says what is wanted | review, and test vectors | written |
+| 2. A circuit's system accepts exactly the public inputs of the statements that have a witness in the relation (`decides`) | Lean's kernel | proved for the Merkle path and the value balance |
+| 3. The system as the prover is given it, over one vector with the unit and the public words as its prefix, accepts those words exactly when the circuit's system accepts the public input (`Circuit.exported_prefixes`) | Lean's kernel, once for every circuit | proved |
+| 4. The bytes written, as `VK.readSystem` reads them, are a system that accepts what the circuit's accepts, if `VK.check` is true of them (`VK.check_prefixes`) | Lean's kernel, once for every circuit and file; Lean's compiler running the check on each file | proved; the check is run compiled |
+| 5. The prover and verifier read the bytes, once packed into the one file they take, as that system, and the verifier's evaluation of it is the system's | their implementation | outside this repository; that they load the same constraints is tested, their evaluation is not but by step 4's runs |
+| 6. The proof system is sound, and binds the system it was run on | its own analysis | outside this repository |
+| 7. The witness the prover computes is one the system accepts | Lean's kernel for the generator in Lean; a comparison in CI for the two faster generators | proved of one generator, tested of the others |
+
+What a person must read to know what links 2, 3 and 4 say is `Statements.lean` and the files in
+`Epoch/Spec`, and nothing else: 657 lines for what the circuits accept (links 2 and 3), and 333
+for what a verifying key's bytes mean (link 4). `lake env lean Surface.lean` lists and counts them,
+and fails if a statement reads anything outside them but a circuit by name (`PRINCIPLES.md`,
+S6). The compiler, the circuits and their gadgets are not among them, and the proofs, which
+only the kernel need read, are in `Epoch/Proofs`.
+
+## The chain
+
+1. **Specification.** The statement is written in Lean, independently of any circuit, in
+   `Epoch/Spec`: for example, `Spec/Transaction/Tree.lean` defines `merkleRoot`, and
+   `Spec/Blake3.lean` defines BLAKE3. The BLAKE3 definition is tested against the published test
+   vectors in `Epoch/Tests/Blake3Vectors.lean`, and the tree's `merkleRoot` against an
+   independent implementation in `Epoch/Tests/TreeVector.lean`. Specifications are stated on
+   bytes, as the protocol is; what a circuit computes on words is related to them by proved
+   lemmas (`Epoch/Proofs/Spec`).
+2. **Circuit to specification (proved).** A circuit is a program in Lean (`CircuitM`,
+   `Epoch/Arithmetization/Log.lean`), and the `ChipSystem` `C` it compiles to
+   (`Circuit.compile`, `Epoch/Arithmetization/Compile.lean`), as defined in `Epoch/Spec/R1CS.lean`.
+   The proof has three layers, each proved once and reused:
+   - **The compiler** (`Epoch/Proofs/Arithmetization`). A program writes one log: each vector
+     it commits, each multiplication row, each value it asserts is zero, and each call of a
+     chip, with the chip's own log and the values passed. Its values are terms over variables,
+     a frame's committed vectors, so a value means the same however the
+     program continues, and the log means that every entry holds in an environment of the
+     variables' bits (`Entry.HoldsAll`). A call's entry holds when the chip's log holds in the
+     call's frame and each input vector there equals the value passed, so a chip called means
+     what the same log written inline means. The compiler gives each frame an invocation of
+     its chip's region, lays each committed vector out in columns of the invocation's words,
+     lowers rows to gates and input copies and assertions to I/O checks. `Circuit.sound` holds
+     for every circuit: if `C` is satisfied, the log holds in the environment the witness
+     gives (`Circuit.env`), and the circuit's public words, which are its own first committed
+     vectors as a chip's inputs are its own, are the public input's (`Circuit.sound_public`):
+     one check each binds them. `Circuit.complete` is
+     the converse: a log that holds in an environment whose committed bits are those the log
+     declares has a witness that satisfies `C`. `Circuit.compile_eq_compiled` says every circuit
+     compiles: the regions the compiler places are aligned, apart and within the system. So
+     the proofs are about `Circuit.compiled`, and the system the statements name
+     (`Circuit.flat`), which is what `compile` returns, lowered, is its lowering.
+   - **Gadgets** (`Epoch/Proofs/Gadgets`). A gadget is a program, and a chip is a `Template`,
+     a program of its inputs; its specification is about that program, and no chip is
+     evaluated. The BLAKE3 compression chip's (`compression_spec`), and the Merkle node chip's
+     (`node_spec`) and `notePath_spec`, stated against the transaction statement's `merkleRoot`,
+     and the value balance's (`valueBalance_spec`), build on the
+     primitives' (`Proofs/Arithmetization/Log.lean`, `Addition.lean`).
+   - **Circuits** (`Epoch/Proofs/Examples`). A circuit's proof composes its program's
+     specification from the gadgets', and reads it as the statement's specification.
+
+   The top-level theorem of a circuit says which public inputs its system accepts, that is,
+   has a satisfying witness on (`System.Decides`, `Epoch/Spec/R1CS.lean`): exactly the encodings of
+   the statements that have a witness in the relation. Its two directions are soundness with
+   the fact that the system is satisfied on no other public input, and completeness. Nothing
+   else of the system need be known, so its definition is not part of what is proved
+   (`PRINCIPLES.md`, S6).
+
+   For the Merkle path, at every depth, `Examples.MerklePath.decides`: the system accepts
+   exactly the public inputs of the roots that some leaf, position and path have as their
+   Merkle root. For the value balance, a second circuit, with sums wider than a word, guards
+   and public values narrower than one, `Examples.ValueBalance.decides`, for at least one
+   action and fewer than `2 ^ 63`: the system accepts exactly the public inputs of the
+   statements for which some values are zero unless their kind is enabled and have the
+   statement's balance. With no action nothing reads the word of flags, and the theorem does
+   not hold. For the chains, a third circuit, with hash keys that depend on secrets, digits
+   read out of a digest and routing by private inputs, `Examples.Chains.decides`: the system
+   accepts exactly the public inputs of the statements for which some one-time signature has
+   digits that sum as they must and chain ends whose hash is the key.
+
+   Each is proved from three theorems that say more, and are not top-level statements:
+   `sound`, that every satisfying witness decodes, by a named decoder, to a witness in the
+   relation; `complete`, that the witness a named generator computes satisfies the system; and
+   `public_encodes`. No proof evaluates a circuit or a chip, so their cost does not grow with
+   the number of invocations or a chip's size. All of this is kernel-checked and uses only the
+   standard axioms.
+3. **The circuit's system to the exported system (proved).** The prover commits to one vector
+   of words: word 0 is the unit, whose value is one, the public words follow it, then words of
+   zero, and the witness starts at an offset; a gate reads the unit's bit for a constant, and a
+   verifier gives the prefix itself. `Circuit.exported` is the circuit's system written that
+   way, with the layout the exporter uses, and `Circuit.exported_prefixes` says of every
+   circuit that it accepts the prefix of a public input exactly when the circuit's system
+   accepts the public input (`System.Prefixes`). So a unit, a prefix, a padding word or an
+   offset cannot change what is proved. The exporter writes a witness only as far as the last
+   region; the theorem covers that, because a chip system reads no word past it.
+4. **The exported system, written and run (checked by compiled code).** `lake exe export-circuit`
+   compiles a circuit, computes a witness, and writes the circuit, with the layout of step 3, as
+   two files: its verifying key, `NAME.vk`, which is the constraints and nothing else, and what
+   the prover needs beyond it, `NAME.pk`. The exporter is not
+   proved, and need not be trusted for soundness: `lake exe check-vk` reads the key back from
+   disk and runs `VK.check` on its bytes, and `VK.check_prefixes` says that bytes it accepts are
+   a system that accepts exactly what the circuit's does. What the bytes mean is `VK.readSystem`
+   (`Epoch/Spec/VK.lean`), which is audited and passes over no byte. No theorem is about the
+   prover's file: a wrong one can stop a proof from being made, and not make a false one verify.
+   CI runs the check on the key of each circuit with a theorem, and on each with every field
+   changed, which it must refuse. A digest of each key CI exports is committed
+   (`tools/exports.sha256`), so that one who holds a key can check it is the one a commit
+   writes. In CI, that
+   prover's own witness generator computes the Lean witness from each
+   exported witness program, its satisfaction check accepts that witness and rejects mutations
+   of it (`tools/reference-witness`), and its prover and verifier prove and verify the exported
+   Merkle path and reject a wrong public word (`tools/reference-prove`). This is a test of the
+   exporter and of the compiled compiler against an independent reader, not part of the
+   proof: satisfiability is proved in steps 2 and 3. Also in CI,
+   `lake exe check-merkle-path` runs at depths 32, 5 and 1: it compiles the circuit, generates
+   a witness for a test path with the generator completeness is proved of (`Entry.fillAll`), on
+   the private inputs the theorem names, and checks, as
+   `System.check` decides, that it satisfies `C` on the root's public input and does not with
+   a bit of the root's first or last word flipped. `lake exe check-chains` does the same for
+   the chains, whose steps' values are private inputs that live in a chip (`callWhere`), and
+   `lake exe check-value-balance` for the value balance, with inputs that must be rejected;
+   for one action it also checks that the witness is, word for word, the one the theorem
+   names (`Circuit.generate`), which is too slow to run on the larger circuits.
+   Each also checks that the exporter's generator (`Epoch/Check/Witness.lean`), a second
+   implementation that no theorem is about, computes the same witness. What these runs test
+   beyond the theorems is the compiled compiler and the layout of a witness in words.
+5. **Bytes to verifier (outside this repository).** The prover and verifier are
+   `epoch-joinsplit`'s. That they read the bytes as the system of step 3, and that an accepted
+   proof means some vector with the verifier's prefix satisfies it, is theirs to establish;
+   here it is tested by step 4's runs. Their loader takes one file, in which the constraints and
+   the prover's data are interleaved, so there is a hop more: `lake exe pack-iwk1`
+   (`Epoch/Check/Pack.lean`) copies the bytes of the two files into one. It is not proved, and is
+   to be deleted when their loader reads the two. Three things would make this link as strong as the
+   others:
+   1. **A loader proved to read what `VK.readSystem` reads.** Today it is tested:
+      `tools/reference-witness` lists the constraints their loader holds of the packed file, the
+      rows in the compiled form their verifier evaluates, and compares them with those Lean
+      reads from the verifying key. So the packing and the loading are tested together. Their
+      verifier then moves each region to make room for its masks, which is not compared.
+      Moving a region renames words of the witness, which changes nothing of what is accepted
+      because of four checks `VK.readSystem` makes (marked (R) in `Epoch/Spec/VK.lean`); that
+      argument is not proved.
+
+      That `VK.check` is true of a file does not mean the reference takes it. It refuses some
+      that Lean accepts, which can stop a proof and not make a false one verify: fewer than
+      4,096 copy checks, an odd number of public words with the unit and padding, a vector of
+      another size than its own, and a chip whose calls are one word apart (which the compiler
+      does not make: a call has at least two words).
+   2. **A proof that the verifier's structured evaluation equals the true multilinear extension
+      of the system's matrices.** A sumcheck-based verifier computes these from the chips, the
+      regions' bases and the copy checks, at a cost proportional to the chips and not the
+      circuit. Without it, a bug in the fast evaluation would make the verifier check a
+      different circuit, and the proof system's soundness would not carry over to it.
+   3. **A canonical encoding and hash of the system in the transcript**, so that a proof is
+      bound to the circuit it was made for. The digest of the verifying key is that hash
+      (`merkle.key`, in `tools/reference-prove`). Their verifier does not bind it yet, but the
+      digest of the packed file, which holds the prover's data too: `tools/reference-prove`
+      patches it to take that digest, which is committed (`merkle.packed.key`).
+
+   With all three: a proof accepted under key `H` means some witness satisfies the system that
+   hashes to `H`, and steps 2 and 3 say that system accepts only what the specification allows.
+
+## What is trusted
+
+- Lean's kernel, for steps 2 to 4. leanchecker re-checks every module with a fresh kernel, on
+  every PR (the workflow's `check` job).
+- Lean's compiler and runtime, for the specification's test vectors, which are `#guard`s run
+  by compiled evaluation, and for step 4: the theorems are about the systems Lean's definitions
+  give, and that a file is one of them is a compiled run of `VK.check`.
+- `VK.readSystem`, for what a file's bytes mean to the reference verifier (steps 4 and 5).
+- The references the test vectors come from: BLAKE3's published inputs with the `blake3` crate's
+  outputs, and the independent implementation of the tree the tree vector's root was computed
+  with.
+- The CI workflow and the actions it pins: `lean-action` and the `axiom-audit` tool, which
+  checks that every theorem uses only the standard axioms.
+- `lake comparator`: it checks that each top-level theorem is proved with exactly its statement
+  in `Statements.lean`, using only the standard axioms, and replays them through Lean's kernel
+  and the independent checkers bundled with Lean, in a sandbox.
+- `Surface.lean` and `Statements.pinned`, for the statements meaning what the audited files
+  say and no more (`PRINCIPLES.md`, S6).
+- The packer, `Epoch/Check/Pack.lean`, for step 5, while there is one.
+- The prover and verifier, for steps 5 and 6. That includes the verifier's moving of the
+  regions, which is right only if it gives each word used a place of its own and changes every
+  reference to match.
+
+## What the proofs do not cover yet
+
+- **The transaction.** Only the Merkle path, the value balance and the chains are built on the compiler. The transaction's
+  hashes and spend authority are not, nor the value balance's place in it.
+- **One witness generator.** Completeness is proved of witness generation as a function
+  (`Entry.fillAll`, `Circuit.generate`). The exporter's generator (`Epoch/Check/Witness.lean`)
+  is a second, faster implementation of the same walk, not proved equal to it: CI compares the
+  two on the check circuits, and the independent reader of step 3 checks its witness.
+- **Call equals inline, as a theorem about systems.** The log's meaning makes a call mean its
+  chip's log inline, and the compiler can compile either; that the two systems accept the
+  same public inputs is not stated.
+- **The check, run by the kernel.** That a file is its circuit's verifying key is a run of
+  `VK.check` as compiled code (step 4), so it rests on Lean's compiler. The theorem holds for a
+  kernel's evaluation of the check as well, which is not done.
+- **The loader and the verifier's evaluation** (step 5).
+- **The witness named.** A top-level statement says a satisfying witness exists, not which
+  program computes it. That the generator in Lean does is proved (`complete`); it is not a
+  top-level statement.
+- **Extraction.** There is no model of an extractor, its probability of success, or its
+  running time.
+
+## Conventions for extending it
+
+- **A circuit proof composes specifications, with no state.** A program's specification is
+  `Spec prog φ`: in every environment its log holds in, `φ` holds of its result. Each step of
+  a program is `Spec.seq`, whose continuation may assume the step's specification; loops use
+  `Spec.foldlM`, `Spec.ofFnM` and `Spec.chainM`. A call's specification (`call_spec`) is its template's
+  program's, on the values passed.
+- **Completeness is a second proof of the same program, and reuses the first.**
+  `Honest prog c pre scope post ps` says: from counters `c`, in any environment that satisfies
+  `pre` and is zero on vectors not yet committed, witness generation (`Entry.fillAll`) takes
+  exactly the private inputs `ps` and fills in the vectors `prog` commits so that its log
+  holds and `post` holds of its result, changing nothing committed
+  before and setting only bits the log declares; `scope` says the result reads only vectors
+  committed by then. Each primitive has its rule (`commit_honest`, `pushRow_honest`,
+  `assertZero_honest`, `call_honest`, `callWhere_honest_given`, ...); an input of a call that the
+  prover supplies is `argsGiven_private`, and a chain whose steps need a fact about its state is
+  `Honest.chainM_inv`. A commit's rule asks that the
+  word claimed is what its source computes, so a wrong source has no proof. Facts about the values a program computes are not
+  proved again: `Honest.seqSpec` gives the continuation the step's `Spec`. An assertion's rule
+  needs its value zero under `pre`, which is where the statement's relation enters.
+- **Widths are types.** Values are `Value w`; programs and proofs never state their widths.
+- **A chip is a template.** `Template` is a name and a program of typed inputs (`Wires`); a
+  gadget calls it with `call`, so a call's inputs' number and widths hold by construction,
+  and the compiler places the call in the chip's region, so no program names a region.
+- **Programs carry their invariants.** A `CircuitM` program and a `Template` hold, by
+  construction, that their calls take consecutive frames (`framed`) and their committed
+  vectors are numbered in order (`numbered`); the primitives prove them, and a program built
+  from the primitives and `do` needs no proof.
+- **Nothing evaluates a program.** A circuit's handles are `@[irreducible]`, with an `_eq`
+  lemma proved in its defining module. Proofs never use `rfl`, `show` or `decide` against a
+  circuit or a chip.
+- **A specification's hypotheses are about how a call is built, never about witness values.**
+  Each hypothesis is an obligation every caller meets when it builds the call: a length, a
+  width, how a message is laid out. The prover chooses the witness, so a hypothesis on a value
+  it chooses could never be met by the circuit's soundness theorem; one found while proving
+  soundness is a missing constraint, and the fix is the constraint. (`Honest`'s `pre` is
+  completeness's, where the prover is honest: it may speak of values.)
+- **Specifications are in bytes.** A specification states its hashes and values on bytes, as
+  the protocol does. A circuit's specifications are stated on words, and lemmas in
+  `Epoch/Proofs/Spec` carry them to bytes, once: `digest_keyWords` and `keyWords_digest` for a
+  32-byte value and its words.
+
+## Known costs of extending it
+
+- **What the compiler does not check.** A circuit that means less than was intended still
+  compiles: nothing checks, for example, that every public word is read. Such a circuit is
+  sound for what it says, but may not prove what was meant.
+- **Two proofs per gadget.** A gadget has a `Spec` and an `Honest` proof. The second is mostly
+  scope bookkeeping (`Wires.Below`), which the `scope` tactic discharges where a hypothesis
+  puts the value in scope.
+
+## Outside the chain
+
+- **Witness generation for the export** is the exporter's (`Epoch/Check/Witness.lean`), which
+  evaluates the log in order. It is not the object completeness is proved of (CI compares the
+  two on the check circuits), is not constant-time and does not zeroise; a witness program
+  with those properties, proved to compute a satisfying witness, is planned.
+- **The Rust kernels** that read the export are in `epoch-joinsplit`, outside this repository.

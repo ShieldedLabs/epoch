@@ -1,0 +1,184 @@
+import Epoch.Check.Export
+import Epoch.Gadgets.Route
+import Epoch.Examples.ValueBalance
+
+/-!
+# Circuits measured against the reference prover
+
+Circuits with no relation and no theorem: they are here to measure what the builder emits
+against ShieldedLabs/epoch-joinsplit's own circuits, and to run the exporter on more shapes than
+the examples have. They are outside the `Epoch` library, which holds only what is proved or is
+part of what a proof is about.
+
+`lake exe export-bench chain DIR N [inline|private]` writes a chain of `N` BLAKE3 compressions,
+as calls of the compression chip, inline, or with a private block of each call's own in the
+chip's columns. `export-bench mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]`
+writes a circuit shaped like a transaction. Each is written as `Check.Export.writeCircuit`
+writes the examples.
+-/
+
+open Arithmetization R1CS
+
+namespace Bench
+
+/-! ## Chains of compressions -/
+
+/-- A chain of `n` compressions of one private block, from a private chaining value, whose last
+chaining value is public. `asChip` calls the compression chip; otherwise each compression is
+written inline, in the program's own frame. -/
+def chain (n : Nat) (asChip : Bool) (publics : Vector (Value 64) 4) : CircuitM Unit := do
+  let cv ← privateInputs 8 32
+  let block ← privateInputs 16 32
+  let step := fun (cv : Vector (Value 32) 8) =>
+    let inputs : Gadgets.Blake3.Inputs :=
+      (cv, block, Value.constant 64 0, Value.constant 32 64, Value.constant 32 0)
+    if asChip then call Gadgets.Blake3.compression inputs else Gadgets.Blake3.compress inputs
+  let out ← (List.range n).foldlM (fun cv _ => step cv) cv
+  Gadgets.assertPublicWords out publics
+
+/-- The chaining value after `n` compressions, by the specification. -/
+def expected (n : Nat) (cv : Vector Blake3.Word 8) (block : Vector Blake3.Word 16) :
+    Vector Blake3.Word 8 :=
+  (List.range n).foldl (fun cv _ => Blake3.chainingValue cv block 0 64 0) cv
+
+/-- Compiles the chain, computes its witness and writes both. -/
+def runChain (dir : System.FilePath) (n : Nat) (asChip : Bool) : IO UInt32 := do
+  let cv : Vector Blake3.Word 8 := Vector.ofFn fun i => BitVec.ofNat 32 (0x9E3779B9 * (i.val + 1))
+  let block : Vector Blake3.Word 16 :=
+    Vector.ofFn fun i => BitVec.ofNat 32 (0x85EBCA6B * (i.val + 3))
+  Check.Export.writeCircuit dir "chain" (Circuit.of 4 (chain n asChip))
+    (Check.publicWords ((expected n cv block).toList.map (·.toNat)))
+    (cv.toList.map (·.toNat) ++ block.toList.map (·.toNat))
+
+/-- A chain of `n` calls of the compression chip from a private chaining value, each with a
+private block of its own that lives in the chip's columns (`callWhere`), whose last chaining
+value is public. -/
+def privateChain (n : Nat) (publics : Vector (Value 64) 4) : CircuitM Unit := do
+  let cv ← privateInputs 8 32
+  let out ← (List.range n).foldlM (fun cv _ => do
+    let (_, out) ← callWhere Gadgets.Blake3.compression fun own =>
+      (cv, own.2.1, Value.constant 64 0, Value.constant 32 64, Value.constant 32 0)
+    return out) cv
+  Gadgets.assertPublicWords out publics
+
+/-- `privateChain n` to test with: the circuit, and its public and private inputs, the last
+chaining value by the specification, and the first chaining value then each call's block. -/
+def privateChainCase (n : Nat) : Circuit × Array Nat × List Nat :=
+  let cv : Vector Blake3.Word 8 := Vector.ofFn fun i => BitVec.ofNat 32 (0x9E3779B9 * (i.val + 1))
+  let block (call : Nat) : Vector Blake3.Word 16 :=
+    Vector.ofFn fun i => BitVec.ofNat 32 (0x85EBCA6B * (i.val + 3) + 0x27D4EB2F * call)
+  let last := (List.range n).foldl (fun cv call => Blake3.chainingValue cv (block call) 0 64 0) cv
+  (Circuit.of 4 (privateChain n), Check.publicWords (last.toList.map (·.toNat)),
+    cv.toList.map (·.toNat) ++ (List.range n).flatMap fun call => (block call).toList.map (·.toNat))
+
+/-! ## A circuit shaped like a transaction
+
+Compressions and Merkle paths in one circuit, in the proportions of the transaction: a layout
+that is fastest in a circuit of Merkle paths alone need not be fastest here, because each
+distinct chip of a compression's size has a cost of its own in the prover, whatever its number
+of calls. Three placements of the conditional swap are compared. -/
+
+namespace Mix
+
+open Gadgets Gadgets.Blake3
+
+/-- The inputs of a compression with a swap of its block's halves built in. -/
+abbrev SwapCompressInputs :=
+  Vector (Value 32) 8 × Vector (Value 32) 8 × Vector (Value 32) 8 × Value 64 × Value 32 ×
+    Value 32 × Value 1
+
+/-- One chip for every compression: it swaps the halves of its block if its bit is set. -/
+def swapCompress : Template SwapCompressInputs (Vector (Value 32) 8) :=
+  Template.of "swap and compress" fun (key, x, y, counter, len, flags, bit) => do
+    let (left, right) ← swap bit x y
+    compress (key, halves left right, counter, len, flags)
+
+/-- One layer of a path, with the swap where `variant` puts it: `node` (the Merkle node chip),
+`swapchip` (the switch chip, `Gadgets.switch`, then the compression chip) or `onechip` (`swapCompress`). The sibling
+and the bit are private inputs of the chip that swaps. -/
+def layer (variant : String) (key child : Vector (Value 32) 8) :
+    CircuitM (Vector (Value 32) 8) := do
+  let flags := Value.constant 32 nodeFlags
+  match variant with
+  | "node" =>
+    let (_, out) ← merkleStep key child
+    return out
+  | "onechip" =>
+    let (_, out) ← callWhere swapCompress fun (_, _, sibling, _, _, _, bit) =>
+      (key, child, sibling, Value.constant 64 0, Value.constant 32 64, flags, bit)
+    return out
+  | _ =>
+    let (_, (left, right)) ← callWhere (switch 8) fun (_, layer) => (child, layer)
+    call compression (key, halves left right, Value.constant 64 0, Value.constant 32 64, flags)
+
+/-- `compressions` compressions of one private block in a chain, then `paths` Merkle paths of
+depth `depth` from private leaves, then, if `actions` is not zero, the value balance of that
+many actions. The last chaining value and each root are public, and then the balance and the
+word of flags. -/
+def program (variant : String) (compressions paths depth actions : Nat) {n : Nat}
+    (publics : Vector (Value 64) n) : CircuitM (List (Vector (Value 32) 8)) := do
+  let word (j : Nat) := publics.toArray.getD j (Value.constant 64 0)
+  let cv ← privateInputs 8 32
+  let block ← privateInputs 16 32
+  let last ← (List.range compressions).foldlM (fun cv _ =>
+    if variant == "onechip" then
+      call swapCompress (cv, Vector.ofFn fun i : Fin 8 => block[i.val],
+        Vector.ofFn fun i : Fin 8 => block[i.val + 8], Value.constant 64 0,
+        Value.constant 32 64,
+        Value.constant 32 0, Value.constant 1 0)
+    else call compression (cv, block, Value.constant 64 0, Value.constant 32 64, Value.constant 32 0)) cv
+  let roots ← (List.range paths).mapM fun _ => do
+    let leaf ← privateInputs 8 32
+    (List.range depth).foldlM (fun node l =>
+      layer variant (domainKeyValues (_root_.Transaction.nodeDomain l)) node) leaf
+  if actions ≠ 0 then
+    let _ ← Examples.ValueBalance.program actions
+      #v[word (4 * (paths + 1)), word (4 * (paths + 1) + 1)]
+  let outs := last :: roots
+  let _ ← outs.zipIdx.mapM fun (out, k) =>
+    assertPublicWords out (Vector.ofFn fun j : Fin 4 => word (4 * k + j.val))
+  return outs
+
+/-- Writes the circuit and a witness of it, from arbitrary private inputs. -/
+def run (dir : System.FilePath) (variant : String) (compressions paths depth actions : Nat) :
+    IO UInt32 := do
+  let n := 4 * (paths + 1) + (if actions = 0 then 0 else 2)
+  let prog := program variant compressions paths depth actions (n := n)
+  let circuit := Circuit.of n prog
+  let outs := ((prog (publicValues n)).run (Circuit.start n)).1
+  let many := (List.range (30 * (compressions + paths * (depth + 1) + actions) + 64)).map fun i =>
+    (0x9E3779B9 * (i + 1) + 0x85EBCA6B * (i / 7)) % 2 ^ 32
+  -- Run the generator once to count the private inputs taken and to read the public values.
+  let s := Check.Witness.entries 0 { privates := many } circuit.log
+  let privates := many.take (many.length - s.privates.length)
+  let publics := outs.flatMap fun out => (Check.publicWords
+    (out.toList.map fun word => Check.Witness.eval s 0 word.term)).toList
+  -- The balance of the values, which are the last private inputs taken, and both flags.
+  let values := privates.drop (privates.length - 2 * actions)
+  let side (k : Nat) := (values.zipIdx.filter fun (_, i) => i % 2 == k).foldl (· + ·.1) 0
+  let balance := (2 ^ 64 + side 0 - side 1) % 2 ^ 64
+  let publics := if actions = 0 then publics else publics ++ [balance, 3]
+  Check.Export.writeCircuit dir "mix" circuit publics.toArray privates
+
+end Mix
+
+/-- `export-bench chain DIR N [inline|private]`,
+`export-bench mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]`. -/
+def main (args : List String) : IO UInt32 :=
+  match args with
+  | "mix" :: dir :: variant :: compressions :: paths :: depth :: rest =>
+    if ["node", "swapchip", "onechip"].contains variant && rest.length ≤ 1 then
+      Mix.run dir variant compressions.toNat! paths.toNat! depth.toNat!
+        ((rest.head?.bind String.toNat?).getD 0)
+    else do IO.eprintln s!"mix: unknown variant {variant}, or too many arguments"; return 2
+  | ["chain", dir, n] => runChain dir n.toNat! true
+  | ["chain", dir, n, "inline"] => runChain dir n.toNat! false
+  | ["chain", dir, n, "private"] =>
+    let (circuit, publics, privates) := privateChainCase n.toNat!
+    Check.Export.writeCircuit dir "private" circuit publics privates
+  | _ => do
+    IO.eprintln "usage: export-bench chain DIR N [inline|private] | \
+      mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]"
+    return 2
+
+end Bench

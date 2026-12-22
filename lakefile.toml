@@ -1,7 +1,50 @@
 name = "epoch"
 version = "0.1.0"
-defaultTargets = ["Epoch"]
+defaultTargets = ["Epoch", "Bench"]
 
 [[lean_lib]]
 name = "Epoch"
 globs = ["Epoch.+"]
+leanOptions = { linter.missingDocs = true }
+
+# The statements `lake comparator` checks `Epoch.Theorems` against (see `comparator.json`). Not a
+# default target: it states each theorem with `sorry`.
+[[lean_lib]]
+name = "Statements"
+
+# Circuits measured against the reference prover, which have no theorem: outside the library.
+[[lean_lib]]
+name = "Bench"
+globs = ["Bench.+"]
+leanOptions = { linter.missingDocs = true }
+
+# Each executable's entry point is a file of `Main`, outside the `Epoch` library, so that the
+# library's modules can all be imported together, as the axiom audit does.
+[[lean_exe]]
+name = "export-circuit"
+root = "Main.Export"
+
+# To be deleted with `Epoch/Check/Pack.lean`.
+[[lean_exe]]
+name = "pack-iwk1"
+root = "Main.Pack"
+
+[[lean_exe]]
+name = "check-vk"
+root = "Main.VK"
+
+[[lean_exe]]
+name = "check-merkle-path"
+root = "Main.MerklePath"
+
+[[lean_exe]]
+name = "check-value-balance"
+root = "Main.ValueBalance"
+
+[[lean_exe]]
+name = "check-chains"
+root = "Main.Chains"
+
+[[lean_exe]]
+name = "export-bench"
+root = "Main.Bench"
