@@ -254,8 +254,163 @@ def run (dir : System.FilePath) (count : Nat) : IO UInt32 := do
 
 end Nested
 
+/-! ## A message of several blocks
+
+The examples hash one block. A message of more is a chain of the same chip's calls, each from
+the chaining value before it, with the flags of its place: nothing of the builder is particular
+to one block. The public value is checked here, as the circuit is written, to be the
+specification's hash of the message (`Blake3.hashWords`). No theorem is about this circuit. -/
+
+namespace Blocks
+
+open Gadgets Gadgets.Blake3
+
+/-- The flags of block `j` of `count`, in one chunk that is the whole message. -/
+def flags (count j : Nat) : Nat :=
+  (if j = 0 then 1 else 0) + (if j + 1 = count then 2 + 8 else 0)
+
+/-- The hash of a private message of `count` whole blocks, at most 16: a compression for each
+block. The hash is public. -/
+def program (count : Nat) (publics : Vector (Value 64) 4) : CircuitM (Vector (Value 32) 8) := do
+  let blocks ← (List.range count).mapM fun _ => privateInputs 16 32
+  let start : Vector (Value 32) 8 := Vector.ofFn fun i => Value.constant 32 (_root_.Blake3.IV[i]).toNat
+  let last ← blocks.zipIdx.foldlM (fun cv (block, j) =>
+    call compression (cv, block, Value.constant 64 0, Value.constant 32 64,
+      Value.constant 32 (flags count j))) start
+  assertPublicWords last publics
+  return last
+
+/-- Writes the circuit and a witness of it, from an arbitrary message, if the hash the circuit
+computes is the specification's. -/
+def run (dir : System.FilePath) (count : Nat) : IO UInt32 := do
+  let circuit := Circuit.of 4 (program count)
+  let out := ((program count (publicValues 4)).run (Circuit.start 4)).1
+  let privates := (List.range (16 * count)).map fun i =>
+    (0x9E3779B9 * (i + 1) + 0x85EBCA6B * (i / 7)) % 2 ^ 32
+  let s := Check.Witness.entries 0 { privates } circuit.log
+  let hash := out.toList.map fun word => Check.Witness.eval s 0 word.term
+  let wanted := (_root_.Blake3.hashWords _root_.Blake3.IV 0
+    (privates.map (BitVec.ofNat 32)) (64 * count)).toList.map (·.toNat)
+  if hash != wanted then
+    IO.eprintln s!"the circuit's hash is not the specification's: {hash}, {wanted}"
+    return 1
+  IO.println s!"the hash of {64 * count} bytes is the specification's"
+  Check.Export.writeCircuit dir "blocks" circuit (Check.publicWords hash) privates
+
+end Blocks
+
+/-! ## A routing network of `n log n` switches
+
+The chains example routes with a triangle, whose switches are quadratic in the items; the
+transaction routes more items than that allows. `Gadgets.route` takes any network, and what is
+proved of routing that soundness uses is proved of any network. So another network is a list
+of switches and the settings that route with it: here a Beneš network on `2 ^ k` positions, of
+`(2 k - 1) 2 ^ (k - 1)` switches, with settings found by the usual walk around the cycles. What
+this does not have is the proof that the walk's settings route every order, which completeness
+needs: the settings are checked here, as the circuit is written, to make the order wanted. -/
+
+namespace Benes
+
+open Gadgets Gadgets.Blake3
+
+/-- The Beneš network on the `2 ^ k` positions from `base`: a switch of each position of the
+lower half with its place in the upper, the network on each half, and those switches again;
+on two positions, one switch. -/
+def switches : Nat → Nat → List (Nat × Nat)
+  | 0, _ => []
+  | 1, base => [(base, base + 1)]
+  | k + 2, base =>
+    let h := 2 ^ (k + 1)
+    let column := (List.range h).map fun i => (base + i, base + h + i)
+    column ++ switches (k + 1) base ++ switches (k + 1) (base + h) ++ column
+
+/-- The network on `2 ^ k` positions, as `route` takes it. -/
+def network (k : Nat) : Network (2 ^ k) :=
+  (switches k 0).filterMap fun (a, b) =>
+    if h : a < 2 ^ k ∧ b < 2 ^ k then some (⟨a, h.1⟩, ⟨b, h.2⟩) else none
+
+/-- Which half each position's item crosses by, for `source`, the position each place's item
+comes from: `true` is the upper. The two items of a first switch cross by different halves, and
+so do the two a last switch takes: a walk around each cycle of those pairs gives the halves. -/
+def halves (h : Nat) (source : Array Nat) : Array Bool := Id.run do
+  let n := 2 * h
+  let mut place := Array.replicate n 0
+  for (s, p) in source.zipIdx do place := place.set! s p
+  let mut upper : Array (Option Bool) := Array.replicate n none
+  for start in [0:n] do
+    let mut a := start
+    for _ in [0:n] do
+      if (upper.getD a none).isNone then
+        let pair := (a + h) % n
+        upper := (upper.set! a (some false)).set! pair (some true)
+        -- The item beside the pair's, at the last switch, crosses by the lower half.
+        a := source.getD ((place.getD pair 0 + h) % n) 0
+  return upper.map (·.getD false)
+
+/-- The settings with which the network on `2 ^ k` positions puts at each place the item from
+the position `source` gives, in the order of `switches`. -/
+def settings : Nat → Array Nat → List Bool
+  | 0, _ => []
+  | 1, source => [source.getD 0 0 == 1]
+  | k + 2, source =>
+    let h := 2 ^ (k + 1)
+    let upper := halves h source
+    let through (half : Bool) := (Array.range h).map fun p =>
+      (if upper.getD (source.getD p 0) false == half then source.getD p 0
+        else source.getD (p + h) 0) % h
+    ((List.range h).map fun i => upper.getD i false) ++ settings (k + 1) (through false) ++
+      settings (k + 1) (through true) ++ (List.range h).map fun p => upper.getD (source.getD p 0) false
+
+/-- An order of `n` positions to test with: the position each place's item comes from. -/
+def order (n : Nat) : Array Nat := Id.run do
+  let mut source := Array.range n
+  for i in [0:n] do
+    let j := i + (0x9E3779B9 * (i + 1) / 16) % (n - i)
+    let (x, y) := (source.getD i 0, source.getD j 0)
+    source := (source.set! i y).set! j x
+  return source
+
+/-- `2 ^ k` private items of four words, routed through the network, each asserted to be the
+private item wanted at its place. A hash of the first four routed is public. -/
+def program (k : Nat) (publics : Vector (Value 64) 4) : CircuitM (Vector (Value 32) 8) := do
+  let items ← Vector.ofFnM fun _ : Fin (2 ^ k) => privateInputs 4 32
+  let wanted ← Vector.ofFnM fun _ : Fin (2 ^ k) => privateInputs 4 32
+  let routed ← route (network k) items
+  let _ ← Vector.ofFnM fun i : Fin (2 ^ k) => Vector.ofFnM fun j : Fin 4 =>
+    assertEqual routed[i][j] wanted[i][j]
+  let block : Vector (Value 32) 16 := Vector.ofFn fun i =>
+    ((routed.toList.getD (i.val / 4) (Vector.replicate 4 (Value.constant 32 0))).toList.getD
+      (i.val % 4) (Value.constant 32 0))
+  let start : Vector (Value 32) 8 := Vector.ofFn fun i => Value.constant 32 (_root_.Blake3.IV[i]).toNat
+  let hash ← call compression
+    (start, block, Value.constant 64 0, Value.constant 32 64, Value.constant 32 11)
+  assertPublicWords hash publics
+  return hash
+
+/-- Writes the circuit and a witness of it, for an arbitrary order, if the settings found make
+that order. -/
+def run (dir : System.FilePath) (k : Nat) : IO UInt32 := do
+  let n := 2 ^ k
+  let source := order n
+  let bits := settings k source
+  let places : Vector Nat (2 ^ k) := Vector.ofFn fun i => i.val
+  if (Network.apply (network k) bits places).toArray != source then
+    IO.eprintln "the settings found do not make the order wanted"
+    return 1
+  IO.println s!"{n} items, {bits.length} switches: the settings make the order wanted"
+  let item (i : Nat) := (List.range 4).map fun j => (0x9E3779B9 * (4 * i + j + 1)) % 2 ^ 32
+  let privates := (List.range n).flatMap item ++ source.toList.flatMap item ++
+    bits.map fun bit => if bit then 1 else 0
+  let circuit := Circuit.of 4 (program k)
+  let out := ((program k (publicValues 4)).run (Circuit.start 4)).1
+  let s := Check.Witness.entries 0 { privates } circuit.log
+  let publics := Check.publicWords (out.toList.map fun word => Check.Witness.eval s 0 word.term)
+  Check.Export.writeCircuit dir "benes" circuit publics privates
+
+end Benes
+
 /-- `export-bench chain DIR N [inline|private]`, `export-bench signatures DIR COUNT`,
-`export-bench nested DIR COUNT`,
+`export-bench nested DIR COUNT`, `export-bench blocks DIR COUNT`, `export-bench benes DIR K`,
 `export-bench mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]`. -/
 def main (args : List String) : IO UInt32 :=
   match args with
@@ -266,6 +421,8 @@ def main (args : List String) : IO UInt32 :=
     else do IO.eprintln s!"mix: unknown variant {variant}, or too many arguments"; return 2
   | ["signatures", dir, count] => runSignatures dir count.toNat!
   | ["nested", dir, count] => Nested.run dir count.toNat!
+  | ["blocks", dir, count] => Blocks.run dir count.toNat!
+  | ["benes", dir, k] => Benes.run dir k.toNat!
   | ["chain", dir, n] => runChain dir n.toNat! true
   | ["chain", dir, n, "inline"] => runChain dir n.toNat! false
   | ["chain", dir, n, "private"] =>
