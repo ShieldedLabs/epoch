@@ -52,18 +52,16 @@ def bindOwnInputs (base frame : Nat) (s : State) : Nat → List Nat → List Ter
     bindOwnInputs base frame s (first + 1) widths args
   | _, _, _ => s
 
-/-- Binds each other input of the chip called at frame `frame` to what its argument in `args`
-holds in `before`, the values before the call, as `Entry.fill` does. -/
-def bindInputs (base frame : Nat) (before s : State) :
-    Nat → List Nat → List Term → State
+/-- What each other input of the chip called at frame `frame` is bound to: what its argument in
+`args` holds in `s`, the values before the call, as `Entry.fill` does. They are computed before
+any is bound, so that the values are not read while they are written, which would copy them
+at every call. -/
+def inputValues (base frame : Nat) (s : State) : Nat → List Nat → List Term → List (Nat × Nat)
   | first, width :: widths, arg :: args =>
-    let s :=
-      if isOwnInput arg frame first width then s
-      else
-        { s with values :=
-            s.values.insert (base + frame, first) (eval before base arg % 2 ^ width) }
-    bindInputs base frame before s (first + 1) widths args
-  | _, _, _ => s
+    let rest := inputValues base frame s (first + 1) widths args
+    if isOwnInput arg frame first width then rest
+    else (first, eval s base arg % 2 ^ width) :: rest
+  | _, _, _ => []
 
 /-- Whether an argument of the chip called at frame `frame` that is not its own input reads one
 of the chip's inputs. -/
@@ -103,8 +101,11 @@ def entry (base : Nat) (s : State) : Entry → State
   | .store id width value =>
     { s with values := s.values.insert (base, id) (eval s base value % 2 ^ width) }
   | .call _ inputs _ body frame args =>
+    let bound := inputValues base frame s 0 inputs args
+    let s := bindOwnInputs base frame s 0 inputs args
     entries (base + frame)
-      (bindInputs base frame s (bindOwnInputs base frame s 0 inputs args) 0 inputs args) body
+      (bound.foldl (fun s (id, v) => { s with values := s.values.insert (base + frame, id) v }) s)
+      body
   | _ => s
 
 /-- `entry`, over a list. -/
