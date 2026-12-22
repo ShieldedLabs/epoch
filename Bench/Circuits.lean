@@ -1,6 +1,7 @@
 import Epoch.Check.Export
 import Epoch.Gadgets.Route
 import Epoch.Examples.ValueBalance
+import Epoch.Examples.Chains
 
 /-!
 # Circuits measured against the reference prover
@@ -13,7 +14,9 @@ part of what a proof is about.
 `lake exe export-bench chain DIR N [inline|private]` writes a chain of `N` BLAKE3 compressions,
 as calls of the compression chip, inline, or with a private block of each call's own in the
 chip's columns. `export-bench mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]`
-writes a circuit shaped like a transaction. Each is written as `Check.Export.writeCircuit`
+writes a circuit shaped like a transaction, and `export-bench signatures DIR COUNT` the chains
+example `COUNT` times in one circuit, which is large enough for the reference prover where the
+example alone is not. Each is written as `Check.Export.writeCircuit`
 writes the examples.
 -/
 
@@ -162,7 +165,30 @@ def run (dir : System.FilePath) (variant : String) (compressions paths depth act
 
 end Mix
 
-/-- `export-bench chain DIR N [inline|private]`,
+/-! ## The chains example, many times
+
+The reference prover does not take a circuit of fewer than 4,096 copy checks, and the chains
+example has a few hundred. This is its program `count` times, each with public words of its
+own, so that the prover runs the example's chips: the tweaked hash with private inputs, the
+digit sum and the routing network's switch. -/
+
+/-- The chains example's program `count` times, the `i`th on public words `8 i` to `8 i + 7`. -/
+def signatures (count : Nat) (publics : Vector (Value 64) (8 * count)) : CircuitM Unit := do
+  for i in List.range count do
+    let _ ← Examples.Chains.program (Vector.ofFn fun j : Fin 8 =>
+      publics.toArray.getD (8 * i + j.val) (Value.constant 64 0))
+
+/-- Writes `signatures count` and a witness of it: the example's test signature each time. -/
+def runSignatures (dir : System.FilePath) (count : Nat) : IO UInt32 := do
+  let some (x, w) := Check.chainsCase 0 | do
+    IO.eprintln "no counter gives digits of the sum wanted"
+    return 1
+  let publics := List.ofFn fun j : Fin 8 => (Examples.Chains.encodePublic x j).toNat
+  Check.Export.writeCircuit dir "signatures" (Circuit.of (8 * count) (signatures count))
+    ((List.replicate count publics).flatten.toArray)
+    ((List.replicate count (Examples.Chains.inputNumbers x w)).flatten)
+
+/-- `export-bench chain DIR N [inline|private]`, `export-bench signatures DIR COUNT`,
 `export-bench mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]`. -/
 def main (args : List String) : IO UInt32 :=
   match args with
@@ -171,13 +197,14 @@ def main (args : List String) : IO UInt32 :=
       Mix.run dir variant compressions.toNat! paths.toNat! depth.toNat!
         ((rest.head?.bind String.toNat?).getD 0)
     else do IO.eprintln s!"mix: unknown variant {variant}, or too many arguments"; return 2
+  | ["signatures", dir, count] => runSignatures dir count.toNat!
   | ["chain", dir, n] => runChain dir n.toNat! true
   | ["chain", dir, n, "inline"] => runChain dir n.toNat! false
   | ["chain", dir, n, "private"] =>
     let (circuit, publics, privates) := privateChainCase n.toNat!
     Check.Export.writeCircuit dir "private" circuit publics privates
   | _ => do
-    IO.eprintln "usage: export-bench chain DIR N [inline|private] | \
+    IO.eprintln "usage: export-bench chain DIR N [inline|private] | signatures DIR COUNT | \
       mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]"
     return 2
 
