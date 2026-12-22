@@ -1,7 +1,7 @@
 //! Runs the witness generator of ShieldedLabs/epoch-joinsplit on a circuit exported by
 //! `lake exe export-circuit`, and checks the export against it.
 //!
-//! `reference-witness [--native] [--padded] DIR/NAME [REPS]` reads `DIR/NAME.iwk` (the circuit, with each
+//! `reference-witness [--padded] DIR/NAME [REPS]` reads `DIR/NAME.iwk` (the circuit, with each
 //! chip's witness program), `DIR/NAME.wit` (the Lean witness, public words first) and
 //! `DIR/NAME.priv` (the private inputs, as the bytes the generator takes). It fails unless:
 //!
@@ -11,15 +11,10 @@
 //!   flipped, and with one frame replaced by another honest frame of the same chip. An export
 //!   that lost constraints or copies accepts one of these. With `--padded`, the export is one
 //!   made for the prover, whose last public word is padding: no constraint reads it, a
-//!   verifier's caller gives it as zero, and it is not flipped;
-//! - with `--native`, the witness filled by the native writers of `native.rs`, through the
-//!   walk of `walk.rs`, is the same again, and at least one frame was a native writer's.
+//!   verifier's caller gives it as zero, and it is not flipped.
 //!
 //! A development tool: the times printed are medians of `REPS` runs on this machine, and
 //! nothing is asserted of them.
-
-mod native;
-mod walk;
 
 use epoch_joinsplit::r1cs::{CircuitLayout, KernelCircuit, WitnessGenerator};
 use std::time::Instant;
@@ -81,11 +76,10 @@ fn mutations(
 
 fn main() -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
-    let native = args.iter().any(|a| a == "--native");
     let padding = usize::from(args.iter().any(|a| a == "--padded"));
-    args.retain(|a| a != "--native" && a != "--padded");
+    args.retain(|a| a != "--padded");
     let Some(stem) = args.first() else {
-        return Err("usage: reference-witness [--native] [--padded] DIR/NAME [REPS]".into());
+        return Err("usage: reference-witness [--padded] DIR/NAME [REPS]".into());
     };
     let reps: usize = match args.get(1) {
         Some(n) => n.parse().map_err(|_| "REPS is not a number")?,
@@ -151,37 +145,5 @@ fn main() -> Result<(), String> {
         }
     }
     println!("  {} mutations of the witness: all rejected", mutations.len());
-
-    if native {
-        let writers: Vec<_> = circuit.defs.iter().map(native::writer).collect();
-        let mut frames = 0;
-        for group in &circuit.groups {
-            let chip = &circuit.defs[group.chip_idx];
-            match writers[group.chip_idx] {
-                Some(_) => frames += group.invocations,
-                None => println!(
-                    "  {}: no native writer for fingerprint {}",
-                    chip.name,
-                    native::fingerprint(chip)
-                ),
-            }
-        }
-        let mut times = Vec::with_capacity(reps);
-        for _ in 0..reps {
-            let start = Instant::now();
-            walk::fill(circuit, &writers, public, &private, &mut words)?;
-            times.push(start.elapsed().as_secs_f64() * 1e3);
-        }
-        differs(&words, "the native writers compute")?;
-        if frames == 0 {
-            return Err("no chip of the circuit has a native writer".into());
-        }
-        println!(
-            "  native writers: {frames} of {} frames; the witness is the Lean witness; \
-             fill {:.4} ms",
-            circuit.nodes.len(),
-            median(times)
-        );
-    }
     Ok(())
 }

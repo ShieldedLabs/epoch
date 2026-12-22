@@ -10,6 +10,9 @@
 //! that, as the one file their loader reads, until it reads the key itself. That the packed file
 //! has the key's constraints is for `reference-constraints` to test, and not checked here.
 //!
+//! `reference-prove digests DIR/NAME` prints the two digests of the files, for a circuit whose
+//! digests are not committed: a measurement, which checks nothing of the circuit's identity.
+//!
 //! It fails unless a proof is made and verifies, the verifier rejects it for each public word
 //! with a bit flipped and for bytes of the proof flipped, and `OTHER.iwk`, another circuit that
 //! their prover takes under its own digest, is refused under `PACKED`.
@@ -30,6 +33,17 @@ use std::time::Instant;
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    // `reference-prove digests DIR/NAME` prints the two digests of a circuit, to measure one
+    // whose digests are not committed (`tools/measure.sh`).
+    if let [mode, stem] = args.as_slice()
+        && mode == "digests"
+    {
+        let key = std::fs::read(format!("{stem}.vk")).map_err(|e| format!("{stem}.vk: {e}"))?;
+        let packed = KernelCircuit::load(format!("{stem}.iwk"))?;
+        let packed: String = packed.digest().iter().map(|b| format!("{b:02x}")).collect();
+        println!("{} {packed}", blake3::hash(&key).to_hex());
+        return Ok(());
+    }
     let [stem, key_digest, packed_digest, other, ..] = args.as_slice() else {
         return Err("usage: reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS]]".into());
     };

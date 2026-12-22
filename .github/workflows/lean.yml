@@ -88,19 +88,22 @@ jobs:
           lake exe export-circuit merkle "$RUNNER_TEMP/merkle" 5
           lake exe export-circuit chains "$RUNNER_TEMP/chains"
           lake exe export-circuit balance "$RUNNER_TEMP/balance" 16
-          # No theorem is about this one. It is here for what the three above do not have:
-          # chips that call chips, and values a caller takes from its calls.
+          # No theorem is about these. They are here for what the three above do not have:
+          # chips that call chips, and values a caller takes from its calls; a message of
+          # several blocks, whose hash must be the specification's; and a routing network of
+          # n log n switches, whose settings must make the order wanted.
           lake exe export-bench nested "$RUNNER_TEMP/nested" 2
+          lake exe export-bench blocks "$RUNNER_TEMP/blocks" 3
+          lake exe export-bench benes "$RUNNER_TEMP/benes" 4
           # Their loader reads one file. To be deleted with `Epoch/Check/Pack.lean`.
-          for circuit in merkle/merkle balance/balance chains/chains nested/nested; do
+          for circuit in merkle/merkle balance/balance chains/chains nested/nested \
+              blocks/blocks benes/benes; do
             lake exe pack-iwk1 "$RUNNER_TEMP/$circuit"
           done
           cd tools/reference-witness
           cargo build --release --locked
-          # The native writers are of the hash chips; the native walk does not run the switch
-          # chip's steps.
-          target/release/reference-witness --native "$RUNNER_TEMP/merkle/merkle"
-          for circuit in balance/balance chains/chains nested/nested; do
+          for circuit in merkle/merkle balance/balance chains/chains nested/nested \
+              blocks/blocks benes/benes; do
             target/release/reference-witness "$RUNNER_TEMP/$circuit"
           done
 
@@ -113,6 +116,9 @@ jobs:
           lake exe check-vk fields merkle 5 "$RUNNER_TEMP/merkle/merkle.vk"
           lake exe check-vk fields balance 16 "$RUNNER_TEMP/balance/balance.vk"
           lake exe check-vk fields chains "$RUNNER_TEMP/chains/chains.vk"
+          # The Merkle path at the tree's depth.
+          lake exe export-circuit merkle "$RUNNER_TEMP/merkle32" 32
+          lake exe check-vk fields merkle 32 "$RUNNER_TEMP/merkle32/merkle.vk"
 
       # The exported Merkle path, proved and verified by that prover, which also rejects the
       # proof on a wrong public word. The depth is what gives the circuit the 4,096 checks
@@ -124,7 +130,8 @@ jobs:
           export EPOCH_EXPORT_FOR_PROVER=1
           lake exe export-circuit merkle "$RUNNER_TEMP/prove" 600
           lake exe export-circuit merkle "$RUNNER_TEMP/other" 599
-          lake exe check-vk merkle 600 "$RUNNER_TEMP/prove/merkle.vk"
+          # With the layout made for the prover, whose copies are packed in runs.
+          lake exe check-vk fields merkle 600 "$RUNNER_TEMP/prove/merkle.vk"
           # To be deleted with `Epoch/Check/Pack.lean`.
           lake exe pack-iwk1 "$RUNNER_TEMP/prove/merkle" "$RUNNER_TEMP/other/merkle"
           cd tools/reference-prove
@@ -195,7 +202,7 @@ jobs:
       # lists; every definition a statement reads is in a file to be audited, or is a named
       # circuit or system, whose definition a statement does not depend on; no audited file
       # imports one that is not; and the statements, as elaborated, are those
-      # `Statements.pinned` records (`PRINCIPLES.md`, S6). It loads the statements as data, so
+      # `Statements.pinned` records. It loads the statements as data, so
       # that nothing they import can change how it is read.
       - name: Check what the statements read
         run: |

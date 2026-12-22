@@ -245,7 +245,6 @@ dependencies = [
 name = "reference-witness"
 version = "0.0.0"
 dependencies = [
- "blake3",
  "epoch-joinsplit",
 ]
 

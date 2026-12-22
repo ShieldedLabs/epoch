@@ -17,11 +17,17 @@ Lean, which are checked by compiled code, and which do not exist yet.
 | 7. The witness the prover computes is one the system accepts | Lean's kernel for the generator in Lean; a comparison in CI for the two faster generators | proved of one generator, tested of the others |
 
 What a person must read to know what links 2, 3 and 4 say is `Statements.lean` and the files in
-`Epoch/Spec`, and nothing else: 657 lines for what the circuits accept (links 2 and 3), and 333
-for what a verifying key's bytes mean (link 4). `lake env lean Surface.lean` lists and counts them,
-and fails if a statement reads anything outside them but a circuit by name (`PRINCIPLES.md`,
-S6). The compiler, the circuits and their gadgets are not among them, and the proofs, which
-only the kernel need read, are in `Epoch/Proofs`.
+`Epoch/Spec`, and nothing else: 655 lines for what the circuits accept (links 2 and 3), and 333
+for what a verifying key's bytes mean (link 4). `lake env lean Surface.lean` lists and counts
+them, and fails if a statement reads anything outside them but a circuit by name. The compiler,
+the circuits and their gadgets are not among them, and the proofs, which only the kernel need
+read, are in `Epoch/Proofs`.
+
+There are four statements: one for each circuit, saying what its system accepts (link 2), and
+`VK.check_decides`, which takes links 3 and 4 together: bytes that `VK.check` accepts as the
+key of a circuit for a specification are, as `VK.readSystem` reads them, a system that accepts
+between the unit and the padding exactly what the specification allows. The theorems named at
+links 3 and 4 below are its two steps, proved in `Epoch/Proofs` and not statements.
 
 ## The chain
 
@@ -69,8 +75,7 @@ only the kernel need read, are in `Epoch/Proofs`.
    has a satisfying witness on (`System.Decides`, `Epoch/Spec/R1CS.lean`): exactly the encodings of
    the statements that have a witness in the relation. Its two directions are soundness with
    the fact that the system is satisfied on no other public input, and completeness. Nothing
-   else of the system need be known, so its definition is not part of what is proved
-   (`PRINCIPLES.md`, S6).
+   else of the system need be known, so its definition is not part of what is proved.
 
    For the Merkle path, at every depth, `Examples.MerklePath.decides`: the system accepts
    exactly the public inputs of the roots that some leaf, position and path have as their
@@ -116,7 +121,10 @@ only the kernel need read, are in `Epoch/Proofs`.
    prover's own witness generator computes the Lean witness from each
    exported witness program, its satisfaction check accepts that witness and rejects mutations
    of it (`tools/reference-witness`), and its prover and verifier prove and verify the exported
-   Merkle path and reject a wrong public word (`tools/reference-prove`). This is a test of the
+   Merkle path and reject a wrong public word (`tools/reference-prove`). Three circuits with
+   no theorem go through the same witness comparison, for what the proved ones do not have
+   (`Bench/Circuits.lean`): chips that call chips, a message of several blocks, and a routing
+   network of `n log n` switches. This is a test of the
    exporter and of the compiled compiler against an independent reader, not part of the
    proof: satisfiability is proved in steps 2 and 3. Also in CI,
    `lake exe check-merkle-path` runs at depths 32, 5 and 1: it compiles the circuit, generates
@@ -198,7 +206,7 @@ only the kernel need read, are in `Epoch/Proofs`.
   in `Statements.lean`, using only the standard axioms, and replays them through Lean's kernel
   and the independent checkers bundled with Lean, in a sandbox.
 - `Surface.lean` and `Statements.pinned`, for the statements meaning what the audited files
-  say and no more (`PRINCIPLES.md`, S6).
+  say and no more.
 - The packer, `Epoch/Check/Pack.lean`, for step 5, while there is one.
 - The verifier's caller, to give the prefix `Circuit.exported_prefixes` is about: the unit, the
   public words, and padding of zero.
