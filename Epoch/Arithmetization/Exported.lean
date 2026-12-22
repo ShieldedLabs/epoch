@@ -1,18 +1,17 @@
 import Epoch.Arithmetization.Compile
 
 /-!
-# The systems a circuit names
+# The system a circuit names
 
-The top-level theorems are about two systems of a circuit, and read neither's definition
-(`Epoch/Spec/R1CS.lean`, section 4): what they prove of a system is which public inputs it accepts.
+The top-level theorems are about one system of a circuit, and do not read its definition
+(`Epoch/Spec/R1CS.lean`, section 2): what they prove of it is which statements it can be
+satisfied on, and what a vector that satisfies it holds.
 
-- `Circuit.flat`: what the executable compiler returns, lowered to gates over a public input
-  and a witness.
-- `Circuit.exported`: the same system as the prover is given it, over one vector of words that
-  begins with the unit and the public words. `Check/Export.lean` writes it from these
-  definitions, in the prover's format.
+`Circuit.exported` is what the executable compiler returns, lowered to gates, as the prover is
+given it: over one vector of words that begins with the unit and the public words.
+`Check/Export.lean` writes it from these definitions, in the prover's format.
 
-Neither takes a proof: a circuit that did not compile would name the empty system, and the
+It takes no proof: a circuit that did not compile would name the empty system, and the
 theorems would then be false of it. That every circuit compiles is proved
 (`Circuit.compile_eq_compiled`).
 -/
@@ -32,15 +31,9 @@ def emptySystem : System where
   c := fun _ => Operand.zero
   copy := fun _ => Operand.zero
 
-/-- **The system a circuit compiles to**, over a public input and a witness. -/
-def Circuit.flat (circuit : Circuit) : System :=
-  match circuit.compile with
-  | some C => C.toSystem
-  | none => emptySystem
-
 /-! ## One vector
 
-The prover's vector: word 0 is the unit, the public words follow it, then `pad` words of zero,
+The prover's vector: word 0 is the unit, the public words follow it, then `pad` words that nothing reads,
 and the witness starts at word `offset`. The first `1 + publicWords + pad` words are the
 verifier's, and are the public input of the system over the vector. -/
 

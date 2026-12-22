@@ -62,15 +62,13 @@ def acceptance (type : Expr) : Option (Name × Array Expr) :=
   | _ => none
 
 /-- The constants of `e` that are not in a system it says something of: all but those of the
-system of `System.Decodes` and of `System.DecodesAsPrefix`. A named definition may be only
+system of `System.Decodes`. A named definition may be only
 there, where whatever it is, the statement says what it accepts. -/
 def beside (e : Expr) : Array Name :=
   let blank : Expr := .sort .zero
   (e.replace fun sub =>
     let (f, args) := (sub.getAppFn, sub.getAppArgs)
     if f.isConstOf `R1CS.System.Decodes && 3 < args.size then
-      some (mkAppN f (args.set! 3 blank))
-    else if f.isConstOf `R1CS.System.DecodesAsPrefix && 3 < args.size then
       some (mkAppN f (args.set! 3 blank))
     else none).getUsedConstants
 

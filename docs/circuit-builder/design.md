@@ -12,11 +12,12 @@ design.
 2. **Output the reference prover takes, in its own encoding.** The compression chip is laid out
    as the reference's, word for word. Nothing found rules out what the reference does for
    speed; two things its builder does are not done yet (`Epoch/TRUST.md`, "Known costs").
-3. **Soundness and completeness, checked by Lean's kernel.** One theorem for each example: its
-   system accepts every statement that has a witness, and whatever satisfies it holds a
-   witness of the relation at fixed places. One more carries that to a checked key's bytes.
+3. **Soundness and completeness, checked by Lean's kernel.** One theorem for each example,
+   about the system the prover is given: every witness of a statement is held by a vector
+   that satisfies it, and whatever satisfies it holds a witness, at fixed places. One more
+   carries that to a checked key's bytes.
 4. **A small audit surface.** What a person reads to know what is proved is `Statements.lean`
-   and `Epoch/Spec`: about 730 lines for what the circuits accept and 333 for what a key's
+   and `Epoch/Spec`: about 715 lines for what the circuits accept and 333 for what a key's
    bytes mean. CI checks that the statements read nothing else. Proofs, gadgets and the
    compiler need no audit.
 5. **Three proved examples:** a Merkle path (hashing, chip calls), a value balance for

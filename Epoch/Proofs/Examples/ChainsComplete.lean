@@ -541,7 +541,10 @@ theorem program_honest (x : Statement) (w : Signature) (hrel : Relation x w)
       wantedV x w hlen) :
     Honest (program (publicValues 8)) (Circuit.start 8)
       (fun e => ∀ j : Fin 8, wordOf e (publicValues 8)[j] = encodePublic x j)
-      (fun _ _ => True) (fun _ _ => True) (inputsWith x w bits) := by
+      (fun _ _ => True)
+      (fun r e => wordOf e r.leaf = w.leaf ∧ wordOf e r.counter = w.counter ∧
+        ∀ i : Fin chains, wordsOf e r.values[i] = w.values[i])
+      (inputsWith x w bits) := by
   unfold program
   have hseed : Wires.Below (Circuit.start 8)
       (halfWords (publicValues 8)[0] (publicValues 8)[1]) :=
@@ -588,7 +591,9 @@ theorem program_honest (x : Statement) (w : Signature) (hrel : Relation x w)
         (below_address (by scope) (below_constant _ _ _) (below_constant _ _ _))
         (below_blockOf fun v hv => ?_)) (tweakHash_spec _ _ _ 64) (fun key c₁₁ h₁₁ hkey =>
     Honest.seq (assertPublicWords_honest key _ fun e he j => ?_) (fun _ _ _ _ =>
-      Honest.pure trivial fun _ _ => trivial)))))))))))) ?_
+      Honest.pure trivial fun _ he => by
+        obtain ⟨-, -, -, -, -, -, -, -, hvalues, -, -, -, -, -, hc, hl, -⟩ := he
+        exact ⟨hl, hc, hvalues⟩)))))))))))) ?_
   · rcases List.mem_append.mp hv with h | h
     · exact (below_of_mem hmessage v h).mono (Counters.le_trans h₁ h₂)
     · obtain rfl := List.mem_singleton.mp h
@@ -693,6 +698,29 @@ theorem complete (x : Statement) (w : Signature) (hrel : Relation x w) :
   exact Circuit.complete_of_honest 8 program circuit.valid (encodePublic x)
     (program_honest x w hrel hlen _ hbits hroute)
 
+/-- An environment in which the handles hold a signature decodes to it. -/
+theorem extract_of (e : Env) (w : Signature)
+    (held : wordOf e handles.leaf = w.leaf ∧ wordOf e handles.counter = w.counter ∧
+      ∀ i : Fin chains, wordsOf e handles.values[i] = w.values[i]) : extract e = w := by
+  obtain ⟨leaf, counter, values⟩ := w
+  obtain ⟨hl, hc, hv⟩ := held
+  simp only [extract, hl, hc, Signature.mk.injEq, true_and]
+  exact Vector.ext fun i hi => by simpa using hv ⟨i, hi⟩
+
+/-- **The witness generated from a signature in the relation holds it:** it satisfies the chip
+system on the statement's public input, and decodes to that signature. -/
+theorem holds (x : Statement) (w : Signature) (hrel : Relation x w) :
+    ∃ W : R1CS.Witness circuit.compiled.toSystem.wordLog,
+      circuit.compiled.toSystem.Satisfies (encodePublic x) W ∧
+        extract (circuit.env circuit.compiled W) = w := by
+  have hlen := walk_length x w hrel.1
+  -- `obtain` here makes Lean evaluate the circuit.
+  have route := settings_route x w hlen
+  have post := Circuit.post_of_honest 8 program circuit.valid (encodePublic x)
+    (program_honest x w hrel hlen _ route.1 route.2)
+  rw [← handles_eq, ← privateInputs_eq] at post
+  exact ⟨_, complete x w hrel, extract_of _ w post⟩
+
 /-- No two signatures are written as the same bits. -/
 theorem signatureBits_distinct (w w' : Signature)
     (h : ∀ i < signatureBitCount, signatureBits w i = signatureBits w' i) : w = w' := by
@@ -753,16 +781,15 @@ theorem signatureBits_extract (i : Nat) (hi : i < signatureBitCount) :
 /-- **The chains' system holds a signature.** It accepts every statement that has a signature;
 and whatever satisfies it holds, at fixed places, a signature in the relation with the public
 input's statement. -/
-theorem decodes :
-    circuit.flat.Decodes encodePublic signatureBitCount signatureBits Relation := by
-  refine Circuit.decodes circuit encodePublic signatureBitCount signatureBits Relation
-    extract rfl ?_ signatureBits_distinct signatureBits_extract ?_
-  · intro x w hrel
-    exact ⟨_, complete x w hrel⟩
-  · intro pub W hsat
-    -- `obtain` here makes Lean evaluate the circuit.
-    refine (public_encodes pub).elim fun x hx => ?_
-    subst hx
-    exact ⟨x, rfl, sound x W hsat⟩
+theorem decodes (forProver : Bool) :
+    (circuit.exported forProver).Decodes encodePublic signatureBitCount signatureBits
+      Relation := by
+  refine Circuit.decodes circuit forProver encodePublic signatureBitCount signatureBits Relation
+    extract rfl holds signatureBits_distinct signatureBits_extract ?_
+  intro pub W hsat
+  -- `obtain` here makes Lean evaluate the circuit.
+  refine (public_encodes pub).elim fun x hx => ?_
+  subst hx
+  exact ⟨x, rfl, sound x W hsat⟩
 
 end Examples.Chains

@@ -125,14 +125,19 @@ fills the program's vectors so that its log holds. -/
 theorem program_honest (n : Nat) (root : Digest) (w : PathWitness n) (hrel : Relation n root w) :
     Honest (program n (publicValues 4)) (Circuit.start 4)
       (fun e => ∀ j : Fin 4, wordOf e (publicValues 4)[j] = encodePublic root j)
-      (fun _ _ => True) (fun _ _ => True) (privateInputs w) := by
+      (fun _ _ => True)
+      (fun r e => (∀ (i : Nat) (h : i < 8), wordOf e r.leaf[i] = (Blake3.keyWords w.leaf)[i]) ∧
+        ∀ l : Fin n, wordsOf e r.path[l].1 = (w.sib.map Blake3.keyWords)[l] ∧
+          wordOf e r.path[l].2 = (w.bits.map BitVec.ofBool)[l])
+      (privateInputs w) := by
   unfold program
   refine Honest.seq (privateInputs_honest 8 32 (Blake3.keyWords w.leaf)) (fun leaf c₁ h₁ hleaf =>
     Honest.seqSpec (notePath_honest (w.sib.map Blake3.keyWords) (w.bits.map BitVec.ofBool)
         leaf hleaf) (notePath_spec n leaf)
       fun ⟨path, rootV⟩ c₂ h₂ hroot =>
         Honest.seq (assertPublicWords_honest rootV (publicValues 4) fun e he j => ?_)
-          fun _ c₃ _ _ => Honest.pure trivial fun _ _ => trivial) (by simp [privateInputs])
+          fun _ c₃ _ _ => Honest.pure trivial fun _ he => ⟨he.2.2.2.1, he.2.2.1⟩)
+      (by simp [privateInputs])
   obtain ⟨hspec, hpaths, hleafs, hpub⟩ := he
   have hwords : wordsOf e rootV = Blake3.keyWords root := by
     have hr := hspec (posOf w.bits.toList) fun l hl => by
@@ -169,6 +174,34 @@ input. -/
 theorem complete (n : Nat) : (reduction n).Complete (Relation n) :=
   fun root w hrel => Circuit.complete_of_honest 4 (program n) (circuit n).valid (encodePublic root)
     (program_honest n root w hrel)
+
+/-- An environment in which the handles hold a leaf, position and path decodes to them. -/
+theorem extract_of (n : Nat) (e : Env) (w : PathWitness n)
+    (hleaf : ∀ (i : Nat) (h : i < 8), wordOf e (handles n).leaf[i] = (Blake3.keyWords w.leaf)[i])
+    (hpath : ∀ l : Fin n, wordsOf e (handles n).path[l].1 = (w.sib.map Blake3.keyWords)[l] ∧
+      wordOf e (handles n).path[l].2 = (w.bits.map BitVec.ofBool)[l]) :
+    extract n e = w := by
+  obtain ⟨leaf, bits, sib⟩ := w
+  have hl : wordsOf e (handles n).leaf = Blake3.keyWords leaf :=
+    Vector.ext fun i hi => by rw [getElem_wordsOf]; exact hleaf i hi
+  simp only [extract, hl, Blake3.digest_keyWords, PathWitness.mk.injEq, true_and]
+  refine ⟨Vector.ext fun l hl => ?_, Vector.ext fun l hl => ?_⟩
+  · have := congrArg (·.getLsbD 0) (hpath ⟨l, hl⟩).2
+    simpa using this
+  · have : wordsOf e (handles n).path[l].1 = Blake3.keyWords sib[l] := by
+      simpa using (hpath ⟨l, hl⟩).1
+    simp [this, Blake3.digest_keyWords]
+
+/-- **The witness generated from a leaf, position and path holds them:** it satisfies the chip
+system on the root's public input, and decodes to that leaf, position and path. -/
+theorem holds (n : Nat) (root : Digest) (w : PathWitness n) (hrel : Relation n root w) :
+    ∃ W : R1CS.Witness (circuit n).compiled.toSystem.wordLog,
+      (circuit n).compiled.toSystem.Satisfies (encodePublic root) W ∧
+        extract n ((circuit n).env (circuit n).compiled W) = w := by
+  have post := Circuit.post_of_honest 4 (program n) (circuit n).valid
+    (encodePublic root) (program_honest n root w hrel)
+  rw [← handles_eq] at post
+  exact ⟨encodeWitness n root w, complete n root w hrel, extract_of n _ w post.1 post.2⟩
 
 /-- A digest's bit is its word's. -/
 theorem digestBit_digest (d : Vector Blake3.Word 8) (j : Nat) (hj : j < 256) :
@@ -259,16 +292,16 @@ theorem toBits_extract (n i : Nat) (hi : i < PathWitness.bitCount n) :
 /-- **The Merkle path's system holds a path.** It accepts every root that has a leaf, position
 and path; and whatever satisfies it holds, at fixed places, a leaf, position and path whose
 Merkle root is the public input's root. -/
-theorem decodes (n : Nat) : (circuit n).flat.Decodes encodePublic (PathWitness.bitCount n)
-    PathWitness.toBits (Relation n) := by
-  refine Circuit.decodes (circuit n) encodePublic (PathWitness.bitCount n) PathWitness.toBits
-    (Relation n) (extract n) rfl ?_ (toBits_distinct n) (toBits_extract n) ?_
-  · intro root w hrel
-    exact ⟨_, complete n root w hrel⟩
-  · intro pub W hsat
-    obtain ⟨root, rfl⟩ := public_encodes pub
-    obtain ⟨w, hw, hrel⟩ := sound n root W hsat
-    have held : extract n ((circuit n).env (circuit n).compiled W) = w := Option.some.inj hw
-    exact ⟨root, rfl, held ▸ hrel⟩
+theorem decodes (n : Nat) (forProver : Bool) :
+    ((circuit n).exported forProver).Decodes encodePublic (PathWitness.bitCount n)
+      PathWitness.toBits (Relation n) := by
+  refine Circuit.decodes (circuit n) forProver encodePublic (PathWitness.bitCount n)
+    PathWitness.toBits (Relation n) (extract n) rfl (holds n) (toBits_distinct n)
+    (toBits_extract n) ?_
+  intro pub W hsat
+  obtain ⟨root, rfl⟩ := public_encodes pub
+  obtain ⟨w, hw, hrel⟩ := sound n root W hsat
+  have held : extract n ((circuit n).env (circuit n).compiled W) = w := Option.some.inj hw
+  exact ⟨root, rfl, held ▸ hrel⟩
 
 end Examples.MerklePath

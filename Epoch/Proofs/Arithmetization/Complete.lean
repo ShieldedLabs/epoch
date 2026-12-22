@@ -419,11 +419,10 @@ theorem Circuit.complete (pub : PublicInput (circuit.system h).publicWords) (env
 
 end
 
-/-- **The witness of a program an honest prover can run satisfies its system.** If an honest
-prover can run the program on the private inputs `ps`, where its public words are the public
-input's, then the witness generated from the public input and `ps` satisfies the chip system
-of the program's circuit. -/
-theorem Circuit.complete_of_honest {α : Type} (publicWords : Nat)
+/-- The environment an honest prover's run fills: the generated witness is that of its
+columns, the log and the judgment's `post` hold in it, its first vectors are the public
+input's, and every bit it sets is the public input's or one the log declares. -/
+theorem Circuit.env_of_honest {α : Type} (publicWords : Nat)
     (program : Vector (Value 64) publicWords → CircuitM α)
     (h : ChipSystem.Valid (Circuit.of publicWords program).shape
       (Circuit.of publicWords program).regions
@@ -433,9 +432,16 @@ theorem Circuit.complete_of_honest {α : Type} (publicWords : Nat)
     {S : α → Counters → Prop} {Q : α → Env → Prop} {ps : List Bits}
     (hh : Honest (program (publicValues publicWords)) (Circuit.start publicWords)
       (fun e => ∀ j : Fin publicWords, wordOf e (publicValues publicWords)[j] = pub j) S Q ps) :
-    ((Circuit.of publicWords program).system h).Satisfies pub
-      ((Circuit.of publicWords program).generate ((Circuit.of publicWords program).system h)
-        pub ps) := by
+    ∃ env : Env,
+      (Circuit.of publicWords program).generate ((Circuit.of publicWords program).system h)
+          pub ps =
+        (Circuit.of publicWords program).witness ((Circuit.of publicWords program).system h)
+          ((Circuit.of publicWords program).tables.colsOf env) ∧
+      Entry.HoldsAll env (Circuit.of publicWords program).log ∧
+      Q ((program (publicValues publicWords)).run (Circuit.start publicWords)).1 env ∧
+      (∀ j < publicWords, ∀ i < 64, env (.vec 0 j) i = publicBit pub j i) ∧
+      ∀ f id i, env (.vec f id) i = true → (f = 0 ∧ id < publicWords ∧ i < 64) ∨
+        Entry.Declared 0 (Circuit.of publicWords program).log f id i := by
   have hstart : ∀ id i, startEnv pub (.vec 0 id) i = true → id < publicWords ∧ i < 64 := by
     intro id i ht
     have ht : publicBit pub id i = true := ht
@@ -459,22 +465,61 @@ theorem Circuit.complete_of_honest {α : Type} (publicWords : Nat)
         ← he (.vec 0 j.val) (Var.below_own j.isLt)]
       exact toWord_publicBit pub j)
   rw [List.append_nil] at hrun
-  have hgen : (Circuit.of publicWords program).generate
-      ((Circuit.of publicWords program).system h) pub ps =
-      (Circuit.of publicWords program).witness ((Circuit.of publicWords program).system h)
-        ((Circuit.of publicWords program).tables.colsOf env) := by
-    show Circuit.witness _ _ (Tables.colsOf _ (Entry.fillAll (startEnv pub) ps
+  refine ⟨env, ?_, (hst env (Env.Agree.refl _ env)).1, (hst env (Env.Agree.refl _ env)).2,
+    fun j hj i _ => congrFun (hag (.vec 0 j) (Var.below_own hj)).symm i, fun f id i ht => ?_⟩
+  · show Circuit.witness _ _ (Tables.colsOf _ (Entry.fillAll (startEnv pub) ps
       ((program (publicValues publicWords)).run (Circuit.start publicWords)).2.2).1) = _
     rw [hrun]
+  · rcases hb f id i ht with hset | hd
+    · cases f with
+      | zero => exact .inl ⟨rfl, hstart id i hset⟩
+      | succ f => cases hset
+    · exact .inr hd
+
+/-- **The witness of a program an honest prover can run satisfies its system.** If an honest
+prover can run the program on the private inputs `ps`, where its public words are the public
+input's, then the witness generated from the public input and `ps` satisfies the chip system
+of the program's circuit. -/
+theorem Circuit.complete_of_honest {α : Type} (publicWords : Nat)
+    (program : Vector (Value 64) publicWords → CircuitM α)
+    (h : ChipSystem.Valid (Circuit.of publicWords program).shape
+      (Circuit.of publicWords program).regions
+      (ioChecksOf (Circuit.of publicWords program).shape.publicWords
+        (Circuit.of publicWords program).regions (Circuit.of publicWords program).checks))
+    (pub : PublicInput ((Circuit.of publicWords program).system h).publicWords)
+    {S : α → Counters → Prop} {Q : α → Env → Prop} {ps : List Bits}
+    (hh : Honest (program (publicValues publicWords)) (Circuit.start publicWords)
+      (fun e => ∀ j : Fin publicWords, wordOf e (publicValues publicWords)[j] = pub j) S Q ps) :
+    ((Circuit.of publicWords program).system h).Satisfies pub
+      ((Circuit.of publicWords program).generate ((Circuit.of publicWords program).system h)
+        pub ps) := by
+  obtain ⟨env, hgen, hlog, -, hpub, hcanon⟩ :=
+    Circuit.env_of_honest publicWords program h pub hh
   rw [hgen]
-  refine Circuit.complete (Circuit.of publicWords program) h pub env
-    (hst env (Env.Agree.refl _ env)).1
-    (fun j hj i _ => congrFun (hag (.vec 0 j) (Var.below_own hj)).symm i)
-    (fun f id i ht => ?_)
-  rcases hb f id i ht with hset | hd
-  · cases f with
-    | zero => exact .inl ⟨rfl, hstart id i hset⟩
-    | succ f => cases hset
-  · exact .inr hd
+  exact Circuit.complete (Circuit.of publicWords program) h pub env hlog hpub hcanon
+
+/-- **What an honest run's judgment says of its result holds in the environment of the witness
+generated:** the witness holds what the prover put in it. -/
+theorem Circuit.post_of_honest {α : Type} (publicWords : Nat)
+    (program : Vector (Value 64) publicWords → CircuitM α)
+    (h : ChipSystem.Valid (Circuit.of publicWords program).shape
+      (Circuit.of publicWords program).regions
+      (ioChecksOf (Circuit.of publicWords program).shape.publicWords
+        (Circuit.of publicWords program).regions (Circuit.of publicWords program).checks))
+    (pub : PublicInput ((Circuit.of publicWords program).system h).publicWords)
+    {S : α → Counters → Prop} {Q : α → Env → Prop} {ps : List Bits}
+    (hh : Honest (program (publicValues publicWords)) (Circuit.start publicWords)
+      (fun e => ∀ j : Fin publicWords, wordOf e (publicValues publicWords)[j] = pub j) S Q ps) :
+    Q ((program (publicValues publicWords)).run (Circuit.start publicWords)).1
+      ((Circuit.of publicWords program).env ((Circuit.of publicWords program).system h)
+        ((Circuit.of publicWords program).generate ((Circuit.of publicWords program).system h)
+          pub ps)) := by
+  obtain ⟨env, hgen, -, hpost, -, hcanon⟩ :=
+    Circuit.env_of_honest publicWords program h pub hh
+  rw [hgen, (Circuit.of publicWords program).env_witness h env fun f id i ht => by
+    rcases hcanon f id i ht with ⟨rfl, hid, hi⟩ | hd
+    · exact (Circuit.of publicWords program).vector_of_public hid hi
+    · exact (Circuit.of publicWords program).vector_of_declared hd]
+  exact hpost
 
 end Arithmetization

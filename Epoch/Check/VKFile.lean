@@ -8,8 +8,7 @@ import Epoch.Examples.ValueBalance
 
 `lake exe check-vk [fields] CIRCUIT FILE`, where `CIRCUIT` is `merkle N`, `balance N` or
 `chains`, reads the bytes of `FILE` back and runs `VK.check` on them, whose theorem
-(`VK.check_prefixes`) then says the file is a system that accepts exactly what the circuit's
-does. With `EPOCH_EXPORT_FOR_PROVER` set, the file is an export made with it.
+(`VK.check_decodes`) then says the file is a system satisfied exactly as the circuit's is. With `EPOCH_EXPORT_FOR_PROVER` set, the file is an export made with it.
 
 With `fields`, it also changes the file one field at a time, each number up by one and down by
 one, and requires the check to refuse the file. Of a long list it changes the first, middle and

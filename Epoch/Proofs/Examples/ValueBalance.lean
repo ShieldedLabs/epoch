@@ -135,11 +135,13 @@ its log holds. -/
 theorem program_honest (n : Nat) (x : Statement) (w : Values n) (hrel : Relation n x w) :
     Honest (program n (publicValues 2)) (Circuit.start 2)
       (fun e => ∀ j : Fin 2, wordOf e (publicValues 2)[j] = encodePublic x j)
-      (fun _ _ => True) (fun _ _ => True) (balanceInputs w) := by
+      (fun _ _ => True)
+      (fun r e => ∀ i : Fin n, wordOf e r[i].1 = w[i].1 ∧ wordOf e r[i].2 = w[i].2)
+      (balanceInputs w) := by
   unfold program
   refine (valueBalance_honest n _ _ w (publics_below 1 (by decide)) (publics_below 0 (by decide))
     (fun e he i => ?_)
-    fun e he => ?_).mono (fun _ h => h) (fun _ _ _ => trivial) fun _ _ _ _ => trivial
+    fun e he => ?_).mono (fun _ h => h) (fun _ _ _ => trivial) fun _ _ _ h => h
   · have h₁ : wordOf e (publicValues 2)[1] = flagsWord x := he 1
     rw [h₁]
     exact ⟨flags_above x, (hrel.1 i).1.elim .inr fun h => .inl ((flag_spends x).mpr h),
@@ -164,6 +166,26 @@ with a statement satisfies the chip system on the statement's public input. -/
 theorem complete (n : Nat) : (reduction n).Complete (Relation n) :=
   fun x w hrel => Circuit.complete_of_honest 2 (program n) (circuit n).valid (encodePublic x)
     (program_honest n x w hrel)
+
+/-- An environment in which the handles hold the values decodes to them. -/
+theorem extract_of (n : Nat) (e : Env) (w : Values n)
+    (held : ∀ i : Fin n, wordOf e (handles n)[i].1 = w[i].1 ∧ wordOf e (handles n)[i].2 = w[i].2) :
+    extract n e = w :=
+  Vector.ext fun i hi => by
+    have := held ⟨i, hi⟩
+    simp only [Fin.getElem_fin] at this
+    simp [extract, this.1, this.2]
+
+/-- **The witness generated from values in the relation holds them:** it satisfies the chip
+system on the statement's public input, and decodes to those values. -/
+theorem holds (n : Nat) (x : Statement) (w : Values n) (hrel : Relation n x w) :
+    ∃ W : R1CS.Witness (circuit n).compiled.toSystem.wordLog,
+      (circuit n).compiled.toSystem.Satisfies (encodePublic x) W ∧
+        extract n ((circuit n).env (circuit n).compiled W) = w := by
+  have post := Circuit.post_of_honest 2 (program n) (circuit n).valid
+    (encodePublic x) (program_honest n x w hrel)
+  rw [← handles_eq] at post
+  exact ⟨_, complete n x w hrel, extract_of n _ w post⟩
 
 /-- No two actions' values are written as the same bits. -/
 theorem valuesBits_distinct (n : Nat) (w w' : Values n)
@@ -209,16 +231,15 @@ theorem valuesBits_extract (n i : Nat) (hi : i < valuesBitCount n) :
 /-- **The value balance's system holds the values.** For at least one action and fewer than
 `2 ^ 63`, it accepts every statement whose values balance; and whatever satisfies it holds, at
 fixed places, values that are zero unless enabled and have the statement's balance. -/
-theorem decodes (n : Nat) (h0 : 0 < n) (hn : n < 2 ^ 63) :
-    (circuit n).flat.Decodes encodePublic (valuesBitCount n) valuesBits (Relation n) := by
-  refine Circuit.decodes (circuit n) encodePublic (valuesBitCount n) valuesBits (Relation n)
-    (extract n) rfl ?_ (valuesBits_distinct n) (valuesBits_extract n) ?_
-  · intro x w hrel
-    exact ⟨_, complete n x w hrel⟩
-  · intro pub W hsat
-    obtain ⟨x, rfl⟩ := public_encodes n h0 pub W hsat
-    obtain ⟨w, hw, hrel⟩ := sound n hn x W hsat
-    have held : extract n ((circuit n).env (circuit n).compiled W) = w := Option.some.inj hw
-    exact ⟨x, rfl, held ▸ hrel⟩
+theorem decodes (n : Nat) (h0 : 0 < n) (hn : n < 2 ^ 63) (forProver : Bool) :
+    ((circuit n).exported forProver).Decodes encodePublic (valuesBitCount n) valuesBits
+      (Relation n) := by
+  refine Circuit.decodes (circuit n) forProver encodePublic (valuesBitCount n) valuesBits
+    (Relation n) (extract n) rfl (holds n) (valuesBits_distinct n) (valuesBits_extract n) ?_
+  intro pub W hsat
+  obtain ⟨x, rfl⟩ := public_encodes n h0 pub W hsat
+  obtain ⟨w, hw, hrel⟩ := sound n hn x W hsat
+  have held : extract n ((circuit n).env (circuit n).compiled W) = w := Option.some.inj hw
+  exact ⟨x, rfl, held ▸ hrel⟩
 
 end Examples.ValueBalance

@@ -58,9 +58,9 @@ refused "a named circuit in a hypothesis" \
   "a statement reads Examples.MerklePath.circuit outside a system it says something of"
 
 append Statements.lean \
-  "theorem besideSystem : (Examples.MerklePath.circuit 1).flat.gateLog = 0 := sorry"
+  "theorem besideSystem : ((Examples.MerklePath.circuit 1).exported false).gateLog = 0 := sorry"
 refused "a named system that the statement reads, and does not say what it accepts" \
-  "a statement reads Arithmetization.Circuit.flat outside a system it says something of"
+  "a statement reads Arithmetization.Circuit.exported outside a system it says something of"
 
 append Statements.lean "theorem concludes $args : VK.check c true b = true := sorry"
 refused "the program assumed to accept, in a conclusion" "$check"
@@ -89,10 +89,10 @@ refused "a macro, outside the audited files, that changes how a statement is rea
   "Examples.MerklePath defines syntax, a macro or an elaborator"
 
 append Statements.lean "/-- A relation that reads a circuit. -/
-def reads (n : Nat) : Prop := (Examples.MerklePath.circuit n).flat.gateLog = 0
+def reads (n : Nat) : Prop := ((Examples.MerklePath.circuit n).exported false).gateLog = 0
 theorem readsCircuit : reads 0 := sorry"
 refused "a definition beside the statements that reads a named circuit" \
-  "the audited definition reads reads Arithmetization.Circuit.flat, which is named"
+  "the audited definition reads reads Arithmetization.Circuit.exported, which is named"
 
 keep comparator.json
 sed -i.bak 's/"propext",/"propext", "sorryAx",/' comparator.json && rm comparator.json.bak

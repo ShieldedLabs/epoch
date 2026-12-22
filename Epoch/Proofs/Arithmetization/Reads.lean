@@ -1,12 +1,13 @@
 import Epoch.Proofs.Arithmetization.Compiled
+import Epoch.Proofs.Arithmetization.Exported
 
 /-!
 # A value's bits are read of the witness at fixed places
 
 Every bit of a term, in the environment of a witness, is the XOR of bits of the witness at
 places that do not depend on the witness, and of a constant (`Circuit.isRead_eval`). So what a
-circuit's handles hold is read of a witness, and not searched for: `System.decodes_of` makes
-`System.Decodes` of a soundness theorem stated with the handles' values.
+circuit's handles hold is read of a witness, and not searched for: `Circuit.decodes` makes
+`System.Decodes` of soundness and completeness theorems stated with the handles' values.
 -/
 
 namespace R1CS
@@ -115,22 +116,91 @@ theorem Circuit.isRead_eval (circuit : Circuit) (C : ChipSystem) (t : Term) (i :
     simp only [List.map_cons, xorList]
     exact IsRead.xor (IsRead.and _ (circuit.isRead_env C _ _)) ih
 
+/-- Witnesses that agree on the words used have the same environment. -/
+theorem Circuit.env_of_agree (circuit : Circuit) (C : ChipSystem) (W₁ W₂ : Witness C.wordLog)
+    (h : ∀ u : Fin (2 ^ C.wordLog), u.val < wordsUsed C → W₁ u = W₂ u) :
+    circuit.env C W₁ = circuit.env C W₂ := by
+  have slices := C.sliceWitness_of_agree W₁ W₂ h
+  have frames : ∀ r inv c, frameBit C W₁ r inv c = frameBit C W₂ r inv c := fun r inv c => by
+    unfold frameBit
+    by_cases hr : r < C.regions.size
+    · by_cases hi : inv < C.regions[r].invocations
+      · simp only [hr, hi, dite_true]
+        exact congrArg (columnBit · c) (congrFun (congrFun slices ⟨r, hr⟩) ⟨inv, hi⟩)
+      · simp only [hr, hi, dite_true, dite_false]
+    · simp only [hr, dite_false]
+  unfold Circuit.env
+  congr 1
+  funext f c
+  exact frames _ _ c
+
+/-- A bit of the witness a vector holds is the vector's, `offset` words on, and zero past the
+vector's end. -/
+theorem bit_fromVector {wordLog k : Nat} (offset p : Nat) (hp : p < 64 * 2 ^ wordLog)
+    (z : Witness k) :
+    Witness.bit (wordLog := wordLog) (fromVector (2 ^ wordLog) offset z) p =
+      if offset + p / 64 < 2 ^ k then z.bit (64 * offset + p) else false := by
+  have word : p / 64 < 2 ^ wordLog := by omega
+  have at' : (64 * offset + p) / 64 = offset + p / 64 := by omega
+  have lane : (64 * offset + p) % 64 = p % 64 := by omega
+  unfold Witness.bit fromVector
+  simp only [Fin.ofNat, Nat.mod_eq_of_lt word, at', lane]
+  split
+  · rename_i within
+    simp [Nat.mod_eq_of_lt within]
+  · simp
+
+/-- The places of a vector at which it holds the bits a read takes of its witness. -/
+def moved (k offset : Nat) (r : Read) : Read :=
+  ⟨r.places.filterMap fun p => if offset + p / 64 < 2 ^ k then some (64 * offset + p) else none,
+    r.flip⟩
+
+theorem moved_of {wordLog k : Nat} (offset : Nat) (z : Witness k) :
+    ∀ (places : List Nat) (flip : Bool), (∀ p ∈ places, p < 64 * 2 ^ wordLog) →
+      (moved k offset ⟨places, flip⟩).of z =
+        (Read.mk places flip).of (wordLog := wordLog) (fromVector (2 ^ wordLog) offset z)
+  | [], _, _ => rfl
+  | p :: ps, flip, bound => by
+    have ih := moved_of offset z ps (flip ^^ Witness.bit (wordLog := wordLog)
+      (fromVector (2 ^ wordLog) offset z) p) fun q hq => bound q (List.mem_cons_of_mem _ hq)
+    have hp := bit_fromVector offset p (bound p List.mem_cons_self) z
+    simp only [moved, Read.of, List.foldl_cons] at ih ⊢
+    rw [← ih, hp]
+    by_cases within : offset + p / 64 < 2 ^ k
+    · simp [within]
+    · simp [within]
+
+theorem moved_bound {k : Nat} (offset : Nat) (r : Read) :
+    ∀ p ∈ (moved k offset r).places, p < 64 * 2 ^ k := by
+  intro p hp
+  simp only [moved, List.mem_filterMap] at hp
+  obtain ⟨q, -, hq⟩ := hp
+  split at hq
+  · cases hq
+    omega
+  · cases hq
+
 /-- **A circuit whose handles hold a witness decodes.** If each bit of the semantic witness a
-witness's environment holds (`decode`), as `toBits` writes it, is a bit of a term, then the
-circuit's system `Decodes`: what satisfies it holds that semantic witness at fixed places. -/
+witness's environment holds (`decode`), as `toBits` writes it, is a bit of a term, every
+statement's semantic witness is held by a witness that satisfies the circuit's system, and
+whatever satisfies it holds one, then the system the circuit is exported as `Decodes`: the
+vector holds the semantic witness at fixed places. -/
 theorem Circuit.decodes {Stmt SemWit : Type} {publicWords : Nat} (circuit : Circuit)
+    (forProver : Bool)
     (encodePublic : Stmt → PublicInput publicWords) (bits : Nat) (toBits : SemWit → Nat → Bool)
     (Spec : Stmt → SemWit → Prop) (decode : Env → SemWit)
     (words : circuit.compiled.toSystem.publicWords = publicWords)
-    (complete : ∀ stmt w, Spec stmt w →
-      circuit.compiled.toSystem.Accepts (words ▸ encodePublic stmt))
+    (complete : ∀ stmt w, Spec stmt w → ∃ W : Witness circuit.compiled.toSystem.wordLog,
+      circuit.compiled.toSystem.Satisfies (words ▸ encodePublic stmt) W ∧
+        decode (circuit.env circuit.compiled W) = w)
     (distinct : ∀ w w' : SemWit, (∀ i < bits, toBits w i = toBits w' i) → w = w')
     (held : ∀ i < bits, ∃ (t : Term) (j : Nat), ∀ env, toBits (decode env) i = t.eval env j)
     (sound : ∀ (pub : PublicInput publicWords) (W : Witness circuit.compiled.toSystem.wordLog),
       circuit.compiled.toSystem.Satisfies (words ▸ pub) W →
         ∃ stmt, pub = encodePublic stmt ∧ Spec stmt (decode (circuit.env circuit.compiled W))) :
-    circuit.flat.Decodes encodePublic bits toBits Spec := by
-  rw [Circuit.flat_eq]
+    (circuit.exported forProver).Decodes encodePublic bits toBits Spec := by
+  rw [Circuit.exported_eq]
+  subst words
   have read : ∀ i, ∃ r : Read, i < bits → (∀ p ∈ r.places, p < 64 * 2 ^ circuit.compiled.wordLog) ∧
       ∀ W, r.of W = toBits (decode (circuit.env circuit.compiled W)) i := fun i => by
     by_cases hi : i < bits
@@ -138,9 +208,23 @@ theorem Circuit.decodes {Stmt SemWit : Type} {publicWords : Nat} (circuit : Circ
       obtain ⟨r, bound, reads⟩ := circuit.isRead_eval circuit.compiled t j
       exact ⟨r, fun _ => ⟨bound, fun W => (reads W).trans (eq _).symm⟩⟩
     · exact ⟨⟨[], false⟩, fun h => absurd h hi⟩
-  refine ⟨words, complete, distinct, fun i => (read i).choose,
-    fun i hi => ((read i).choose_spec hi).1, fun pub W sat => ?_⟩
-  obtain ⟨stmt, eq, spec⟩ := sound pub W sat
-  exact ⟨stmt, _, eq, spec, fun i hi => ((read i).choose_spec hi).2 W⟩
+  have at' : ∀ i < bits, ∀ z : Witness (exportWordLog circuit.compiled forProver),
+      (moved (exportWordLog circuit.compiled forProver) (exportOffset circuit.compiled forProver)
+        (read i).choose).of z = toBits (decode (circuit.env circuit.compiled (fromVector
+          (2 ^ circuit.compiled.wordLog) (exportOffset circuit.compiled forProver) z))) i :=
+    fun i hi z => (moved_of _ z _ _ ((read i).choose_spec hi).1).trans
+      (((read i).choose_spec hi).2 _)
+  refine ⟨exportPad circuit.compiled forProver, rfl, distinct,
+    fun i => moved (exportWordLog circuit.compiled forProver)
+      (exportOffset circuit.compiled forProver) (read i).choose,
+    fun i _ => moved_bound _ _, fun stmt w spec v hv => ?_, fun v z unit sat => ?_⟩
+  · obtain ⟨W, hW, dec⟩ := complete stmt w spec
+    obtain ⟨z, hz, agree⟩ := exportedSystem_lifts circuit.compiled forProver hv W hW
+    refine ⟨z, hz, fun i hi => ?_⟩
+    exact (at' i hi z).trans (by rw [circuit.env_of_agree circuit.compiled _ W agree, dec])
+  · have hv : Prefixed (exportPad circuit.compiled forProver) v
+        (fun j => v ⟨1 + j.val, by omega⟩) := ⟨unit, fun _ => rfl⟩
+    obtain ⟨stmt, eq, spec⟩ := sound _ _ (exportedSystem_holds circuit.compiled forProver hv z sat)
+    exact ⟨stmt, _, eq ▸ hv, spec, fun i hi => at' i hi z⟩
 
 end Arithmetization

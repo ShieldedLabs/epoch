@@ -141,17 +141,15 @@ def System.Satisfies (S : System) (pub : PublicInput S.publicWords) (W : Witness
 
 /-! ## 2. What a System Accepts, and What Its Witnesses Hold
 
-A proof system for `S` shows, of a public input, that the prover has a witness that satisfies
-`S` on it. So what a circuit proves is fixed by which public inputs its system can be satisfied
-on, and what a satisfying witness holds, whatever the system's gates are: `System.Decodes` says
-both, and nothing else of the system need be read. A relation with a hash in it has a witness
-for nearly every statement, so that one exists says little: what matters is that the prover's
-witness holds one, at places fixed before the statement is.
+A prover commits to one vector of words, and shows that it satisfies `S`. The vector begins with
+a word whose bit 0 is set, the unit, then the public words, then some words that nothing reads,
+and a verifier gives those words itself: they are the public input of `S`, and the rest of the
+vector is its witness. So what a circuit proves is fixed by which statements its system can be
+satisfied on, and what a satisfying witness holds, whatever the system's gates are:
+`System.Decodes` says both, and nothing else of the system need be read. A relation with a hash
+in it has a witness for nearly every statement, so that one exists says little: what matters is
+that the prover's witness holds one, at places fixed before the statement is.
 -/
-
-/-- `S` accepts `pub`: some witness satisfies it on `pub`. -/
-def System.Accepts (S : System) (pub : PublicInput S.publicWords) : Prop :=
-  ∃ W : Witness S.wordLog, S.Satisfies pub W
 
 /-- Bit `p` of a witness: bit `p % 64` of word `p / 64`. -/
 def Witness.bit {wordLog : Nat} (W : Witness wordLog) (p : Nat) : Bool :=
@@ -168,52 +166,35 @@ structure Read where
 def Read.of {wordLog : Nat} (r : Read) (W : Witness wordLog) : Bool :=
   r.places.foldl (fun b p => b ^^ W.bit p) r.flip
 
-/-- **`S` is a circuit for `Spec`, whose witnesses hold a witness of `Spec`.** It has
-`publicWords` public words. Every statement with a semantic witness meeting `Spec` is accepted.
-A semantic witness is `bits` bits, as `toBits` writes it, and no two are written the same. And
-there are fixed places, the same for every statement and witness, such that whatever satisfies
-`S` on a public input, the public input encodes a statement, and the bits at those places are a
-semantic witness of it meeting `Spec`, as `toBits` writes it. -/
+/-- `v` is words a verifier may give for `pub`: a first word whose bit 0 is set, the unit, then
+the words of `pub`, then `pad` words of any value. -/
+def Prefixed {publicWords : Nat} (pad : Nat) (v : PublicInput (1 + publicWords + pad))
+    (pub : PublicInput publicWords) : Prop :=
+  (v ⟨0, by omega⟩).getLsbD 0 = true ∧ ∀ j : Fin publicWords, v ⟨1 + j.val, by omega⟩ = pub j
+
+/-- **`S` is a circuit for `Spec`, whose witnesses hold a witness of `Spec`.** Its public words
+are the unit, `publicWords` words and some more. A semantic witness is `bits` bits, as `toBits`
+writes it, and no two are written the same. There are fixed places, the same for every
+statement and witness, such that:
+
+* for every statement and semantic witness of it meeting `Spec`, on any words a verifier may
+  give for the statement, some witness satisfies `S` and holds that semantic witness at the
+  places;
+* whatever satisfies `S` on words whose unit is set, the words are a verifier's for a statement,
+  and the bits at the places are a semantic witness of it meeting `Spec`. -/
 def System.Decodes {Stmt SemWit : Type} {publicWords : Nat} (S : System)
     (encodePublic : Stmt → PublicInput publicWords) (bits : Nat) (toBits : SemWit → Nat → Bool)
     (Spec : Stmt → SemWit → Prop) : Prop :=
-  ∃ h : S.publicWords = publicWords,
-    (∀ (stmt : Stmt) (w : SemWit), Spec stmt w → S.Accepts (h ▸ encodePublic stmt)) ∧
-    (∀ w w' : SemWit, (∀ i < bits, toBits w i = toBits w' i) → w = w') ∧
-    ∃ reads : Nat → Read, (∀ i < bits, ∀ p ∈ (reads i).places, p < 64 * 2 ^ S.wordLog) ∧
-      ∀ (pub : PublicInput publicWords) (W : Witness S.wordLog), S.Satisfies (h ▸ pub) W →
-        ∃ (stmt : Stmt) (w : SemWit), pub = encodePublic stmt ∧ Spec stmt w ∧
-          ∀ i < bits, (reads i).of W = toBits w i
-
-/-! ## 3. A System as One Vector
-
-A prover that commits to one vector of words holds the public input in it: the vector begins
-with a word whose value is one, the unit, then the public words, then words of zero, and a
-verifier gives those words itself. `System.DecodesAsPrefix` is `System.Decodes` of a system read
-that way.
--/
-
-/-- The words a verifier gives for `pub`: the unit, the public words, then `pad` words of
-zero. -/
-def prefixOf {publicWords : Nat} (pad : Nat) (pub : PublicInput publicWords) :
-    PublicInput (1 + publicWords + pad) :=
-  fun i => if i.val = 0 then 1#64
-    else if h : i.val - 1 < publicWords then pub ⟨i.val - 1, h⟩ else 0#64
-
-/-- **`S` is a circuit for `Spec`, over one vector, whose witnesses hold a witness of `Spec`:**
-`System.Decodes`, with the public words between the unit and some words of zero, as a verifier
-gives them. -/
-def System.DecodesAsPrefix {Stmt SemWit : Type} {publicWords : Nat} (S : System)
-    (encodePublic : Stmt → PublicInput publicWords) (bits : Nat) (toBits : SemWit → Nat → Bool)
-    (Spec : Stmt → SemWit → Prop) : Prop :=
   ∃ (pad : Nat) (h : S.publicWords = 1 + publicWords + pad),
-    (∀ (stmt : Stmt) (w : SemWit), Spec stmt w →
-      S.Accepts (h ▸ prefixOf pad (encodePublic stmt))) ∧
     (∀ w w' : SemWit, (∀ i < bits, toBits w i = toBits w' i) → w = w') ∧
     ∃ reads : Nat → Read, (∀ i < bits, ∀ p ∈ (reads i).places, p < 64 * 2 ^ S.wordLog) ∧
-      ∀ (pub : PublicInput publicWords) (W : Witness S.wordLog),
-        S.Satisfies (h ▸ prefixOf pad pub) W →
-          ∃ (stmt : Stmt) (w : SemWit), pub = encodePublic stmt ∧ Spec stmt w ∧
+      (∀ (stmt : Stmt) (w : SemWit), Spec stmt w →
+        ∀ v : PublicInput (1 + publicWords + pad), Prefixed pad v (encodePublic stmt) →
+          ∃ W : Witness S.wordLog, S.Satisfies (h ▸ v) W ∧
+            ∀ i < bits, (reads i).of W = toBits w i) ∧
+      ∀ (v : PublicInput (1 + publicWords + pad)) (W : Witness S.wordLog),
+        (v ⟨0, by omega⟩).getLsbD 0 = true → S.Satisfies (h ▸ v) W →
+          ∃ (stmt : Stmt) (w : SemWit), Prefixed pad v (encodePublic stmt) ∧ Spec stmt w ∧
             ∀ i < bits, (reads i).of W = toBits w i
 
 end R1CS

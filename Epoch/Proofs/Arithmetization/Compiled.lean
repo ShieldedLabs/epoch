@@ -6,7 +6,7 @@ import Epoch.Arithmetization.Exported
 
 Every circuit compiles: the placement of its regions is valid (`Circuit.valid`). So the proofs
 are about `Circuit.compiled`, with no hypothesis that `compile` returned a system, and the
-system the statements name (`Circuit.flat`) is its lowering.
+system the statements name (`Circuit.exported`) is its lowering, over one vector.
 -/
 
 namespace Arithmetization
@@ -19,11 +19,6 @@ def Circuit.compiled (circuit : Circuit) : ChipSystem := circuit.system circuit.
 /-- `compile` returns the circuit's chip system. -/
 theorem Circuit.compile_eq_compiled (circuit : Circuit) :
     circuit.compile = some circuit.compiled := circuit.compile_eq_some
-
-/-- The system the statements name is the compiled chip system's. -/
-theorem Circuit.flat_eq (circuit : Circuit) : circuit.flat = circuit.compiled.toSystem := by
-  unfold Circuit.flat
-  rw [circuit.compile_eq_compiled]
 
 /-- The system a circuit is exported as is the compiled chip system's. -/
 theorem Circuit.exported_eq (circuit : Circuit) (forProver : Bool) :

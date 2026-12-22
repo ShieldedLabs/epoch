@@ -6,8 +6,8 @@ import Epoch.Spec.VK
 
 `VK.check circuit forProver bytes` reads the system the bytes are (`VK.readSystem`) and compares
 it with the one the circuit is exported as (`Circuit.exported`), operand by operand. The theorem
-`VK.check_prefixes` says what follows when it accepts: the bytes are a system that accepts the
-circuit's public inputs, and no others.
+`VK.check_decodes` says what follows when it accepts: the bytes are a system that the vectors
+satisfying the exported one satisfy, and no others.
 
 The comparison is of two flat systems, and knows nothing of chips, regions or the format, so a
 new gadget, chip or layout needs no new proof here, and a new format only a new reader. It is
