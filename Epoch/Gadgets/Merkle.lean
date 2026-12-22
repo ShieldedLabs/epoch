@@ -40,9 +40,11 @@ def node (inputs : NodeInputs) : CircuitM (Vector (Value 32) 8) := do
 and nothing else, each node's result going to the next call. The reference prover has this
 layout as an experiment (`blake3Merkle`); it keeps the swap in the caller, in a circuit where
 the paths are too small a part to tell the two apart. In a circuit that is mostly Merkle paths
-this one measured much the faster; in a circuit shaped like the transaction it measured the
-slower for one worker, and which the transaction uses is not decided (`Bench/Circuits.lean`
-has both, to measure). -/
+this one measured much the faster. In a circuit shaped like the transaction (421 compressions,
+16 paths of depth 32, 16 actions) the reference prover takes the same time, within 3%, with the
+swap here, in a chip of its own, or in one chip with every compression, at one worker and at
+six; this layout has a third fewer copy checks than a chip for the swap. `Bench/Circuits.lean`
+has the three, to measure (`lake exe export-bench mix`). -/
 def nodeChip : Template NodeInputs (Vector (Value 32) 8) := Template.of "merkle node" node
 
 /-- The key of domain `name`, as constant words. -/
