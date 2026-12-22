@@ -11,8 +11,8 @@ program (`compress`), which any program can run inline, and a chip of that progr
 The inputs are the chaining value (8 words), the block (16 words), the counter (64 bits), the
 block length and the flags. The chip is laid out as the reference prover's (`epoch-joinsplit`,
 `lean/Circuit/Blake3.lean`), word for word: 14 words of inputs, three words for each pair of
-half `G`s, and the result in four words of its own. A native witness writer for the
-reference's chip writes this chip's witness. A caller that hashes two values in an order a bit chooses swaps them first
+half `G`s, and the result in four words of its own. `tools/reference-witness` has a native witness writer for this layout, to show
+that one can be written. A caller that hashes two values in an order a bit chooses swaps them first
 (`Gadgets.swap`).
 -/
 
@@ -131,9 +131,8 @@ def compressWords (inputs : Wires.Meaning Inputs) : Vector (BitVec 32) 8 :=
   let (cv, block, counter, blockLength, flags) := inputs
   _root_.Blake3.chainingValue cv block counter blockLength flags
 
-/-- The compression chip. Its name is the reference prover's for the chip of this layout,
-which its native witness writer and evaluator go by; the name has no effect on what the chip
-means. -/
+/-- The compression chip. Its name is the reference prover's for the chip of this layout; the
+name has no effect on what the chip means. -/
 def compression : Template Inputs (Vector (Value 32) 8) := Template.of "blake3Compress" compress
 
 end Gadgets.Blake3

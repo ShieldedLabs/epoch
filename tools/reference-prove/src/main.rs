@@ -14,9 +14,11 @@
 //! with a bit flipped and for bytes of the proof flipped, and `OTHER.iwk`, another circuit that
 //! their prover takes under its own digest, is refused under `PACKED`.
 //!
-//! The reference prover is pinned to one circuit. `setup.sh` adds a constructor that takes the
-//! digest to pin (`any-circuit.patch`), and nothing is claimed here of that prover's security on a circuit
-//! it was not made for: this demonstrates that what is exported is a circuit their prover
+//! The reference prover is pinned to one circuit. `setup.sh` applies `any-circuit.patch`, which
+//! adds a constructor that takes the digest to pin and removes their verifier's check that a
+//! proof's length is their circuit's modulo 32 (a proof's length depends on the circuit's
+//! number of packets, so ours are refused by it). So this is not their verifier as published,
+//! and nothing is claimed here of that prover's security on a circuit it was not made for: this demonstrates that what is exported is a circuit their prover
 //! runs. Their outer argument commits a domain of `2 ^ 21` words and takes a public prefix
 //! of whole pairs of words, so export with `EPOCH_EXPORT_FOR_PROVER=1`; and their loader packs
 //! copies only for a circuit of at least 4,096 checks. The times printed are of this machine; nothing is asserted of
@@ -83,8 +85,14 @@ fn main() -> Result<(), String> {
         proof.len()
     );
 
-    // The unit is not a public word of the circuit's: the public words follow it.
+    // The unit is not a public word of the circuit's: the public words follow it. Their verifier
+    // refuses a unit that is not set.
     let mut wrong = public.clone();
+    wrong[0] ^= 1;
+    if key.verify(&wrong, &proof).is_ok() {
+        return Err("the proof verifies with the unit not set".into());
+    }
+    wrong[0] = public[0];
     for word in 1..public_words {
         wrong[word] ^= 1 << (word % 64);
         if key.verify(&wrong, &proof).is_ok() {
@@ -104,7 +112,7 @@ fn main() -> Result<(), String> {
     }
     println!("  refused under its digest: {other}.iwk");
     println!(
-        "  rejected: each of {} public words with a bit flipped, and {flipped} bytes of the \
+        "  rejected: the unit not set, each of {} public words with a bit flipped, and {flipped} bytes of the \
          proof flipped",
         public_words - 1
     );

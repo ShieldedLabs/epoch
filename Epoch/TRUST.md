@@ -9,7 +9,7 @@ Lean, which are checked by compiled code, and which do not exist yet.
 | Link | Checked by | State |
 |---|---|---|
 | 1. The specification says what is wanted | review, and test vectors | written |
-| 2. A circuit's system accepts exactly the public inputs of the statements that have a witness in the relation (`decides`) | Lean's kernel | proved for the Merkle path and the value balance |
+| 2. A circuit's system accepts exactly the public inputs of the statements that have a witness in the relation (`decides`) | Lean's kernel | proved for the Merkle path, the value balance and the chains |
 | 3. The system as the prover is given it, over one vector with the unit and the public words as its prefix, accepts those words exactly when the circuit's system accepts the public input (`Circuit.exported_prefixes`) | Lean's kernel, once for every circuit | proved |
 | 4. The bytes written, as `VK.readSystem` reads them, are a system that accepts what the circuit's accepts, if `VK.check` is true of them (`VK.check_prefixes`) | Lean's kernel, once for every circuit and file; Lean's compiler running the check on each file | proved; the check is run compiled |
 | 5. The prover and verifier read the bytes, once packed into the one file they take, as that system, and the verifier's evaluation of it is the system's | their implementation | outside this repository; that they load the same constraints is tested, their evaluation is not but by step 4's runs |
@@ -34,7 +34,8 @@ only the kernel need read, are in `Epoch/Proofs`.
    lemmas (`Epoch/Proofs/Spec`).
 2. **Circuit to specification (proved).** A circuit is a program in Lean (`CircuitM`,
    `Epoch/Arithmetization/Log.lean`), and the `ChipSystem` `C` it compiles to
-   (`Circuit.compile`, `Epoch/Arithmetization/Compile.lean`), as defined in `Epoch/Spec/R1CS.lean`.
+   (`Circuit.compile`, `Epoch/Arithmetization/Compile.lean`), as defined in `Epoch/R1CS/Chips.lean`; the system it stands for is a `System` of
+   `Epoch/Spec/R1CS.lean`.
    The proof has three layers, each proved once and reused:
    - **The compiler** (`Epoch/Proofs/Arithmetization`). A program writes one log: each vector
      it commits, each multiplication row, each value it asserts is zero, and each call of a
@@ -107,8 +108,9 @@ only the kernel need read, are in `Epoch/Proofs`.
    a system that accepts exactly what the circuit's does. What the bytes mean is `VK.readSystem`
    (`Epoch/Spec/VK.lean`), which is audited and passes over no byte. No theorem is about the
    prover's file: a wrong one can stop a proof from being made, and not make a false one verify.
-   CI runs the check on the key of each circuit with a theorem, and on each with every field
-   changed, which it must refuse. A digest of each key CI exports is committed
+   CI runs the check on the key of each circuit with a theorem, and on each with a field
+   changed by one, for the first, middle and last field of each kind, which it must refuse
+   unless the change leaves the system the same. A digest of each key CI exports is committed
    (`tools/exports.sha256`), so that one who holds a key can check it is the one a commit
    writes. In CI, that
    prover's own witness generator computes the Lean witness from each
@@ -162,6 +164,20 @@ only the kernel need read, are in `Epoch/Proofs`.
       digest of the packed file, which holds the prover's data too: `tools/reference-prove`
       patches it to take that digest, which is committed (`merkle.packed.key`).
 
+   The patch (`tools/reference-prove/any-circuit.patch`) changes their verifier in two ways,
+   so what CI runs is not their verifier as published. It adds a constructor that takes the
+   digest to pin. And it removes one check on a proof's length, that it is that of their
+   circuit's proofs modulo 32: a proof holds a round for each level of a circuit's packets, so
+   its length is another for another circuit, and with the check our proofs are refused as
+   having an invalid length. The bounds on the length stay. A verifier for more than one
+   circuit needs that check stated of the circuit, which is theirs to do.
+
+   Their verifier takes the whole prefix from its caller. It refuses a unit that is not set
+   (`tools/reference-prove` tests that), and reads the padding as it is given: no constraint
+   reads a padding word, so a proof can be made and verified with one that is not zero, and
+   says of the public words what it says with zero. `Circuit.exported_prefixes` is about
+   the prefix with the unit one and the padding zero.
+
    With all three: a proof accepted under key `H` means some witness satisfies the system that
    hashes to `H`, and steps 2 and 3 say that system accepts only what the specification allows.
 
@@ -184,6 +200,10 @@ only the kernel need read, are in `Epoch/Proofs`.
 - `Surface.lean` and `Statements.pinned`, for the statements meaning what the audited files
   say and no more (`PRINCIPLES.md`, S6).
 - The packer, `Epoch/Check/Pack.lean`, for step 5, while there is one.
+- The verifier's caller, to give the prefix `Circuit.exported_prefixes` is about: the unit, the
+  public words, and padding of zero.
+- The driver of `check-vk` (`Epoch/Check/VKFile.lean`), for which circuit a name on its
+  command line means: `VK.check_prefixes` is about the circuit `VK.check` is given.
 - The prover and verifier, for steps 5 and 6. That includes the verifier's moving of the
   regions, which is right only if it gives each word used a place of its own and changes every
   reference to match.
@@ -195,7 +215,7 @@ only the kernel need read, are in `Epoch/Proofs`.
 - **One witness generator.** Completeness is proved of witness generation as a function
   (`Entry.fillAll`, `Circuit.generate`). The exporter's generator (`Epoch/Check/Witness.lean`)
   is a second, faster implementation of the same walk, not proved equal to it: CI compares the
-  two on the check circuits, and the independent reader of step 3 checks its witness.
+  two on the check circuits, and the independent reader of step 4 checks its witness.
 - **Call equals inline, as a theorem about systems.** The log's meaning makes a call mean its
   chip's log inline, and the compiler can compile either; that the two systems accept the
   same public inputs is not stated.
@@ -239,7 +259,8 @@ only the kernel need read, are in `Epoch/Proofs`.
   from the primitives and `do` needs no proof.
 - **Nothing evaluates a program.** A circuit's handles are `@[irreducible]`, with an `_eq`
   lemma proved in its defining module. Proofs never use `rfl`, `show` or `decide` against a
-  circuit or a chip.
+  circuit's rows or a chip. The one thing read off a circuit by `rfl` is its number of public
+  words, where `decides` begins.
 - **A specification's hypotheses are about how a call is built, never about witness values.**
   Each hypothesis is an obligation every caller meets when it builds the call: a length, a
   width, how a message is laid out. The prover chooses the witness, so a hypothesis on a value

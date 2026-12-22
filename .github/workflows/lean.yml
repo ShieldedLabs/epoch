@@ -88,17 +88,21 @@ jobs:
           lake exe export-circuit merkle "$RUNNER_TEMP/merkle" 5
           lake exe export-circuit chains "$RUNNER_TEMP/chains"
           lake exe export-circuit balance "$RUNNER_TEMP/balance" 16
+          # No theorem is about this one. It is here for what the three above do not have:
+          # chips that call chips, and values a caller takes from its calls.
+          lake exe export-bench nested "$RUNNER_TEMP/nested" 2
           # Their loader reads one file. To be deleted with `Epoch/Check/Pack.lean`.
-          for circuit in merkle/merkle balance/balance chains/chains; do
+          for circuit in merkle/merkle balance/balance chains/chains nested/nested; do
             lake exe pack-iwk1 "$RUNNER_TEMP/$circuit"
           done
           cd tools/reference-witness
           cargo build --release --locked
-          for circuit in merkle/merkle balance/balance; do
-            target/release/reference-witness --native "$RUNNER_TEMP/$circuit"
+          # The native writers are of the hash chips; the native walk does not run the switch
+          # chip's steps.
+          target/release/reference-witness --native "$RUNNER_TEMP/merkle/merkle"
+          for circuit in balance/balance chains/chains nested/nested; do
+            target/release/reference-witness "$RUNNER_TEMP/$circuit"
           done
-          # The native walk does not run the switch chip's steps.
-          target/release/reference-witness "$RUNNER_TEMP/chains/chains"
 
       # Compiled code: each exported file of a circuit with a theorem, read back from disk, is
       # that circuit's verifying key. `VK.check_prefixes` says what follows when `VK.check` is
@@ -128,13 +132,15 @@ jobs:
           cargo build --release --locked
           target/release/reference-prove "$RUNNER_TEMP/prove/merkle" "$(cat merkle.key)" \
             "$(cat merkle.packed.key)" "$RUNNER_TEMP/other/merkle" 2
+          # The export made for the prover, with its padding, against their witness generator.
+          ../reference-witness/target/release/reference-witness --padded "$RUNNER_TEMP/prove/merkle"
 
       # The constraints that prover's loader holds for each packed file, in the form its verifier
       # evaluates, are those Lean reads from the verifying key. Only the last is large enough to have the packed
       # copies its verifier uses.
       - name: Check that the reference reads the constraints Lean reads
         run: |
-          for circuit in merkle/merkle balance/balance chains/chains prove/merkle; do
+          for circuit in merkle/merkle balance/balance chains/chains nested/nested prove/merkle; do
             stem="$RUNNER_TEMP/$circuit"
             lake exe check-vk list "$stem.vk" "$stem.list"
             tools/reference-witness/target/release/reference-constraints "$stem.iwk" "$stem.list"

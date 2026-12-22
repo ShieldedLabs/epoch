@@ -1,7 +1,7 @@
 //! Runs the witness generator of ShieldedLabs/epoch-joinsplit on a circuit exported by
 //! `lake exe export-circuit`, and checks the export against it.
 //!
-//! `reference-witness [--native] DIR/NAME [REPS]` reads `DIR/NAME.iwk` (the circuit, with each
+//! `reference-witness [--native] [--padded] DIR/NAME [REPS]` reads `DIR/NAME.iwk` (the circuit, with each
 //! chip's witness program), `DIR/NAME.wit` (the Lean witness, public words first) and
 //! `DIR/NAME.priv` (the private inputs, as the bytes the generator takes). It fails unless:
 //!
@@ -9,9 +9,11 @@
 //!   the reference's own check;
 //! - that check rejects the witness with a public bit flipped, with a set bit of a frame
 //!   flipped, and with one frame replaced by another honest frame of the same chip. An export
-//!   that lost constraints or copies accepts one of these;
+//!   that lost constraints or copies accepts one of these. With `--padded`, the export is one
+//!   made for the prover, whose last public word is padding: no constraint reads it, a
+//!   verifier's caller gives it as zero, and it is not flipped;
 //! - with `--native`, the witness filled by the native writers of `native.rs`, through the
-//!   walk of `walk.rs`, is the same again.
+//!   walk of `walk.rs`, is the same again, and at least one frame was a native writer's.
 //!
 //! A development tool: the times printed are medians of `REPS` runs on this machine, and
 //! nothing is asserted of them.
@@ -32,14 +34,18 @@ fn median(mut times: Vec<f64>) -> f64 {
 
 /// The mutations of an honest witness that a sound export rejects, each as a description and
 /// the words it changes. Evenly spaced samples, at most `MUTATIONS` of each kind.
-fn mutations(circuit: &CircuitLayout, honest: &[u64]) -> Vec<(String, Vec<(usize, u64)>)> {
+fn mutations(
+    circuit: &CircuitLayout,
+    honest: &[u64],
+    padding: usize,
+) -> Vec<(String, Vec<(usize, u64)>)> {
     let mut all = Vec::new();
     let spaced = |count: usize| {
         let step = count.div_ceil(MUTATIONS).max(1);
         (0..count).step_by(step)
     };
     // The unit is not the circuit's to constrain: the public words follow it.
-    for bit in spaced(64 * (circuit.public_words - 1)) {
+    for bit in spaced(64 * (circuit.public_words - 1 - padding)) {
         let word = 1 + bit / 64;
         all.push((
             format!("bit {} of public word {}", bit % 64, word - 1),
@@ -76,9 +82,10 @@ fn mutations(circuit: &CircuitLayout, honest: &[u64]) -> Vec<(String, Vec<(usize
 fn main() -> Result<(), String> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     let native = args.iter().any(|a| a == "--native");
-    args.retain(|a| a != "--native");
+    let padding = usize::from(args.iter().any(|a| a == "--padded"));
+    args.retain(|a| a != "--native" && a != "--padded");
     let Some(stem) = args.first() else {
-        return Err("usage: reference-witness [--native] DIR/NAME [REPS]".into());
+        return Err("usage: reference-witness [--native] [--padded] DIR/NAME [REPS]".into());
     };
     let reps: usize = match args.get(1) {
         Some(n) => n.parse().map_err(|_| "REPS is not a number")?,
@@ -128,7 +135,10 @@ fn main() -> Result<(), String> {
         median(times)
     );
 
-    let mutations = mutations(circuit, &lean);
+    if padding > 0 && lean[circuit.public_words - 1] != 0 {
+        return Err("the last public word is not zero: it is not padding".into());
+    }
+    let mutations = mutations(circuit, &lean, padding);
     for (what, changes) in &mutations {
         for &(word, value) in changes {
             words[word] = value;
@@ -163,6 +173,9 @@ fn main() -> Result<(), String> {
             times.push(start.elapsed().as_secs_f64() * 1e3);
         }
         differs(&words, "the native writers compute")?;
+        if frames == 0 {
+            return Err("no chip of the circuit has a native writer".into());
+        }
         println!(
             "  native writers: {frames} of {} frames; the witness is the Lean witness; \
              fill {:.4} ms",

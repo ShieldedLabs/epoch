@@ -41,10 +41,13 @@ and nothing else, each node's result going to the next call. The reference prove
 layout as an experiment (`blake3Merkle`); it keeps the swap in the caller, in a circuit where
 the paths are too small a part to tell the two apart. In a circuit that is mostly Merkle paths
 this one measured much the faster. In a circuit shaped like the transaction (421 compressions,
-16 paths of depth 32, 16 actions) the reference prover takes the same time, within 3%, with the
-swap here, in a chip of its own, or in one chip with every compression, at one worker and at
-six; this layout has a third fewer copy checks than a chip for the swap. `Bench/Circuits.lean`
-has the three, to measure (`lake exe export-bench mix`). -/
+16 paths of depth 32, 16 actions) no difference in the reference prover's time was measured
+between the swap here, in a chip of its own, or in one chip with every compression: its time
+there is that of its fixed domain, and the differences were smaller than the noise. What does
+differ: this layout has a third fewer copy checks than a chip for the swap (10,210 against
+15,330), and a verifying key about 60% larger (1.65 MB against 1.06 MB), because it has a
+second chip with a compression's rows. So which layout the transaction should use is open, and
+`Bench/Circuits.lean` has the three, to measure (`lake exe export-bench mix`). -/
 def nodeChip : Template NodeInputs (Vector (Value 32) 8) := Template.of "merkle node" node
 
 /-- The key of domain `name`, as constant words. -/

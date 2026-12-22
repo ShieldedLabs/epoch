@@ -1,51 +1,86 @@
 #!/usr/bin/env bash
-# Checks that `Surface.lean` refuses statements it should refuse: each case below adds one bad
-# statement to `Statements.lean`, and the check must fail with the message expected. A check
-# that has never been seen to fail is not known to check anything. Run from the repository's
-# root, with `Statements.lean` unchanged; it is restored after each case.
+# Checks that `Surface.lean` refuses what it should refuse: each case below changes the
+# statements, or a file they are stated with, and the check must fail with the message expected.
+# A check that has never been seen to fail is not known to check anything. Run from the
+# repository's root, with the files it edits unchanged; each is restored after its case.
 set -u
 
 fail=0
-try() {
-  local name="$1" expected="$2" statement="$3"
-  cp Statements.lean Statements.lean.orig
-  printf '\n%s\n' "$statement" >> Statements.lean
+edited=()
+
+# append FILE TEXT, prepend FILE TEXT: change a file, keeping the original to restore.
+keep() { [ -e "$1.orig" ] || { cp "$1" "$1.orig"; edited+=("$1"); }; }
+append() { keep "$1"; printf '\n%s\n' "$2" >> "$1"; }
+prepend() { keep "$1"; printf '%s\n' "$2" | cat - "$1.orig" > "$1"; }
+restore() { for f in ${edited[@]+"${edited[@]}"}; do mv "$f.orig" "$f"; done; edited=(); }
+
+# refused NAME MESSAGE: after the edits of a case, the check must fail with MESSAGE.
+refused() {
   local out
   if out=$(lake build Statements 2>&1 >/dev/null && lake env lean Surface.lean 2>&1); then
-    echo "NOT REFUSED: $name"; fail=1
-  elif ! grep -qF "$expected" <<<"$out"; then
-    echo "REFUSED FOR ANOTHER REASON: $name"; echo "$out" | tail -5; fail=1
+    echo "NOT REFUSED: $1"; fail=1
+  elif ! grep -qF "$2" <<<"$out"; then
+    echo "REFUSED FOR ANOTHER REASON: $1"; echo "$out" | tail -5; fail=1
   else
-    echo "refused: $name"
+    echo "refused: $1"
   fi
-  mv Statements.lean.orig Statements.lean
+  restore
 }
 
 unread="which is neither audited nor named"
+check="a statement reads VK.check, in Epoch.Check.VK, $unread"
+args="(c : Arithmetization.Circuit) (b : ByteArray)"
 
-try "a statement that is not listed for the comparator" \
-  "stated in Statements.lean but not listed in comparator.json: unlisted" \
-  "theorem unlisted : True := sorry"
+append Statements.lean "theorem unlisted : True := sorry"
+refused "a statement that is not listed for the comparator" \
+  "stated in Statements.lean but not listed in comparator.json: unlisted"
 
-try "a statement that reads a definition outside the audited files" \
-  "a statement reads Arithmetization.ceilLog2, in Epoch.Arithmetization.Compile, $unread" \
-  "theorem readsCompiler : Arithmetization.ceilLog2 1 = 0 := sorry"
+append Statements.pinned "unlisted : True"
+refused "a record of the statements that is not what they are" \
+  "the statements, as elaborated, are not those Statements.pinned records"
 
-try "a program assumed to accept, in a conclusion" \
-  "a statement reads VK.check, in Epoch.Check.VK, $unread" \
-  "theorem concludes (c : Arithmetization.Circuit) (b : ByteArray) : VK.check c true b = true := sorry"
+append Statements.lean "theorem readsCompiler : Arithmetization.ceilLog2 1 = 0 := sorry"
+refused "a statement that reads a definition outside the audited files" \
+  "a statement reads Arithmetization.ceilLog2, in Epoch.Arithmetization.Compile, $unread"
 
-try "a program assumed to refuse" \
-  "a statement reads VK.check, in Epoch.Check.VK, $unread" \
-  "theorem refuses (c : Arithmetization.Circuit) (b : ByteArray) (h : VK.check c true b = false) : VK.readSystem b = none := sorry"
+prepend Statements.lean "import Bench.Circuits"
+append Statements.lean "theorem readsBench : Bench.expected 0 = Bench.expected 0 := sorry"
+refused "a statement that reads a definition of another library of this repository" \
+  "a statement reads Bench.expected, in Bench.Circuits, $unread"
 
-try "a program assumed to accept, under a negation" \
-  "a statement reads VK.check, in Epoch.Check.VK, $unread" \
-  "theorem negated (c : Arithmetization.Circuit) (b : ByteArray) (h : ¬ VK.check c true b = true) : VK.readSystem b = none := sorry"
+prepend Epoch/Spec/ValueBalance.lean "import Main.Pack"
+refused "an audited file that imports a file of another library of this repository" \
+  "the audited module Epoch.Spec.ValueBalance imports Main.Pack, which is not audited"
 
-try "a program assumed to accept, on the left of a hypothesis" \
-  "a statement reads VK.check, in Epoch.Check.VK, $unread" \
-  "theorem nested (c : Arithmetization.Circuit) (b : ByteArray) (h : VK.check c true b = true → False) : VK.readSystem b = none := sorry"
+append Statements.lean "theorem hypothesis (n : Nat)
+    (h : Examples.MerklePath.circuit n = Examples.MerklePath.circuit 0) : True := sorry"
+refused "a named circuit in a hypothesis" \
+  "a statement reads Examples.MerklePath.circuit outside a system it says something of"
+
+append Statements.lean \
+  "theorem besideSystem : (Examples.MerklePath.circuit 1).flat.gateLog = 0 := sorry"
+refused "a named system that the statement reads, and does not say what it accepts" \
+  "a statement reads Arithmetization.Circuit.flat outside a system it says something of"
+
+append Statements.lean "theorem concludes $args : VK.check c true b = true := sorry"
+refused "the program assumed to accept, in a conclusion" "$check"
+
+append Statements.lean \
+  "theorem refuses $args (h : VK.check c true b = false) : VK.readSystem b = none := sorry"
+refused "the program assumed to accept, assumed to refuse" "$check"
+
+append Statements.lean \
+  "theorem negated $args (h : ¬ VK.check c true b = true) : VK.readSystem b = none := sorry"
+refused "the program assumed to accept, under a negation" "$check"
+
+append Statements.lean \
+  "theorem nested $args (h : VK.check c true b = true → False) : VK.readSystem b = none := sorry"
+refused "the program assumed to accept, on the left of a hypothesis" "$check"
+
+append Statements.lean \
+  "theorem another (n : Nat) (h : VK.sameForm [n] [] = true) : VK.readSystem .empty = none := sorry"
+refused "another program assumed to accept" \
+  "a statement reads VK.sameForm, in Epoch.Check.VK, $unread"
 
 lake build Statements >/dev/null 2>&1
 exit $fail

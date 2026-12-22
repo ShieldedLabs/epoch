@@ -14,8 +14,10 @@ repository defines can change how this file is read. It fails unless:
   audited (`Statements.lean` and `Epoch/Spec`), outside this repository, or
   *named*: a circuit, or a system of one. A named definition's value is not read, because a
   statement says which public inputs the system accepts, whatever the system is
-  (`Epoch/PRINCIPLES.md`, S6). A program a statement *assumes* accepted is not read either: a
-  function `c` to `Bool` that is only in hypotheses `c … = true` of the statement itself.
+  (`Epoch/PRINCIPLES.md`, S6), and a named definition may be nowhere else in a statement: not
+  in a hypothesis, and not beside the system in a conclusion. A program a statement *assumes*
+  accepted is not read either: `VK.check`, and only in hypotheses `VK.check … = true` of the
+  statement itself. Every module that is not Lean's own counts, whichever library it is in.
   Whatever it computes, the theorem says what follows when it is `true`, so a wrong one makes
   the theorem say less of what it accepts, or fail to be proved. That it is ever `true` is
   not a theorem's to say: CI runs it;
@@ -37,6 +39,11 @@ open Lean
 def audited (m : Name) : Bool :=
   m == `Statements || (`Epoch.Spec).isPrefixOf m
 
+/-- Whether `m` is a module of another package: Lean's own. Every other module is this
+repository's, whichever of its libraries it is in. -/
+def outside (m : Name) : Bool :=
+  m.getRoot == `Init || m.getRoot == `Std || m.getRoot == `Lean
+
 /-- Whether a constant of type `type` is named: a circuit or a system, or a function to one. -/
 def named : Expr → Bool
   | .forallE _ _ body _ => named body
@@ -51,18 +58,32 @@ def acceptance (type : Expr) : Option (Name × Array Expr) :=
     program.getAppFn.constName?.map (·, program.getAppArgs)
   | _ => none
 
-/-- What the statement `type` reads, and the programs it assumes to accept: those for which
-`program` holds, of its own hypotheses. Such a program anywhere else, under a definition, in
-another hypothesis or in the conclusion, is read as anything is. -/
-def readsOf (program : Name → Bool) : Expr → Array Name × Array Name
+/-- The constants of `e` that are not in a system it says something of: all but those of the
+system of `System.Decides` and of the two of `System.Prefixes`. A named definition may be only
+there, where whatever it is, the statement says what it accepts. -/
+def beside (e : Expr) : Array Name :=
+  let blank : Expr := .sort .zero
+  (e.replace fun sub =>
+    let (f, args) := (sub.getAppFn, sub.getAppArgs)
+    if f.isConstOf `R1CS.System.Decides && 3 < args.size then
+      some (mkAppN f (args.set! 3 blank))
+    else if f.isConstOf `R1CS.System.Prefixes && 2 ≤ args.size then
+      some (mkAppN f ((args.set! 0 blank).set! 1 blank))
+    else none).getUsedConstants
+
+/-- What the statement `type` reads; the programs it assumes to accept, which are those for
+which `program` holds, of its own hypotheses; and what it reads beside the systems it says
+something of (`beside`). Such a program anywhere else, under a definition, in another hypothesis
+or in the conclusion, is read as anything is. -/
+def readsOf (program : Name → Bool) : Expr → Array Name × Array Name × Array Name
   | .forallE _ type body _ =>
-    let (read, assumed) := readsOf program body
+    let (read, assumed, apart) := readsOf program body
     match acceptance type with
     | some (c, args) =>
-      if program c then (args.flatMap (·.getUsedConstants) ++ read, assumed.push c)
-      else (type.getUsedConstants ++ read, assumed)
-    | none => (type.getUsedConstants ++ read, assumed)
-  | conclusion => (conclusion.getUsedConstants, #[])
+      if program c then (args.flatMap (·.getUsedConstants) ++ read, assumed.push c, apart)
+      else (type.getUsedConstants ++ read, assumed, type.getUsedConstants ++ apart)
+    | none => (type.getUsedConstants ++ read, assumed, type.getUsedConstants ++ apart)
+  | conclusion => (conclusion.getUsedConstants, #[], beside conclusion)
 
 /-- The constants `ci` reads: its type's, and its value's unless it is a theorem. -/
 def reads (ci : ConstantInfo) : Array Name :=
@@ -104,7 +125,7 @@ def reads (ci : ConstantInfo) : Array Name :=
       IO.eprintln s!"Statements.lean imports a proof module: {m}"
     if audited m && m != `Statements then
       for i in data.imports do
-        if (i.module.getRoot == `Epoch || i.module == `Statements) && !audited i.module then
+        if !outside i.module && !audited i.module then
           ok := false
           IO.eprintln s!"the audited module {m} imports {i.module}, which is not audited"
   -- The statements, as elaborated.
@@ -119,12 +140,15 @@ def reads (ci : ConstantInfo) : Array Name :=
   let mut seen : NameSet := {}
   let mut todo : Array Name := #[]
   let mut programs : NameSet := {}
-  let ours (c : Name) := (moduleOf c).getRoot == `Epoch && !audited (moduleOf c)
+  let mut apart : NameSet := {}
+  -- The one program a statement may assume accepted.
+  let program (c : Name) := c == `VK.check
   for n in stated do
     if let some ci := env.find? n then
-      let (read, assumed) := readsOf ours ci.type
+      let (read, assumed, beside) := readsOf program ci.type
       todo := todo ++ read
       programs := assumed.foldl .insert programs
+      apart := beside.foldl .insert apart
   let mut names : Array Name := #[]
   while !todo.isEmpty do
     let c := todo.back!
@@ -135,8 +159,11 @@ def reads (ci : ConstantInfo) : Array Name :=
     let m := moduleOf c
     if !audited m && (named ci.type || c == `Arithmetization.Circuit) then
       names := names.push c
+      if apart.contains c && c != `Arithmetization.Circuit then
+        ok := false
+        IO.eprintln s!"a statement reads {c} outside a system it says something of"
       continue
-    if m.getRoot == `Epoch && !audited m then
+    if !outside m && !audited m then
       ok := false
       IO.eprintln s!"a statement reads {c}, in {m}, which is neither audited nor named"
     todo := todo ++ reads ci
