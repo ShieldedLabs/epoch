@@ -13,9 +13,9 @@ repository defines can change how this file is read. It fails unless:
 - every definition a statement reads, through any number of definitions, is in a module to be
   audited (`Statements.lean` and `Epoch/Spec`), outside this repository, or
   *named*: a circuit, or a system of one. A named definition's value is not read, because a
-  statement says which public inputs the system accepts, whatever the system is
-  (`Epoch/PRINCIPLES.md`, S6), and a named definition may be nowhere else in a statement: not
-  in a hypothesis, and not beside the system in a conclusion. A program a statement *assumes*
+  statement says which public inputs the system accepts, whatever the system is, and a named
+  definition may be nowhere else in a statement: not beside the system that `Decides`, in a
+  hypothesis or in a conclusion. A program a statement *assumes*
   accepted is not read either: `VK.check`, and only in hypotheses `VK.check … = true` of the
   statement itself. Every module that is not Lean's own counts, whichever library it is in.
   Whatever it computes, the theorem says what follows when it is `true`, so a wrong one makes
@@ -59,7 +59,7 @@ def acceptance (type : Expr) : Option (Name × Array Expr) :=
   | _ => none
 
 /-- The constants of `e` that are not in a system it says something of: all but those of the
-system of `System.Decides` and of the two of `System.Prefixes`. A named definition may be only
+system of `System.Decides` and of `System.DecidesAsPrefix`. A named definition may be only
 there, where whatever it is, the statement says what it accepts. -/
 def beside (e : Expr) : Array Name :=
   let blank : Expr := .sort .zero
@@ -67,8 +67,8 @@ def beside (e : Expr) : Array Name :=
     let (f, args) := (sub.getAppFn, sub.getAppArgs)
     if f.isConstOf `R1CS.System.Decides && 3 < args.size then
       some (mkAppN f (args.set! 3 blank))
-    else if f.isConstOf `R1CS.System.Prefixes && 2 ≤ args.size then
-      some (mkAppN f ((args.set! 0 blank).set! 1 blank))
+    else if f.isConstOf `R1CS.System.DecidesAsPrefix && 3 < args.size then
+      some (mkAppN f (args.set! 3 blank))
     else none).getUsedConstants
 
 /-- What the statement `type` reads; the programs it assumes to accept, which are those for
@@ -81,8 +81,8 @@ def readsOf (program : Name → Bool) : Expr → Array Name × Array Name × Arr
     match acceptance type with
     | some (c, args) =>
       if program c then (args.flatMap (·.getUsedConstants) ++ read, assumed.push c, apart)
-      else (type.getUsedConstants ++ read, assumed, type.getUsedConstants ++ apart)
-    | none => (type.getUsedConstants ++ read, assumed, type.getUsedConstants ++ apart)
+      else (type.getUsedConstants ++ read, assumed, beside type ++ apart)
+    | none => (type.getUsedConstants ++ read, assumed, beside type ++ apart)
   | conclusion => (conclusion.getUsedConstants, #[], beside conclusion)
 
 /-- The constants `ci` reads: its type's, and its value's unless it is a theorem. -/

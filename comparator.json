@@ -5,8 +5,7 @@
     "Examples.MerklePath.decides",
     "Examples.ValueBalance.decides",
     "Examples.Chains.decides",
-    "Arithmetization.Circuit.exported_prefixes",
-    "VK.check_prefixes"
+    "VK.check_decides"
   ],
   "permitted_axioms": [
     "propext",

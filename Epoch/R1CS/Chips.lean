@@ -274,4 +274,11 @@ def Reduction.Complete {S : System} {Stmt SemWit : Type}
   ∀ (stmt : Stmt) (w : SemWit),
     Spec stmt w → S.Satisfies (R.encodePublic stmt) (R.encodeWitness stmt w)
 
+/-- **`S'` is `S` with its public input as a prefix:** the public words of `S'` are the unit,
+those of `S` and some words of zero, and `S'` accepts them exactly when `S` accepts the public
+input. -/
+def System.Prefixes (S' S : System) : Prop :=
+  ∃ (pad : Nat) (h : S'.publicWords = 1 + S.publicWords + pad),
+    ∀ pub : PublicInput S.publicWords, S'.Accepts (h ▸ prefixOf pad pub) ↔ S.Accepts pub
+
 end R1CS

@@ -11,10 +11,10 @@ Each theorem here is stated with `sorry`. `lake comparator` (see `comparator.jso
 that the kernel accepts it. So no change to a proof can weaken one of them.
 
 A statement names a system and says which public inputs it accepts (`System.Decides`,
-`System.Prefixes`). What a statement means is fixed by this file and
+`System.DecidesAsPrefix`). What a statement means is fixed by this file and
 `Epoch/Spec`: the systems' own definitions, the circuits, their gadgets and the compiler, are
-not read, because whichever system they define, the theorem says what it accepts
-(`Epoch/PRINCIPLES.md`, S6). `Surface.lean` checks that, and `Statements.pinned` records the
+not read, because whichever system they define, the theorem says what it accepts.
+`Surface.lean` checks that, and `Statements.pinned` records the
 statements as elaborated, so that nothing imported here can change how this file is read.
 The last theorem is about a file's bytes, and assumes that a program, `VK.check`, accepted them.
 Its definition is not read either: whatever it does, the theorem says what follows.
@@ -50,22 +50,18 @@ theorem decides : circuit.flat.Decides encodePublic Relation := sorry
 
 end Examples.Chains
 
-namespace Arithmetization
-
-/-- The system a circuit is exported as, over one vector that begins with the unit and the
-public words, accepts those words exactly when the circuit's system accepts the public
-input. -/
-theorem Circuit.exported_prefixes (circuit : Circuit) (forProver : Bool) :
-    (circuit.exported forProver).Prefixes circuit.flat := sorry
-
-end Arithmetization
-
 namespace VK
 
-/-- Bytes that the check accepts as a circuit's verifying key are a system, as `readSystem` reads
-them, that accepts the prefixes of exactly the public inputs the circuit's system accepts. -/
-theorem check_prefixes (circuit : Arithmetization.Circuit) (forProver : Bool)
-    (bytes : ByteArray) (h : check circuit forProver bytes = true) :
-    ∃ S, readSystem bytes = some S ∧ S.Prefixes circuit.flat := sorry
+/-- Bytes that the check accepts as the verifying key of a circuit for `Spec` are a system, as
+`readSystem` reads them, that is a circuit for `Spec` over one vector: between the unit and the
+padding a verifier gives, it accepts exactly the encodings of the statements that have a witness
+meeting `Spec`. With a theorem above for the circuit, this says what a proof under the key
+means, in terms of the specification alone. -/
+theorem check_decides {Stmt SemWit : Type} {publicWords : Nat}
+    (circuit : Arithmetization.Circuit) (forProver : Bool) (bytes : ByteArray)
+    (encodePublic : Stmt → R1CS.PublicInput publicWords) (Spec : Stmt → SemWit → Prop)
+    (h : check circuit forProver bytes = true)
+    (decides : circuit.flat.Decides encodePublic Spec) :
+    ∃ S, readSystem bytes = some S ∧ S.DecidesAsPrefix encodePublic Spec := sorry
 
 end VK

@@ -135,4 +135,16 @@ theorem check_prefixes (circuit : Circuit) (forProver : Bool) (bytes : ByteArray
       (padCopies_prefixes h.left (circuit.exported_prefixes forProver))⟩
   · cases h
 
+/-- **Bytes that pass the check as the key of a circuit for `Spec` are a circuit for `Spec`,**
+over one vector: the system `readSystem` reads of them accepts, between the unit and the
+padding, exactly the encodings of the statements that have a witness meeting `Spec`. -/
+theorem check_decides {Stmt SemWit : Type} {publicWords : Nat} (circuit : Circuit)
+    (forProver : Bool) (bytes : ByteArray) (encodePublic : Stmt → PublicInput publicWords)
+    (Spec : Stmt → SemWit → Prop) (h : check circuit forProver bytes = true)
+    (decides : circuit.flat.Decides encodePublic Spec) :
+    ∃ S, readSystem bytes = some S ∧ S.DecidesAsPrefix encodePublic Spec := by
+  obtain ⟨S, read, pad, words, prefixes⟩ := check_prefixes circuit forProver bytes h
+  obtain ⟨rfl, accepts⟩ := decides
+  exact ⟨S, read, pad, words, fun pub => (prefixes pub).trans (accepts pub)⟩
+
 end VK

@@ -162,8 +162,8 @@ def System.Decides {Stmt SemWit : Type} {publicWords : Nat} (S : System)
 
 A prover that commits to one vector of words holds the public input in it: the vector begins
 with a word whose value is one, the unit, then the public words, then words of zero, and a
-verifier gives those words itself. `System.Prefixes` says that a system read that way accepts
-what another accepts.
+verifier gives those words itself. `System.DecidesAsPrefix` is `System.Decides` of a system read
+that way.
 -/
 
 /-- The words a verifier gives for `pub`: the unit, the public words, then `pad` words of
@@ -173,11 +173,13 @@ def prefixOf {publicWords : Nat} (pad : Nat) (pub : PublicInput publicWords) :
   fun i => if i.val = 0 then 1#64
     else if h : i.val - 1 < publicWords then pub ⟨i.val - 1, h⟩ else 0#64
 
-/-- **`S'` is `S` with its public input as a prefix:** the public words of `S'` are the unit,
-those of `S` and some words of zero, and `S'` accepts them exactly when `S` accepts the public
-input. -/
-def System.Prefixes (S' S : System) : Prop :=
-  ∃ (pad : Nat) (h : S'.publicWords = 1 + S.publicWords + pad),
-    ∀ pub : PublicInput S.publicWords, S'.Accepts (h ▸ prefixOf pad pub) ↔ S.Accepts pub
+/-- **`S` is a circuit for `Spec`, over one vector:** its public words are the unit,
+`publicWords` words and some words of zero, and the words it accepts between those are exactly
+the encodings of the statements that have a semantic witness meeting `Spec`. -/
+def System.DecidesAsPrefix {Stmt SemWit : Type} {publicWords : Nat} (S : System)
+    (encodePublic : Stmt → PublicInput publicWords) (Spec : Stmt → SemWit → Prop) : Prop :=
+  ∃ (pad : Nat) (h : S.publicWords = 1 + publicWords + pad), ∀ pub : PublicInput publicWords,
+    S.Accepts (h ▸ prefixOf pad pub) ↔
+      ∃ (stmt : Stmt) (w : SemWit), pub = encodePublic stmt ∧ Spec stmt w
 
 end R1CS
