@@ -330,6 +330,18 @@ theorem Honest.mono {α : Type} {prog : CircuitM α} {c : Counters} {pre pre' : 
   exact ⟨env', hrun, hag, hfresh', hb, fun e he =>
     ⟨(hst e he).1, hQ _ e (hp e (hag.trans (he.mono hle))) (hst e he).2⟩⟩
 
+/-- What a program's specification shows of its result holds after an honest run of it. -/
+theorem Honest.withSpec {α : Type} {prog : CircuitM α} {c : Counters} {pre : Env → Prop}
+    {S : α → Counters → Prop} {Q φ : α → Env → Prop} {ps : List Bits}
+    (h : Honest prog c pre S Q ps) (hs : Spec prog φ) :
+    Honest prog c pre S (fun r e => Q r e ∧ φ r e) ps := by
+  intro hc
+  obtain ⟨hle, hS, hfill⟩ := h hc
+  refine ⟨hle, hS, fun env rest hfresh hp => ?_⟩
+  obtain ⟨env', hrun, hag, hfresh', hb, hst⟩ := hfill env rest hfresh hp
+  exact ⟨env', hrun, hag, hfresh', hb, fun e he =>
+    ⟨(hst e he).1, (hst e he).2, hs c e (hst e he).1⟩⟩
+
 /-- **One step**, with no use of the first program's specification. -/
 theorem Honest.seq {α β : Type} {m : CircuitM α} {f : α → CircuitM β} {c : Counters}
     {pre : Env → Prop} {S : α → Counters → Prop} {Q : α → Env → Prop}

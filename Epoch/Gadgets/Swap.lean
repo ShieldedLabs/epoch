@@ -7,10 +7,8 @@ import Epoch.Arithmetization.Log
 prover's builder writes it (`epoch-joinsplit`, `lean/Circuit/Builder.lean`, `swap`): the left
 result is committed, pinned by rows `bit ∧ (x ⊕ y) = left ⊕ x`, and the right result is
 `x ⊕ y ⊕ left`. Values that the rows cannot read, such as a called chip's results, are first
-stored (`own`). Inside a chip whose inputs they are, as in the Merkle node chip, nothing is
-stored; there the reference's rows and the rows `t = bit ∧ (x ⊕ y)`, `(x ⊕ t, y ⊕ t)` measure
-the same, and these are kept because they are
-the reference's.
+stored (`own`). Inside a chip whose inputs they are, as in a network's chip, nothing is
+stored.
 -/
 
 namespace Gadgets

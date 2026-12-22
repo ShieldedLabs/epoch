@@ -224,8 +224,10 @@ theorem merkleStep_honest (key child : Vector (Value 32) 8) (sib : Vector (BitVe
     Honest.seq (privateInput_honest 1 bit) (fun bit' c₂ h₂ hb =>
       Honest.seq (node_honest (key, child, sibling, bit') ?_) (fun out c₃ h₃ hout =>
         Honest.pure ⟨(below_prod _).mpr ⟨by scope, (below_value _).mpr (by scope)⟩, hout⟩
-          fun e he => ⟨Vector.ext fun i hi => by rw [getElem_wordsOf]; exact he.2.2.1 i hi,
-            he.2.1⟩) (by simp)) rfl) rfl
+          fun e he => by
+            obtain ⟨-, hbit, hsib, -⟩ := he
+            exact ⟨Vector.ext fun i hi => by rw [getElem_wordsOf]; exact hsib i hi, hbit⟩)
+        (by simp)) rfl) rfl
   simp only [below_prod, below_value]
   exact ⟨by scope, by scope, by scope, hb.1⟩
 

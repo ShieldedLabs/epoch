@@ -7,8 +7,8 @@ import Epoch.Spec.MerklePath
 # A Merkle path as a circuit
 
 The note commitment tree's Merkle path of the transaction statement, at any depth `n`: the root
-above a leaf, hashing up the path, one call of the Merkle node chip per layer under the key of
-domain `node.l`. The leaf, the siblings and the position bits are private, and the root is
+above a leaf, hashing up the path, one swap and one call of the compression chip per layer,
+under the key of domain `node.l`. The leaf, the siblings and the position bits are private, and the root is
 public. The statement's tree has depth 32.
 
 What it proves is stated in `Epoch/Spec/MerklePath.lean`, on bytes, as the tree's

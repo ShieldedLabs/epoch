@@ -6,7 +6,7 @@
 #   tools/measure.sh WORKERS REPS KIND ARGS...
 #
 # KIND and ARGS are those of `lake exe export-bench`, without its directory, for example
-#   tools/measure.sh 1 9 signatures 12
+#   tools/measure.sh 1 9 signatures 20
 #   tools/measure.sh 6 9 mix 421 16 32 16
 #   tools/measure.sh 1 9 nested 30
 # The reference refuses a circuit of fewer than 4,096 copy checks, and one that does not fit

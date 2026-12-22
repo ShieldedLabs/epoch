@@ -73,31 +73,33 @@ def Network.triangleSettings {α : Type} [BEq α] {n : Nat} (items wanted : Vect
     List Bool :=
   Network.settingsFrom wanted n 0 items
 
-/-- A switch's inputs: two items of `k` words, and its setting. -/
-abbrev SwitchInputs (k : Nat) := Vector (Value 32) k × Vector (Value 32) k × Value 1
+/-- Routes `items`, each of `k` words, through network `net`, with the switches' rows in this
+frame, as the reference prover writes a swap: a switch commits its left result, and its right
+is the XOR of that and its two items. `bits` are the settings, in order; a switch with none
+left is not set. -/
+def routeItems {n k : Nat} :
+    Network n → List (Value 1) → Vector (Vector (Value 32) k) n →
+      CircuitM (Vector (Vector (Value 32) k) n)
+  | [], _, items => pure items
+  | (i, j) :: net, bits, items => do
+    let (left, right) ← swap (bits.headD (Value.constant 1 0)) items[i] items[j]
+    routeItems net bits.tail ((items.set i left).set j right)
 
-/-- A switch of two items of `k` words: the items, exchanged if the setting is set. Both
-results are committed vectors, so a later switch reads each as a copy. -/
-def switchItems {k : Nat} (inputs : SwitchInputs k) :
-    CircuitM (Vector (Value 32) k × Vector (Value 32) k) := do
-  let (x, y, bit) := inputs
-  let (left, right) ← swap bit x y
-  align true true
-  let right ← Vector.ofFnM fun i : Fin k => materialize right[i]
-  return (left, right)
+/-- A network chip's inputs: the items, and a setting for each switch. -/
+abbrev RouteInputs (n k m : Nat) := Vector (Vector (Value 32) k) n × Vector (Value 1) m
 
-/-- The switch chip for items of `k` words. -/
-def switch (k : Nat) :
-    Template (SwitchInputs k) (Vector (Value 32) k × Vector (Value 32) k) :=
-  Template.of "switch" switchItems
+/-- The chip of network `net` on items of `k` words: every switch's rows are its own, once for
+every call. -/
+def network {n : Nat} (net : Network n) (k : Nat) :
+    Template (RouteInputs n k net.length) (Vector (Vector (Value 32) k) n) :=
+  Template.of "network" fun inputs => routeItems net inputs.2.toList inputs.1
 
-/-- Routes `items`, each of `k` words, through network `net`: one call of the switch chip for
-each switch, whose setting is a private input. -/
-def route {n k : Nat} :
-    Network n → Vector (Vector (Value 32) k) n → CircuitM (Vector (Vector (Value 32) k) n)
-  | [], items => pure items
-  | (i, j) :: net, items => do
-    let (_, (left, right)) ← callWhere (switch k) fun (_, _, bit) => (items[i], items[j], bit)
-    route net ((items.set i left).set j right)
+/-- Routes `items`, each of `k` words, through network `net`: one call of the network's chip,
+whose settings are private inputs, and whose results the caller stores. -/
+def route {n k : Nat} (net : Network n) (items : Vector (Vector (Value 32) k) n) :
+    CircuitM (Vector (Vector (Value 32) k) n) := do
+  let r ← callWhere (network net k) fun inputs => (items, inputs.2)
+  let routed ← Vector.ofFnM fun t : Fin n => Vector.ofFnM fun u : Fin k => own r.2[t][u]
+  return routed
 
 end Gadgets

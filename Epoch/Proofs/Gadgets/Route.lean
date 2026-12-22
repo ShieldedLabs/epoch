@@ -37,42 +37,6 @@ theorem Network.getElem_apply {α : Type} {n : Nat} :
         · exact ⟨u, rfl⟩
     · exact ⟨u, rfl⟩
 
-/-! ## The switch -/
-
-/-- What a switch means: its items, exchanged if its setting is set. -/
-def switchWords {k : Nat} (inputs : Wires.Meaning (SwitchInputs k)) :
-    Vector (BitVec 32) k × Vector (BitVec 32) k :=
-  let (x, y, bit) := inputs
-  if bit.getLsbD 0 then (y, x) else (x, y)
-
-/-- **The switch program**: its results are its items, exchanged if its setting is set. -/
-theorem switchItems_spec {k : Nat} (inputs : SwitchInputs k) :
-    Spec (switchItems inputs) fun out env =>
-      Wires.read env out = switchWords (Wires.read env inputs) := by
-  obtain ⟨x, y, bit⟩ := inputs
-  unfold switchItems
-  refine Spec.seq (swap_spec bit x y) fun swapped => Spec.seq (align_spec _ _) fun _ =>
-    Spec.seq (Spec.ofFnM fun i : Fin k => materialize_spec swapped.2[i]) fun right =>
-      Spec.pure fun env hright _ hswap => ?_
-  have hbit : (wordOf env bit).getLsbD 0 = bit.term.eval env 0 := by simp
-  show (wordsOf env swapped.1, wordsOf env right) =
-    if (wordOf env bit).getLsbD 0 then (wordsOf env y, wordsOf env x)
-    else (wordsOf env x, wordsOf env y)
-  have hleft : wordsOf env swapped.1 =
-      if bit.term.eval env 0 then wordsOf env y else wordsOf env x := by
-    apply Vector.ext; intro i hi
-    have := (hswap ⟨i, hi⟩).1
-    cases hb : bit.term.eval env 0 <;> simpa [hb] using this
-  have hright : wordsOf env right =
-      if bit.term.eval env 0 then wordsOf env x else wordsOf env y := by
-    apply Vector.ext; intro i hi
-    have h₁ := (hright ⟨i, hi⟩).2
-    have h₂ := (hswap ⟨i, hi⟩).2
-    rw [Blake3.getElem_wordsOf]
-    cases hb : bit.term.eval env 0 <;> simp_all
-  rw [hleft, hright, hbit]
-  cases bit.term.eval env 0 <;> rfl
-
 /-! ## Routing -/
 
 /-- The words of each of `items`. -/
@@ -96,34 +60,92 @@ theorem itemWords_set {k n : Nat} (env : Env) (items : Vector (Vector (Value 32)
   · rfl
   · rw [getElem_itemWords]
 
-/-- **Routing.** Whatever the switches' settings, the routed items are what the network makes
-of the items with some settings. -/
-theorem route_spec {n k : Nat} :
-    ∀ (net : Network n) (items : Vector (Vector (Value 32) k) n),
-      Spec (route net items) fun out env => ∃ bits : List Bool,
-        itemWords env out = Network.apply net bits (itemWords env items)
-  | [], items => Spec.pure fun _ => ⟨[], rfl⟩
-  | (i, j) :: net, items => by
-    rw [route]
-    refine Spec.seq (callWhere_spec_args (R := fun i o => o = switchWords i) switchItems_spec
-      "switch" _) fun r => (route_spec net _).mono fun out env ⟨bits, hout⟩ hswitch => ?_
-    obtain ⟨⟨x, y, bit⟩, left, right⟩ := r
-    refine ⟨(wordOf env bit).getLsbD 0 :: bits, ?_⟩
-    have hs : (wordsOf env left, wordsOf env right) =
-        if (wordOf env bit).getLsbD 0 then (wordsOf env items[j], wordsOf env items[i])
-        else (wordsOf env items[i], wordsOf env items[j]) := hswitch
-    rw [hout, Network.apply, itemWords_set, itemWords_set]
+/-- A setting's bit, in an environment. -/
+abbrev settingOf (env : Env) (bit : Value 1) : Bool := bit.term.eval env 0
+
+/-- **Switches in a frame.** The routed items are what the network makes of the items with the
+settings the bits hold. -/
+theorem routeItems_spec {n k : Nat} :
+    ∀ (net : Network n) (bits : List (Value 1)) (items : Vector (Vector (Value 32) k) n),
+      Spec (routeItems net bits items) fun out env =>
+        itemWords env out = Network.apply net (bits.map (settingOf env)) (itemWords env items)
+  | [], _, items => Spec.pure fun _ => rfl
+  | (i, j) :: net, bits, items => by
+    rw [routeItems]
+    obtain ⟨sw, hsw⟩ : ∃ sw, sw = bits.headD (Value.constant 1 0) := ⟨_, rfl⟩
+    rw [← hsw]
+    refine Spec.seq (swap_spec sw items[i] items[j]) fun r =>
+      (routeItems_spec net bits.tail _).mono fun out env hout hswap => ?_
+    obtain ⟨left, right⟩ := r
+    dsimp only at hout hswap
+    have hhead : (bits.map (settingOf env)).headD false = sw.term.eval env 0 := by
+      rw [hsw]
+      cases bits with
+      | nil => simp [Value.constant, Linear.eval, termsAt]
+      | cons _ _ => rfl
+    have hleft : wordsOf env left =
+        if sw.term.eval env 0 then wordsOf env items[j] else wordsOf env items[i] := by
+      apply Vector.ext; intro l hl
+      have := (hswap ⟨l, hl⟩).1
+      cases hs : sw.term.eval env 0 <;> simpa [hs] using this
+    have hright : wordsOf env right =
+        if sw.term.eval env 0 then wordsOf env items[i] else wordsOf env items[j] := by
+      apply Vector.ext; intro l hl
+      have := (hswap ⟨l, hl⟩).2
+      cases hs : sw.term.eval env 0 <;> simpa [hs] using this
+    rw [hout, Network.apply, itemWords_set, itemWords_set, hhead, hleft, hright,
+      List.map_tail]
     refine congrArg _ (Vector.ext fun l hl => ?_)
-    simp only [List.headD_cons]
-    cases hb : (wordOf env bit).getLsbD 0 <;> rw [hb] at hs <;>
-      obtain ⟨h₁, h₂⟩ := Prod.mk.inj hs
-    · simp only [h₁, h₂, Vector.getElem_set, Bool.false_eq_true, ↓reduceIte]
+    cases sw.term.eval env 0
+    · simp only [Vector.getElem_set, Bool.false_eq_true, ↓reduceIte]
       split
       · rename_i h; subst h; exact (getElem_itemWords env items j.val j.isLt).symm
       · split
         · rename_i h; subst h; exact (getElem_itemWords env items i.val i.isLt).symm
         · rfl
-    · simp only [h₁, h₂, Vector.getElem_set, ↓reduceIte, Fin.getElem_fin, getElem_itemWords]
+    · simp only [Vector.getElem_set, ↓reduceIte, Fin.getElem_fin, getElem_itemWords]
+
+/-- What a network chip means: what the network makes of its items with its settings. -/
+def networkWords {n k : Nat} (net : Network n) {m : Nat}
+    (inputs : Wires.Meaning (RouteInputs n k m)) : Vector (Vector (BitVec 32) k) n :=
+  Network.apply net (inputs.2.toList.map (·.getLsbD 0)) inputs.1
+
+/-- The settings a vector of bits holds. -/
+theorem settings_read (env : Env) {m : Nat} (bits : Vector (Value 1) m) :
+    (Wires.read env bits : Vector (BitVec 1) m).toList.map (·.getLsbD 0) =
+      bits.toList.map (settingOf env) := by
+  apply List.ext_getElem
+  · simp
+  · intro l h₁ h₂
+    have hl : l < m := by simpa using h₂
+    simp [Wires.read]
+
+/-- **The network chip's program**: its result is what its inputs mean. -/
+theorem network_spec {n k : Nat} (net : Network n) (inputs : RouteInputs n k net.length) :
+    Spec (routeItems net inputs.2.toList inputs.1) fun out env =>
+      Wires.read env out = networkWords net (Wires.read env inputs) :=
+  (routeItems_spec net inputs.2.toList inputs.1).mono fun out env h => by
+    rw [networkWords, show (Wires.read env inputs).2 = Wires.read env inputs.2 from rfl,
+      settings_read]
+    exact h
+
+/-- **Routing.** Whatever the switches' settings, the routed items are what the network makes
+of the items with some settings. -/
+theorem route_spec {n k : Nat} (net : Network n) (items : Vector (Vector (Value 32) k) n) :
+    Spec (route net items) fun out env => ∃ bits : List Bool,
+      itemWords env out = Network.apply net bits (itemWords env items) := by
+  unfold route
+  refine Spec.seq (callWhere_spec_args (R := fun i o => o = networkWords net i)
+    (network_spec net) "network" _) fun r =>
+    (Spec.ofFnM fun t : Fin n => Spec.ofFnM fun u : Fin k => own_spec r.2[t][u]).mono
+      fun routed env hown hcall => ?_
+  refine ⟨_, Eq.trans ?_ hcall⟩
+  refine Vector.ext fun t ht => ?_
+  rw [getElem_itemWords]
+  refine Eq.trans ?_ (getElem_itemWords env r.2 t ht).symm
+  exact Vector.ext fun u hu => by
+    rw [Blake3.getElem_wordsOf, Blake3.getElem_wordsOf]
+    exact wordOf_congr ((hown ⟨t, ht⟩ ⟨u, hu⟩).2)
 
 /-- **Routing makes no item**: each routed item is one of the items. -/
 theorem route_mem {n k : Nat} (net : Network n) (items : Vector (Vector (Value 32) k) n) :
@@ -138,21 +160,31 @@ theorem route_mem {n k : Nat} (net : Network n) (items : Vector (Vector (Value 3
 
 /-! ## An honest prover can run them -/
 
-/-- **An honest prover can run a switch**, on inputs in scope. -/
-theorem switchItems_honest {k : Nat} (inputs : SwitchInputs k) {c : Counters} {pre : Env → Prop}
-    (hin : Wires.Below c inputs) :
-    Honest (switchItems inputs) c pre (fun r c' => Wires.Below c' r) fun _ _ => True := by
-  obtain ⟨x, y, bit⟩ := inputs
-  simp only [below_prod, below_value] at hin
-  obtain ⟨hx, hy, hb⟩ := hin
-  unfold switchItems
-  refine Honest.seq (swap_honest bit x y hb hx hy) fun swapped c₁ h₁ hswapped =>
-    Honest.seq (align_honest true true) fun _ c₂ h₂ _ =>
-    Honest.seq (Honest.ofFnM (fun (r : Value 32) c' => r.term.Below c')
-      (fun _ _ _ hle h => h.mono hle) (Q := fun _ _ _ => True) c₂ fun i c₃ h₃ =>
-        materialize_honest swapped.2[i] (by have := hswapped.2; scope)) fun right c₄ h₄ hright =>
-    Honest.pure ((below_prod _).mpr ⟨by have := hswapped.1; scope,
-      below_of_getElem fun i hi => hright ⟨i, hi⟩⟩) fun _ _ => trivial
+/-- **An honest prover can run switches in a frame**, on items and settings in scope. -/
+theorem routeItems_honest {n k : Nat} {pre : Env → Prop} :
+    ∀ (net : Network n) (bits : List (Value 1)) (items : Vector (Vector (Value 32) k) n)
+      {c : Counters}, (∀ b ∈ bits, b.term.Below c) →
+      (∀ (i : Nat) (h : i < n), Wires.Below c items[i]) →
+      Honest (routeItems net bits items) c pre
+        (fun r c' => ∀ (i : Nat) (h : i < n), Wires.Below c' r[i]) fun _ _ => True
+  | [], _, items, c, _, hitems => Honest.pure hitems fun _ _ => trivial
+  | (i, j) :: net, bits, items, c, hbits, hitems => by
+    rw [routeItems]
+    have hhead : (bits.headD (Value.constant 1 0)).term.Below c := by
+      cases bits with
+      | nil => exact below_constant _ _ _
+      | cons b _ => exact hbits b List.mem_cons_self
+    refine Honest.seq (swap_honest _ items[i] items[j] hhead (hitems i.val i.isLt)
+      (hitems j.val j.isLt)) fun r c₁ h₁ hswapped =>
+      routeItems_honest net bits.tail _
+        (fun b hb => (hbits b (List.mem_of_mem_tail hb)).mono h₁) fun l hl => ?_
+    rw [Vector.getElem_set]
+    split
+    · exact hswapped.2
+    · rw [Vector.getElem_set]
+      split
+      · exact hswapped.1
+      · exact (hitems l hl).mono h₁
 
 /-- The private input of a switch set as `b`. -/
 def settingBits (b : Bool) : Bits := fun i => (BitVec.ofBool b).getLsbD i
@@ -160,69 +192,84 @@ def settingBits (b : Bool) : Bits := fun i => (BitVec.ofBool b).getLsbD i
 /-- **Routing with given settings.** An honest prover can route items in scope with any
 settings, one for each switch: the next of the private inputs. The routed items are what the
 network makes of the items with those settings. -/
-theorem route_honest {n k : Nat} {pre : Env → Prop} :
-    ∀ (net : Network n) (bits : List Bool) (items : Vector (Vector (Value 32) k) n)
-      {c : Counters}, bits.length = net.length →
-      (∀ (i : Nat) (h : i < n), Wires.Below c items[i]) →
-      Honest (route net items) c pre (fun r c' => ∀ (i : Nat) (h : i < n), Wires.Below c' r[i])
-        (fun r e => itemWords e r = Network.apply net bits (itemWords e items))
-        (bits.map settingBits)
-  | [], bits, items, c, _, hitems => by
-    cases bits with
-    | nil => exact Honest.pure hitems fun _ _ => rfl
-    | cons _ _ => simp at *
-  | (i, j) :: net, [], items, c, hlen, _ => by simp at hlen
-  | (i, j) :: net, b :: bits, items, c, hlen, hitems => by
-    rw [route]
-    obtain ⟨given, hgiven⟩ : ∃ given : SwitchInputs k, given =
-      (items[i], items[j], Wires.constant (α := Value 1) (BitVec.ofBool b)) := ⟨_, rfl⟩
-    refine Honest.seqSpec (callWhere_honest_given (I := SwitchInputs k)
-      (O := Vector (Value 32) k × Vector (Value 32) k) (program := switchItems)
-      (P := fun _ => True) (R := fun _ _ => True) (ps := [settingBits b])
-      (switchItems_honest _ (below_ofVectors (SwitchInputs k))) _ _ given ?_ (fun hpos => ?_)
-      fun _ _ => trivial)
-      (callWhere_spec_args (R := fun i o => o = switchWords i) switchItems_spec "switch" _)
-      (fun r c₁ h₁ hscope => (route_honest net bits _ (by simpa using hlen) ?_).mono
-        (fun _ h => h) (fun _ _ h => h) fun out e hpre hout => ?_) (by simp)
-    · rw [hgiven]
-      exact (below_prod _).mpr ⟨hitems i.val i.isLt, (below_prod _).mpr
-        ⟨hitems j.val j.isLt, below_wiresConstant c _⟩⟩
-    · have h := argsGiven_prod (argsGiven_given hpos 0 (hitems i.val i.isLt))
-        (argsGiven_prod (argsGiven_given hpos _ (hitems j.val j.isLt))
-          (argsGiven_private (α := Value 1) c.frames _ (BitVec.ofBool b)))
-      rw [hgiven]
-      exact h
-    · obtain ⟨hl, hr⟩ := (below_prod _).mp hscope.2
-      intro l hl'
-      rw [Vector.getElem_set]
-      split
-      · exact hr
-      · rw [Vector.getElem_set]
-        split
-        · exact hl
-        · exact (hitems l hl').mono h₁
-    · obtain ⟨⟨x, y, bit⟩, left, right⟩ := r
-      obtain ⟨hswitch, ⟨-, hread⟩, -⟩ := hpre
+theorem route_honest {n k : Nat} {pre : Env → Prop} (net : Network n) (bits : List Bool)
+    (items : Vector (Vector (Value 32) k) n) {c : Counters} (hlen : bits.length = net.length)
+    (hitems : ∀ (i : Nat) (h : i < n), Wires.Below c items[i]) :
+    Honest (route net items) c pre (fun r c' => ∀ (i : Nat) (h : i < n), Wires.Below c' r[i])
+      (fun r e => itemWords e r = Network.apply net bits (itemWords e items))
+      (bits.map settingBits) := by
+  unfold route
+  -- The settings, as the chip's inputs mean them.
+  obtain ⟨held, hheld⟩ : ∃ held : Vector (BitVec 1) net.length,
+      held = Vector.ofFn fun l => BitVec.ofBool (bits[l.val]'(by rw [hlen]; exact l.isLt)) :=
+    ⟨_, rfl⟩
+  obtain ⟨given, hgiven⟩ : ∃ given : RouteInputs n k net.length, given =
+    (items, Wires.constant (α := Vector (Value 1) net.length) held) := ⟨_, rfl⟩
+  have hbelow : Wires.Below c items := (below_vector items).mpr hitems
+  refine Honest.seqSpec (callWhere_honest_given (I := RouteInputs n k net.length)
+      (O := Vector (Vector (Value 32) k) n)
+      (program := fun inputs => routeItems net inputs.2.toList inputs.1)
+      (P := fun _ => True) (R := fun _ _ => True)
+      (ps := Wires.bits (α := Vector (Value 1) net.length) held)
+      ((routeItems_honest net _ _ (fun b hb => ?_) fun i hi => ?_).mono (fun _ h => h)
+        (fun r c' h => (below_vector r).mpr h) fun _ _ _ _ => trivial)
+      _ _ given ?_ (fun hpos => ?_) fun _ _ => trivial)
+    (callWhere_spec_args (R := fun i o => o = networkWords net i) (network_spec net) "network" _)
+    (fun r c₁ h₁ hscope =>
+      (((Honest.ofFnM (fun (v : Vector (Value 32) k) c' => Wires.Below c' v)
+          (fun _ _ _ hle h => h.mono hle) (Q := fun _ _ _ => True) c₁ fun t c₂ h₂ =>
+            (Honest.ofFnM (fun (v : Value 32) c' => v.term.Below c')
+              (fun _ _ _ hle h => h.mono hle) (Q := fun _ _ _ => True) c₂ fun u c₃ h₃ =>
+                (own_honest r.2[t][u] ?_).mono (fun _ h => h) (fun _ _ h => h.1)
+                  fun _ _ _ _ => trivial).mono (fun _ h => h)
+              (fun v c' h => below_of_getElem fun u hu => h ⟨u, hu⟩)
+              fun _ _ _ _ => trivial).withSpec
+        (Spec.ofFnM fun t : Fin n => Spec.ofFnM fun u : Fin k => own_spec r.2[t][u])).mono
+        (fun _ h => h) (fun routed c' h i hi => h ⟨i, hi⟩) fun routed e he hown => ?_))
+    ?_
+  · have := (below_prod _).mp (below_ofVectors (RouteInputs n k net.length))
+    obtain ⟨l, hl, rfl⟩ := List.getElem_of_mem hb
+    simpa using below_getElem this.2 l (by simpa using hl)
+  · have := (below_prod _).mp (below_ofVectors (RouteInputs n k net.length))
+    exact (below_vector _).mp this.1 i hi
+  · rw [hgiven]
+    exact (below_prod _).mpr ⟨hbelow, below_wiresConstant c _⟩
+  · have h := argsGiven_prod (argsGiven_given hpos 0 hbelow)
+      (argsGiven_private (α := Vector (Value 1) net.length) c.frames _ held)
+    rw [hgiven]
+    exact h
+  · have := (below_vector _).mp hscope.2 t.val t.isLt
+    exact (below_getElem this u.val u.isLt).mono (Counters.le_trans h₂ h₃)
+  · obtain ⟨hcall, ⟨-, hread⟩, -⟩ := he
+    replace hown := hown.2
+    have hset : Wires.read e r.1.2 = held := by
       rw [hgiven] at hread
-      have hbit : (wordOf e bit).getLsbD 0 = b := by
-        have h : wordOf e bit = BitVec.ofBool b := (congrArg (fun m => m.2.2) hread).trans
-          (LawfulWires.read_constant (α := Value 1) e (BitVec.ofBool b))
-        rw [h]
-        cases b <;> rfl
-      have hs : (wordsOf e left, wordsOf e right) =
-          if (wordOf e bit).getLsbD 0 then (wordsOf e items[j], wordsOf e items[i])
-          else (wordsOf e items[i], wordsOf e items[j]) := hswitch
-      rw [hbit] at hs
-      rw [hout, Network.apply, itemWords_set, itemWords_set]
-      refine congrArg _ (Vector.ext fun l hl => ?_)
-      simp only [List.headD_cons]
-      cases b <;> obtain ⟨h₁, h₂⟩ := Prod.mk.inj hs
-      · simp only [h₁, h₂, Vector.getElem_set, Bool.false_eq_true, ↓reduceIte]
-        split
-        · rename_i h; subst h; exact (getElem_itemWords e items j.val j.isLt).symm
-        · split
-          · rename_i h; subst h; exact (getElem_itemWords e items i.val i.isLt).symm
-          · rfl
-      · simp only [h₁, h₂, Vector.getElem_set, ↓reduceIte, Fin.getElem_fin, getElem_itemWords]
+      exact (congrArg Prod.snd hread).trans
+        (LawfulWires.read_constant (α := Vector (Value 1) net.length) e held)
+    have hbits : (Wires.read e r.1.2 : Vector (BitVec 1) net.length).toList.map (·.getLsbD 0) =
+        bits := by
+      rw [hset, hheld]
+      apply List.ext_getElem
+      · simp [hlen]
+      · intro l h₁ h₂
+        simp only [List.getElem_map, Vector.getElem_toList, Vector.getElem_ofFn]
+        cases bits[l] <;> rfl
+    have hcall' : itemWords e r.2 = Network.apply net bits (itemWords e items) := by
+      rw [← hbits]; exact hcall
+    rw [← hcall']
+    refine Vector.ext fun t ht => ?_
+    rw [getElem_itemWords, getElem_itemWords]
+    exact Vector.ext fun u hu => by
+      rw [Blake3.getElem_wordsOf, Blake3.getElem_wordsOf]
+      exact wordOf_congr ((hown ⟨t, ht⟩ ⟨u, hu⟩).2)
+  · rw [hheld]
+    rw [List.append_nil, List.append_nil]
+    simp only [Wires.bits, Fin.getElem_fin, Vector.getElem_ofFn]
+    rw [flatten_ofFn_singleton]
+    apply List.ext_getElem
+    · simp [hlen]
+    · intro l h₁ h₂
+      simp only [List.getElem_map, List.getElem_ofFn]
+      rfl
 
 end Gadgets

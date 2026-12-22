@@ -20,7 +20,7 @@ domain is fixed at 2^21 words, and all but a few per cent of each time is that d
 
 | Circuit | Command | 1 worker | 6 workers |
 |---|---|---|---|
-| 12 chains signatures | `measure.sh N 9 signatures 12` | 306 ms | 85 ms |
+| 20 chains signatures | `measure.sh N 9 signatures 20` | 303 ms | 85 ms |
 | 421 compressions, 16 paths of depth 32, 16 actions | `measure.sh N 9 mix 421 16 32 16` | 312 ms | 91 ms |
 
 Neither is a like-for-like comparison with the reference's own circuit.

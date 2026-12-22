@@ -301,7 +301,9 @@ Of the export, which no theorem is about:
   the same leading bits. `and`, `wrappingAdd` and `swap` store a call's value where they use it,
   which can put other vectors between: store a call's results first (`own`), then use them. The
   exporter refuses a program that does otherwise, after it compiles. The reference's builder
-  takes the block when it writes the call; this one could.
+  takes the block when it writes the call; this one could. Either way a call's results that
+  another call reads cost the caller their words, as they do in the reference: `route` stores
+  what its network's chip returns.
 - **A call's argument reads one frame.** It is the caller's own values, or one earlier call's
   with no constant: the reference's argument spans say no more.
 - **Two things the reference's builder does for speed are not done.** It packs copies narrower
@@ -310,7 +312,8 @@ Of the export, which no theorem is about:
   not write the steps. Neither is ruled out by the files' format.
 - **The reference prover takes no circuit with more copy checks than packets**, in powers of
   two, nor one of fewer than 4,096 checks. The exporter refuses the first when it writes for
-  the prover; small chips called very many times meet it.
+  the prover. A circuit of few calls of large chips does not reach 4,096: twenty of the
+  chains' signatures are the fewest it takes.
 - **The exporter's time grows faster than the circuit**, as the compiler's does: seconds at the
   transaction's size, and not made to scale past it.
 

@@ -136,7 +136,9 @@ theorem program_honest (n : Nat) (root : Digest) (w : PathWitness n) (hrel : Rel
         leaf hleaf) (notePath_spec n leaf)
       fun ⟨path, rootV⟩ c₂ h₂ hroot =>
         Honest.seq (assertPublicWords_honest rootV (publicValues 4) fun e he j => ?_)
-          fun _ c₃ _ _ => Honest.pure trivial fun _ he => ⟨he.2.2.2.1, he.2.2.1⟩)
+          fun _ c₃ _ _ => Honest.pure trivial fun _ he => by
+            obtain ⟨-, -, hpath, hleaf, -⟩ := he
+            exact ⟨hleaf, hpath⟩)
       (by simp [privateInputs])
   obtain ⟨hspec, hpaths, hleafs, hpub⟩ := he
   have hwords : wordsOf e rootV = Blake3.keyWords root := by
