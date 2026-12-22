@@ -81,6 +81,17 @@ def Relation (x : Statement) (w : Signature) : Prop :=
       ((List.ofFn fun i : Fin chains =>
         (chainEnd x.seed w.leaf i.val (digits x w)[i].toNat w.values[i]).toList).flatten) 64 = x.key
 
+/-- The number of bits a signature is written as. -/
+def signatureBitCount : Nat := 48 + 128 * chains
+
+/-- A signature, as bits: the leaf's 16, the counter's 32, then each chain's value, 128. -/
+def signatureBits (w : Signature) (i : Nat) : Bool :=
+  if i < 16 then w.leaf.getLsbD i
+  else if i < 48 then w.counter.getLsbD (i - 16)
+  else if h : (i - 48) / 128 < chains then
+    (w.values[(i - 48) / 128][(i - 48) % 128 / 32]'(by omega)).getLsbD ((i - 48) % 32)
+  else false
+
 /-- The public input of a statement: its 32-bit words, a pair to a public word, low half
 first: the seed, the message, then the key. -/
 def encodePublic (x : Statement) : R1CS.PublicInput 8 :=

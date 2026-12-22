@@ -1,3 +1,4 @@
+import Epoch.Proofs.Arithmetization.Reads
 import Epoch.Proofs.Arithmetization.Complete
 import Epoch.Examples.MerklePath
 import Epoch.Proofs.Gadgets.Merkle
@@ -169,14 +170,105 @@ theorem complete (n : Nat) : (reduction n).Complete (Relation n) :=
   fun root w hrel => Circuit.complete_of_honest 4 (program n) (circuit n).valid (encodePublic root)
     (program_honest n root w hrel)
 
-/-- **The Merkle path's system accepts exactly the roots that have a path.** -/
-theorem decides (n : Nat) : (circuit n).flat.Decides encodePublic (Relation n) := by
-  rw [Circuit.flat_eq]
-  refine ⟨rfl, fun pub => ⟨fun ⟨W, hsat⟩ => ?_, ?_⟩⟩
-  · obtain ⟨root, rfl⟩ := public_encodes pub
-    obtain ⟨w, -, hrel⟩ := sound n root W hsat
-    exact ⟨root, w, rfl, hrel⟩
-  · rintro ⟨root, w, rfl, hrel⟩
+/-- A digest's bit is its word's. -/
+theorem digestBit_digest (d : Vector Blake3.Word 8) (j : Nat) (hj : j < 256) :
+    digestBit (Blake3.digest d) j = d[j / 32].getLsbD (j % 32) := by
+  have : j / 32 < 8 := by omega
+  simp [digestBit, Blake3.keyWords_digest, this]
+
+/-- Digests with the same bits are the same. -/
+theorem digest_eq_of_bits {d d' : Digest} (h : ∀ j < 256, digestBit d j = digestBit d' j) :
+    d = d' := by
+  rw [← Blake3.digest_keyWords d, ← Blake3.digest_keyWords d']
+  congr 1
+  apply Vector.ext
+  intro i hi
+  apply BitVec.eq_of_getLsbD_eq
+  intro k hk
+  have := h (32 * i + k) (by omega)
+  have word : (32 * i + k) / 32 = i := by omega
+  have lane : (32 * i + k) % 32 = k := by omega
+  simpa [digestBit, word, lane, hi] using this
+
+/-- No two witnesses are written as the same bits. -/
+theorem toBits_distinct (n : Nat) (w w' : PathWitness n)
+    (h : ∀ i < PathWitness.bitCount n, w.toBits i = w'.toBits i) : w = w' := by
+  obtain ⟨leaf, bits, sib⟩ := w
+  obtain ⟨leaf', bits', sib'⟩ := w'
+  unfold PathWitness.bitCount at h
+  -- Bit `j` of layer `l` is bit `k` of the witness.
+  have at' : ∀ (l j k : Nat), l < n → j < 257 → k = 256 + 257 * l + j →
+      k < 256 + 257 * n ∧ ¬ k < 256 ∧ (k - 256) / 257 = l ∧ (k - 256) % 257 = j :=
+    fun l j k hl hj hk => by
+      have : 257 * (l + 1) ≤ 257 * n := Nat.mul_le_mul_left _ hl
+      omega
+  have hleaf : leaf = leaf' := digest_eq_of_bits fun j hj => by
+    have := h j (by omega)
+    simpa only [PathWitness.toBits, hj, ↓reduceIte] using this
+  have hsib : sib = sib' := Vector.ext fun l hl => digest_eq_of_bits fun j hj => by
+    obtain ⟨k, hk⟩ : ∃ k, k = 256 + 257 * l + j := ⟨_, rfl⟩
+    obtain ⟨below, past, layer, within⟩ := at' l j k hl (by omega) hk
+    have := h k below
+    simp only [PathWitness.toBits, past, layer, within, hl, hj, ↓reduceIte, ↓reduceDIte] at this
+    exact this
+  have hbits : bits = bits' := Vector.ext fun l hl => by
+    obtain ⟨k, hk⟩ : ∃ k, k = 256 + 257 * l + 256 := ⟨_, rfl⟩
+    obtain ⟨below, past, layer, within⟩ := at' l 256 k hl (by omega) hk
+    have := h k below
+    simp only [PathWitness.toBits, past, layer, within, hl, Nat.lt_irrefl, ↓reduceIte,
+      ↓reduceDIte] at this
+    exact this
+  rw [hleaf, hsib, hbits]
+
+theorem extract_sib (n : Nat) (env : Env) (l : Nat) (hl : l < n) :
+    (extract n env).sib[l] = Blake3.digest (wordsOf env (handles n).path[l].1) := by
+  simp [extract]
+
+theorem extract_bits (n : Nat) (env : Env) (l : Nat) (hl : l < n) :
+    (extract n env).bits[l] = (handles n).path[l].2.term.eval env 0 := by
+  simp [extract]
+
+/-- A bit of a digest of handles is a bit of a handle. -/
+theorem digestBit_wordsOf (env : Env) (v : Vector (Value 32) 8) (j : Nat) (hj : j < 256) :
+    digestBit (Blake3.digest (wordsOf env v)) j =
+      (v[j / 32]'(by omega)).term.eval env (j % 32) := by
+  have lane : j % 32 < 32 := Nat.mod_lt _ (by omega)
+  rw [digestBit_digest _ _ hj, getElem_wordsOf, getLsbD_toWord]
+  simp [lane]
+
+/-- Each bit of the witness a witness's environment holds is a bit of a handle. -/
+theorem toBits_extract (n i : Nat) (hi : i < PathWitness.bitCount n) :
+    ∃ (t : Term) (j : Nat), ∀ env, (extract n env).toBits i = t.eval env j := by
+  unfold PathWitness.bitCount at hi
+  by_cases leaf : i < 256
+  · refine ⟨((handles n).leaf[i / 32]'(by omega)).term, i % 32, fun env => ?_⟩
+    simp only [PathWitness.toBits, leaf, ↓reduceIte]
+    exact digestBit_wordsOf env _ i leaf
+  · have layer : (i - 256) / 257 < n := by omega
+    by_cases sib : (i - 256) % 257 < 256
+    · have word : (i - 256) % 257 / 32 < 8 := by omega
+      refine ⟨(((handles n).path[(i - 256) / 257]'layer).1[(i - 256) % 257 / 32]'word).term,
+        (i - 256) % 257 % 32, fun env => ?_⟩
+      simp only [PathWitness.toBits, leaf, layer, sib, ↓reduceIte, ↓reduceDIte]
+      rw [extract_sib n env _ layer]
+      exact digestBit_wordsOf env _ _ sib
+    · refine ⟨((handles n).path[(i - 256) / 257]'layer).2.term, 0, fun env => ?_⟩
+      simp only [PathWitness.toBits, leaf, layer, sib, ↓reduceIte, ↓reduceDIte]
+      exact extract_bits n env _ layer
+
+/-- **The Merkle path's system holds a path.** It accepts every root that has a leaf, position
+and path; and whatever satisfies it holds, at fixed places, a leaf, position and path whose
+Merkle root is the public input's root. -/
+theorem decodes (n : Nat) : (circuit n).flat.Decodes encodePublic (PathWitness.bitCount n)
+    PathWitness.toBits (Relation n) := by
+  refine Circuit.decodes (circuit n) encodePublic (PathWitness.bitCount n) PathWitness.toBits
+    (Relation n) (extract n) rfl ?_ (toBits_distinct n) (toBits_extract n) ?_
+  · intro root w hrel
     exact ⟨_, complete n root w hrel⟩
+  · intro pub W hsat
+    obtain ⟨root, rfl⟩ := public_encodes pub
+    obtain ⟨w, hw, hrel⟩ := sound n root W hsat
+    have held : extract n ((circuit n).env (circuit n).compiled W) = w := Option.some.inj hw
+    exact ⟨root, rfl, held ▸ hrel⟩
 
 end Examples.MerklePath

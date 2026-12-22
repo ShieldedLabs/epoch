@@ -1,3 +1,4 @@
+import Epoch.Proofs.Arithmetization.Reads
 import Epoch.Proofs.Examples.Chains
 import Epoch.Proofs.Gadgets.Triangle
 import Epoch.Proofs.Arithmetization.Complete
@@ -692,13 +693,76 @@ theorem complete (x : Statement) (w : Signature) (hrel : Relation x w) :
   exact Circuit.complete_of_honest 8 program circuit.valid (encodePublic x)
     (program_honest x w hrel hlen _ hbits hroute)
 
-/-- **The chains' system accepts exactly the statements that have a signature.** -/
-theorem decides : circuit.flat.Decides encodePublic Relation := by
-  rw [Circuit.flat_eq]
-  refine ⟨rfl, fun pub => ⟨fun ⟨W, hsat⟩ => ?_, ?_⟩⟩
-  · obtain ⟨x, rfl⟩ := public_encodes pub
-    exact ⟨x, _, rfl, sound x W hsat⟩
-  · rintro ⟨x, w, rfl, hrel⟩
+/-- No two signatures are written as the same bits. -/
+theorem signatureBits_distinct (w w' : Signature)
+    (h : ∀ i < signatureBitCount, signatureBits w i = signatureBits w' i) : w = w' := by
+  obtain ⟨leaf, counter, values⟩ := w
+  obtain ⟨leaf', counter', values'⟩ := w'
+  unfold signatureBitCount chains at h
+  have hleaf : leaf = leaf' := BitVec.eq_of_getLsbD_eq fun j hj => by
+    have := h j (by omega)
+    simpa only [signatureBits, hj, ↓reduceIte] using this
+  have hcounter : counter = counter' := BitVec.eq_of_getLsbD_eq fun j hj => by
+    obtain ⟨k, hk⟩ : ∃ k, k = 16 + j := ⟨_, rfl⟩
+    have := h k (by omega)
+    have past : ¬ k < 16 := by omega
+    have below : k < 48 := by omega
+    have lane : k - 16 = j := by omega
+    simpa only [signatureBits, past, below, lane, ↓reduceIte] using this
+  have hvalues : values = values' := Vector.ext fun c hc => Vector.ext fun u hu =>
+    BitVec.eq_of_getLsbD_eq fun j hj => by
+      have hc' : c < 4 := hc
+      obtain ⟨k, hk⟩ : ∃ k, k = 48 + 128 * c + 32 * u + j := ⟨_, rfl⟩
+      have := h k (by omega)
+      have past : ¬ k < 16 := by omega
+      have past' : ¬ k < 48 := by omega
+      have chain : (k - 48) / 128 = c := by omega
+      have word : (k - 48) % 128 / 32 = u := by omega
+      have lane : (k - 48) % 32 = j := by omega
+      simp only [signatureBits, past, past', chain, word, lane, hc, ↓reduceIte,
+        ↓reduceDIte] at this
+      exact this
+  rw [hleaf, hcounter, hvalues]
+
+theorem extract_values (env : Env) (c u : Nat) (hc : c < chains) (hu : u < 4) :
+    (extract env).values[c][u] = wordOf env handles.values[c][u] := by
+  simp [extract]
+
+/-- Each bit of the signature a witness's environment holds is a bit of a handle. -/
+theorem signatureBits_extract (i : Nat) (hi : i < signatureBitCount) :
+    ∃ (t : Term) (j : Nat), ∀ env, signatureBits (extract env) i = t.eval env j := by
+  unfold signatureBitCount chains at hi
+  by_cases leaf : i < 16
+  · refine ⟨handles.leaf.term, i, fun env => ?_⟩
+    simp only [signatureBits, leaf, ↓reduceIte]
+    simp [extract, leaf]
+  · by_cases counter : i < 48
+    · have lane : i - 16 < 32 := by omega
+      refine ⟨handles.counter.term, i - 16, fun env => ?_⟩
+      simp only [signatureBits, leaf, counter, ↓reduceIte]
+      simp [extract, lane]
+    · have chain : (i - 48) / 128 < chains := by unfold chains; omega
+      have word : (i - 48) % 128 / 32 < 4 := by omega
+      have lane : (i - 48) % 32 < 32 := Nat.mod_lt _ (by omega)
+      refine ⟨((handles.values[(i - 48) / 128]'chain)[(i - 48) % 128 / 32]'word).term,
+        (i - 48) % 32, fun env => ?_⟩
+      simp only [signatureBits, leaf, counter, chain, ↓reduceIte, ↓reduceDIte]
+      rw [extract_values env _ _ chain word, getLsbD_toWord]
+      simp [lane]
+
+/-- **The chains' system holds a signature.** It accepts every statement that has a signature;
+and whatever satisfies it holds, at fixed places, a signature in the relation with the public
+input's statement. -/
+theorem decodes :
+    circuit.flat.Decodes encodePublic signatureBitCount signatureBits Relation := by
+  refine Circuit.decodes circuit encodePublic signatureBitCount signatureBits Relation
+    extract rfl ?_ signatureBits_distinct signatureBits_extract ?_
+  · intro x w hrel
     exact ⟨_, complete x w hrel⟩
+  · intro pub W hsat
+    -- `obtain` here makes Lean evaluate the circuit.
+    refine (public_encodes pub).elim fun x hx => ?_
+    subst hx
+    exact ⟨x, rfl, sound x W hsat⟩
 
 end Examples.Chains

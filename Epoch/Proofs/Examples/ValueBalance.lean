@@ -1,3 +1,4 @@
+import Epoch.Proofs.Arithmetization.Reads
 import Epoch.Proofs.Arithmetization.Complete
 import Epoch.Examples.ValueBalance
 import Epoch.Proofs.Gadgets.Balance
@@ -164,16 +165,60 @@ theorem complete (n : Nat) : (reduction n).Complete (Relation n) :=
   fun x w hrel => Circuit.complete_of_honest 2 (program n) (circuit n).valid (encodePublic x)
     (program_honest n x w hrel)
 
-/-- **The value balance's system, for at least one action and fewer than `2 ^ 63`, accepts
-exactly the statements whose values balance.** -/
-theorem decides (n : Nat) (h0 : 0 < n) (hn : n < 2 ^ 63) :
-    (circuit n).flat.Decides encodePublic (Relation n) := by
-  rw [Circuit.flat_eq]
-  refine ⟨rfl, fun pub => ⟨fun ⟨W, hsat⟩ => ?_, ?_⟩⟩
-  · obtain ⟨x, rfl⟩ := public_encodes n h0 pub W hsat
-    obtain ⟨w, -, hrel⟩ := sound n hn x W hsat
-    exact ⟨x, w, rfl, hrel⟩
-  · rintro ⟨x, w, rfl, hrel⟩
+/-- No two actions' values are written as the same bits. -/
+theorem valuesBits_distinct (n : Nat) (w w' : Values n)
+    (h : ∀ i < valuesBitCount n, valuesBits w i = valuesBits w' i) : w = w' := by
+  unfold valuesBitCount at h
+  -- Bit `j` of action `a` is bit `k` of the values.
+  have at' : ∀ (a j k : Nat), a < n → j < 128 → k = 128 * a + j →
+      k < 128 * n ∧ k / 128 = a ∧ k % 128 = j := fun a j k ha hj hk => by
+    have : 128 * (a + 1) ≤ 128 * n := Nat.mul_le_mul_left _ ha
+    omega
+  refine Vector.ext fun a ha => Prod.ext ?_ ?_
+  · apply BitVec.eq_of_getLsbD_eq
+    intro j hj
+    obtain ⟨k, hk⟩ : ∃ k, k = 128 * a + j := ⟨_, rfl⟩
+    obtain ⟨below, action, within⟩ := at' a j k ha (by omega) hk
+    have := h k below
+    simp only [valuesBits, action, within, ha, hj, ↓reduceIte, ↓reduceDIte] at this
+    exact this
+  · apply BitVec.eq_of_getLsbD_eq
+    intro j hj
+    obtain ⟨k, hk⟩ : ∃ k, k = 128 * a + (64 + j) := ⟨_, rfl⟩
+    obtain ⟨below, action, within⟩ := at' a (64 + j) k ha (by omega) hk
+    have := h k below
+    have high : ¬ 64 + j < 64 := by omega
+    have lane : 64 + j - 64 = j := by omega
+    simp only [valuesBits, action, within, ha, high, lane, ↓reduceIte, ↓reduceDIte] at this
+    exact this
+
+/-- Each bit of the values a witness's environment holds is a bit of a handle. -/
+theorem valuesBits_extract (n i : Nat) (hi : i < valuesBitCount n) :
+    ∃ (t : Term) (j : Nat), ∀ env, valuesBits (extract n env) i = t.eval env j := by
+  unfold valuesBitCount at hi
+  have action : i / 128 < n := by omega
+  by_cases spent : i % 128 < 64
+  · refine ⟨((handles n)[i / 128]'action).1.term, i % 128, fun env => ?_⟩
+    simp only [valuesBits, action, spent, ↓reduceIte, ↓reduceDIte]
+    simp [extract, spent]
+  · have lane : i % 128 - 64 < 64 := by omega
+    refine ⟨((handles n)[i / 128]'action).2.term, i % 128 - 64, fun env => ?_⟩
+    simp only [valuesBits, action, spent, ↓reduceIte, ↓reduceDIte]
+    simp [extract, lane]
+
+/-- **The value balance's system holds the values.** For at least one action and fewer than
+`2 ^ 63`, it accepts every statement whose values balance; and whatever satisfies it holds, at
+fixed places, values that are zero unless enabled and have the statement's balance. -/
+theorem decodes (n : Nat) (h0 : 0 < n) (hn : n < 2 ^ 63) :
+    (circuit n).flat.Decodes encodePublic (valuesBitCount n) valuesBits (Relation n) := by
+  refine Circuit.decodes (circuit n) encodePublic (valuesBitCount n) valuesBits (Relation n)
+    (extract n) rfl ?_ (valuesBits_distinct n) (valuesBits_extract n) ?_
+  · intro x w hrel
     exact ⟨_, complete n x w hrel⟩
+  · intro pub W hsat
+    obtain ⟨x, rfl⟩ := public_encodes n h0 pub W hsat
+    obtain ⟨w, hw, hrel⟩ := sound n hn x W hsat
+    have held : extract n ((circuit n).env (circuit n).compiled W) = w := Option.some.inj hw
+    exact ⟨x, rfl, held ▸ hrel⟩
 
 end Examples.ValueBalance

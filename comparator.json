@@ -2,10 +2,10 @@
   "challenge_module": "Statements",
   "solution_module": "Epoch.Theorems",
   "theorem_names": [
-    "Examples.MerklePath.decides",
-    "Examples.ValueBalance.decides",
-    "Examples.Chains.decides",
-    "VK.check_decides"
+    "Examples.MerklePath.decodes",
+    "Examples.ValueBalance.decodes",
+    "Examples.Chains.decodes",
+    "VK.check_decodes"
   ],
   "permitted_axioms": [
     "propext",

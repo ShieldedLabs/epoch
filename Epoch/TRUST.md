@@ -9,7 +9,7 @@ Lean, which are checked by compiled code, and which do not exist yet.
 | Link | Checked by | State |
 |---|---|---|
 | 1. The specification says what is wanted | review, and test vectors | written |
-| 2. A circuit's system accepts exactly the public inputs of the statements that have a witness in the relation (`decides`) | Lean's kernel | proved for the Merkle path, the value balance and the chains |
+| 2. A circuit's system accepts every statement that has a witness in the relation, and whatever satisfies it holds such a witness at fixed places (`decodes`) | Lean's kernel | proved for the Merkle path, the value balance and the chains |
 | 3. The system as the prover is given it, over one vector with the unit and the public words as its prefix, accepts those words exactly when the circuit's system accepts the public input (`Circuit.exported_prefixes`) | Lean's kernel, once for every circuit | proved |
 | 4. The bytes written, as `VK.readSystem` reads them, are a system that accepts what the circuit's accepts, if `VK.check` is true of them (`VK.check_prefixes`) | Lean's kernel, once for every circuit and file; Lean's compiler running the check on each file | proved; the check is run compiled |
 | 5. The prover and verifier read the bytes, once packed into the one file they take, as that system, and the verifier's evaluation of it is the system's | their implementation | outside this repository; that they load the same constraints is tested, their evaluation is not but by step 4's runs |
@@ -17,17 +17,18 @@ Lean, which are checked by compiled code, and which do not exist yet.
 | 7. The witness the prover computes is one the system accepts | Lean's kernel for the generator in Lean; a comparison in CI for the two faster generators | proved of one generator, tested of the others |
 
 What a person must read to know what links 2, 3 and 4 say is `Statements.lean` and the files in
-`Epoch/Spec`, and nothing else: 655 lines for what the circuits accept (links 2 and 3), and 333
+`Epoch/Spec`, and nothing else: 731 lines for what the circuits accept and hold (links 2 and 3), and 333
 for what a verifying key's bytes mean (link 4). `lake env lean Surface.lean` lists and counts
 them, and fails if a statement reads anything outside them but a circuit by name. The compiler,
 the circuits and their gadgets are not among them, and the proofs, which only the kernel need
 read, are in `Epoch/Proofs`.
 
-There are four statements: one for each circuit, saying what its system accepts (link 2), and
-`VK.check_decides`, which takes links 3 and 4 together: bytes that `VK.check` accepts as the
-key of a circuit for a specification are, as `VK.readSystem` reads them, a system that accepts
-between the unit and the padding exactly what the specification allows. The theorems named at
-links 3 and 4 below are its two steps, proved in `Epoch/Proofs` and not statements.
+There are four statements: one for each circuit, saying what its system accepts and what a
+witness that satisfies it holds (link 2), and `VK.check_decodes`, which takes links 3 and 4
+together: bytes that `VK.check` accepts as the key of such a circuit are, as `VK.readSystem`
+reads them, a system that between the unit and the padding accepts what the specification
+allows, and whose every satisfying vector holds a witness of it at fixed places. The theorems
+named at links 3 and 4 below are its steps, proved in `Epoch/Proofs` and not statements.
 
 ## The chain
 
@@ -71,23 +72,28 @@ links 3 and 4 below are its two steps, proved in `Epoch/Proofs` and not statemen
    - **Circuits** (`Epoch/Proofs/Examples`). A circuit's proof composes its program's
      specification from the gadgets', and reads it as the statement's specification.
 
-   The top-level theorem of a circuit says which public inputs its system accepts, that is,
-   has a satisfying witness on (`System.Decides`, `Epoch/Spec/R1CS.lean`): exactly the encodings of
-   the statements that have a witness in the relation. Its two directions are soundness with
-   the fact that the system is satisfied on no other public input, and completeness. Nothing
-   else of the system need be known, so its definition is not part of what is proved.
+   The top-level theorem of a circuit is `System.Decodes` of its system
+   (`Epoch/Spec/R1CS.lean`), which says two things. Every statement that has a witness in the
+   relation is accepted. And there are places in the prover's vector, fixed before any
+   statement or vector is, such that whatever satisfies the system on a public input, the
+   public input encodes a statement and the bits at those places are a witness of it in the
+   relation, written as bits by a function of the specification (`toBits`) that writes no two
+   witnesses the same. A relation with a hash in it has a witness for nearly every statement,
+   so that one exists says little; this says the prover's vector holds one, and a reader of
+   fixed bits cannot search for it. Each bit read is an XOR of the vector's bits and a
+   constant, which every value of the builder is (`Circuit.isRead_eval`). Nothing else of the
+   system need be known, so its definition is not part of what is proved. That a system
+   accepts exactly the statements with a witness follows.
 
-   For the Merkle path, at every depth, `Examples.MerklePath.decides`: the system accepts
-   exactly the public inputs of the roots that some leaf, position and path have as their
-   Merkle root. For the value balance, a second circuit, with sums wider than a word, guards
-   and public values narrower than one, `Examples.ValueBalance.decides`, for at least one
-   action and fewer than `2 ^ 63`: the system accepts exactly the public inputs of the
-   statements for which some values are zero unless their kind is enabled and have the
-   statement's balance. With no action nothing reads the word of flags, and the theorem does
-   not hold. For the chains, a third circuit, with hash keys that depend on secrets, digits
-   read out of a digest and routing by private inputs, `Examples.Chains.decides`: the system
-   accepts exactly the public inputs of the statements for which some one-time signature has
-   digits that sum as they must and chain ends whose hash is the key.
+   For the Merkle path, at every depth, `Examples.MerklePath.decodes`: a satisfying vector
+   holds a leaf, position and path whose Merkle root is the public input's. For the value
+   balance, a second circuit, with sums wider than a word, guards and public values narrower
+   than one, `Examples.ValueBalance.decodes`, for at least one action and fewer than `2 ^ 63`:
+   it holds values that are zero unless their kind is enabled and have the statement's
+   balance. With no action nothing reads the word of flags, and the theorem does not hold.
+   For the chains, a third circuit, with hash keys that depend on secrets, digits read out of
+   a digest and routing by private inputs, `Examples.Chains.decodes`: it holds a one-time
+   signature whose digits sum as they must and whose chain ends hash to the key.
 
    Each is proved from three theorems that say more, and are not top-level statements:
    `sound`, that every satisfying witness decodes, by a named decoder, to a witness in the
@@ -109,8 +115,8 @@ links 3 and 4 below are its two steps, proved in `Epoch/Proofs` and not statemen
    two files: its verifying key, `NAME.vk`, which is the constraints and nothing else, and what
    the prover needs beyond it, `NAME.pk`. The exporter is not
    proved, and need not be trusted for soundness: `lake exe check-vk` reads the key back from
-   disk and runs `VK.check` on its bytes, and `VK.check_prefixes` says that bytes it accepts are
-   a system that accepts exactly what the circuit's does. What the bytes mean is `VK.readSystem`
+   disk and runs `VK.check` on its bytes, and `VK.check_decodes` says that bytes it accepts are
+   a system that accepts what the circuit's does and whose satisfying vectors hold what its do. What the bytes mean is `VK.readSystem`
    (`Epoch/Spec/VK.lean`), which is audited and passes over no byte. No theorem is about the
    prover's file: a wrong one can stop a proof from being made, and not make a false one verify.
    That rests on their loader: it makes the copy checks its verifier uses from the prover's
@@ -213,7 +219,7 @@ links 3 and 4 below are its two steps, proved in `Epoch/Proofs` and not statemen
 - The verifier's caller, to give the prefix `Circuit.exported_prefixes` is about: the unit, the
   public words, and padding of zero.
 - The driver of `check-vk` (`Epoch/Check/VKFile.lean`), for which circuit a name on its
-  command line means: `VK.check_prefixes` is about the circuit `VK.check` is given.
+  command line means: `VK.check_decodes` is about the circuit `VK.check` is given.
 - The prover and verifier, for steps 5 and 6. That includes the verifier's moving of the
   regions, which is right only if it gives each word used a place of its own and changes every
   reference to match.
@@ -233,9 +239,10 @@ links 3 and 4 below are its two steps, proved in `Epoch/Proofs` and not statemen
   `VK.check` as compiled code (step 4), so it rests on Lean's compiler. The theorem holds for a
   kernel's evaluation of the check as well, which is not done.
 - **The loader and the verifier's evaluation** (step 5).
-- **The witness named.** A top-level statement says a satisfying witness exists, not which
-  program computes it. That the generator in Lean does is proved (`complete`); it is not a
-  top-level statement.
+- **The witness an honest prover makes.** A top-level statement says every statement with a
+  witness is accepted, not which program computes the satisfying vector, nor that for each
+  witness of the relation there is a satisfying vector that holds that one. That the generator
+  in Lean computes one is proved (`complete`); it is not a top-level statement.
 - **Extraction.** There is no model of an extractor, its probability of success, or its
   running time.
 
@@ -270,7 +277,7 @@ links 3 and 4 below are its two steps, proved in `Epoch/Proofs` and not statemen
 - **Nothing evaluates a program.** A circuit's handles are `@[irreducible]`, with an `_eq`
   lemma proved in its defining module. Proofs never use `rfl`, `show` or `decide` against a
   circuit's rows or a chip. The one thing read off a circuit by `rfl` is its number of public
-  words, where `decides` begins.
+  words, where `decodes` begins.
 - **A specification's hypotheses are about how a call is built, never about witness values.**
   Each hypothesis is an obligation every caller meets when it builds the call: a length, a
   width, how a message is laid out. The prover chooses the witness, so a hypothesis on a value

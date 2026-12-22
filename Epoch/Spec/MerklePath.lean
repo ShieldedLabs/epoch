@@ -36,6 +36,22 @@ with its path, is `root`. -/
 def Relation (n : Nat) (root : Digest) (w : PathWitness n) : Prop :=
   merkleRoot w.leaf (posOf w.bits.toList) w.sib.toList = root
 
+/-- Bit `j` of a digest: bit `j % 32` of its little-endian 32-bit word `j / 32`. -/
+def digestBit (d : Digest) (j : Nat) : Bool :=
+  ((Blake3.keyWords d)[j / 32]?.getD 0).getLsbD (j % 32)
+
+/-- The number of bits a witness is written as. -/
+def PathWitness.bitCount (n : Nat) : Nat := 256 + 257 * n
+
+/-- A witness, as bits: the leaf's 256, then for each layer from the leaf up its sibling's 256
+and its position's one. -/
+def PathWitness.toBits {n : Nat} (w : PathWitness n) (i : Nat) : Bool :=
+  if i < 256 then digestBit w.leaf i
+  else if h : (i - 256) / 257 < n then
+    if (i - 256) % 257 < 256 then digestBit w.sib[(i - 256) / 257] ((i - 256) % 257)
+    else w.bits[(i - 256) / 257]
+  else false
+
 /-- The public input of root `root`: its little-endian 32-bit words `2 * j` and `2 * j + 1` are
 the low and high halves of public word `j`. -/
 def encodePublic (root : Digest) : R1CS.PublicInput 4 :=

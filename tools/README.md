@@ -16,7 +16,7 @@ be deleted without touching the Lean code.
   the reference's proving and verifying times for it. Its header has examples.
 
 What was measured during development, on an Apple M6 with 10 cores, best of 9; the reference's
-domain is fixed at 2^21 words, which is most of each time:
+domain is fixed at 2^21 words, and all but a few per cent of each time is that domain's:
 
 | Circuit | Command | 1 worker | 6 workers |
 |---|---|---|---|
@@ -25,5 +25,6 @@ domain is fixed at 2^21 words, which is most of each time:
 | the same, swap in its own chip | `... mix swapchip ...` | 331 ms | 95 to 96 ms |
 | the same, one chip for swap and every compression | `... mix onechip ...` | 331 ms | 96 to 99 ms |
 
-The differences between the three layouts are within the noise. None of these is a comparison
-with the reference's own transaction circuit.
+The differences between the three layouts are within the noise, and what differs between them
+is a small part of each time. None of these is a like-for-like comparison with the reference's
+own circuit.

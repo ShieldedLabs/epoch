@@ -135,16 +135,123 @@ theorem check_prefixes (circuit : Circuit) (forProver : Bool) (bytes : ByteArray
       (padCopies_prefixes h.left (circuit.exported_prefixes forProver))⟩
   · cases h
 
-/-- **Bytes that pass the check as the key of a circuit for `Spec` are a circuit for `Spec`,**
-over one vector: the system `readSystem` reads of them accepts, between the unit and the
-padding, exactly the encodings of the statements that have a witness meeting `Spec`. -/
-theorem check_decides {Stmt SemWit : Type} {publicWords : Nat} (circuit : Circuit)
+/-! ## What a vector holds -/
+
+/-- Every vector that satisfies `S'` holds, from one fixed offset, a witness of `S` on the same
+public input. -/
+def Carries (S' S : System) : Prop :=
+  ∃ (pad offset : Nat) (h : S'.publicWords = 1 + S.publicWords + pad),
+    ∀ (pub : PublicInput S.publicWords) (z : Witness S'.wordLog),
+      S'.Satisfies (h ▸ prefixOf pad pub) z →
+        S.Satisfies pub (fromVector (2 ^ S.wordLog) offset z)
+
+theorem exported_carries (circuit : Circuit) (forProver : Bool) :
+    Carries (circuit.exported forProver) circuit.flat := by
+  rw [circuit.exported_eq, circuit.flat_eq]
+  exact ⟨exportPad circuit.compiled forProver, exportOffset circuit.compiled forProver, rfl,
+    fun pub z hz => (vectorSystem_satisfies circuit.compiled.toSystem _ _ _ pub z).mp hz⟩
+
+theorem same_carries {S T U : System} (h : same S T = true) (c : Carries T U) :
+    Carries S U := by
+  obtain ⟨shape, a, b, c₁, copy⟩ := S
+  obtain ⟨shape', a', b', c', copy'⟩ := T
+  unfold same at h
+  split at h
+  · rename_i shapes
+    cases shapes
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨⟨⟨ha, hb⟩, hc⟩, hcopy⟩ := h
+    obtain ⟨pad, offset, words, carries⟩ := c
+    refine ⟨pad, offset, words, fun pub z hz => carries pub z ?_⟩
+    unfold System.Satisfies System.GatesHold System.CopiesHold at hz ⊢
+    simpa only [sameSide_eval ha, sameSide_eval hb, sameSide_eval hc, sameSide_eval hcopy]
+      using hz
+  · cases h
+
+theorem padCopies_carries {S U : System} {copyLog : Nat} (more : S.copyLog ≤ copyLog)
+    (c : Carries S U) : Carries (padCopies S copyLog) U := by
+  obtain ⟨pad, offset, words, carries⟩ := c
+  have most : S.numCopies ≤ 2 ^ copyLog := Nat.pow_le_pow_right (by omega) more
+  refine ⟨pad, offset, words, fun pub z hz => carries pub z ⟨hz.1, fun p => ?_⟩⟩
+  have := hz.2 ⟨p.val, Nat.lt_of_lt_of_le p.isLt most⟩
+  simpa [padCopies] using this
+
+theorem check_carries (circuit : Circuit) (forProver : Bool) (bytes : ByteArray)
+    (h : check circuit forProver bytes = true) :
+    ∃ S, readSystem bytes = some S ∧ Carries S circuit.flat := by
+  unfold check at h
+  split at h
+  · rename_i S read
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨S, read, same_carries h.right
+      (padCopies_carries h.left (exported_carries circuit forProver))⟩
+  · cases h
+
+/-- A bit of the witness a vector holds is the vector's, `offset` words on, and zero past the
+vector's end. -/
+theorem bit_fromVector {wordLog k : Nat} (offset p : Nat) (hp : p < 64 * 2 ^ wordLog)
+    (z : Witness k) :
+    Witness.bit (wordLog := wordLog) (fromVector (2 ^ wordLog) offset z) p =
+      if offset + p / 64 < 2 ^ k then z.bit (64 * offset + p) else false := by
+  have word : p / 64 < 2 ^ wordLog := by omega
+  have at' : (64 * offset + p) / 64 = offset + p / 64 := by omega
+  have lane : (64 * offset + p) % 64 = p % 64 := by omega
+  unfold Witness.bit fromVector
+  simp only [Fin.ofNat, Nat.mod_eq_of_lt word, at', lane]
+  split
+  · rename_i within
+    simp [Nat.mod_eq_of_lt within]
+  · simp
+
+/-- The places of a vector at which it holds the bits a read takes of its witness. -/
+def moved (k offset : Nat) (r : Read) : Read :=
+  ⟨r.places.filterMap fun p => if offset + p / 64 < 2 ^ k then some (64 * offset + p) else none,
+    r.flip⟩
+
+theorem moved_of {wordLog k : Nat} (offset : Nat) (z : Witness k) :
+    ∀ (places : List Nat) (flip : Bool), (∀ p ∈ places, p < 64 * 2 ^ wordLog) →
+      (moved k offset ⟨places, flip⟩).of z =
+        (Read.mk places flip).of (wordLog := wordLog) (fromVector (2 ^ wordLog) offset z)
+  | [], _, _ => rfl
+  | p :: ps, flip, bound => by
+    have ih := moved_of offset z ps (flip ^^ Witness.bit (wordLog := wordLog)
+      (fromVector (2 ^ wordLog) offset z) p) fun q hq => bound q (List.mem_cons_of_mem _ hq)
+    have hp := bit_fromVector offset p (bound p List.mem_cons_self) z
+    simp only [moved, Read.of, List.foldl_cons] at ih ⊢
+    rw [← ih, hp]
+    by_cases within : offset + p / 64 < 2 ^ k
+    · simp [within]
+    · simp [within]
+
+theorem moved_bound {k : Nat} (offset : Nat) (r : Read) :
+    ∀ p ∈ (moved k offset r).places, p < 64 * 2 ^ k := by
+  intro p hp
+  simp only [moved, List.mem_filterMap] at hp
+  obtain ⟨q, -, hq⟩ := hp
+  split at hq
+  · cases hq
+    omega
+  · cases hq
+
+/-- **Bytes that pass the check as the key of a circuit whose witnesses hold a witness of
+`Spec` are such a circuit,** over one vector: whatever satisfies the system `readSystem` reads
+of them, on the prefix a verifier gives, holds at fixed places a witness meeting `Spec`. -/
+theorem check_decodes {Stmt SemWit : Type} {publicWords : Nat} (circuit : Circuit)
     (forProver : Bool) (bytes : ByteArray) (encodePublic : Stmt → PublicInput publicWords)
-    (Spec : Stmt → SemWit → Prop) (h : check circuit forProver bytes = true)
-    (decides : circuit.flat.Decides encodePublic Spec) :
-    ∃ S, readSystem bytes = some S ∧ S.DecidesAsPrefix encodePublic Spec := by
-  obtain ⟨S, read, pad, words, prefixes⟩ := check_prefixes circuit forProver bytes h
-  obtain ⟨rfl, accepts⟩ := decides
-  exact ⟨S, read, pad, words, fun pub => (prefixes pub).trans (accepts pub)⟩
+    (bits : Nat) (toBits : SemWit → Nat → Bool) (Spec : Stmt → SemWit → Prop)
+    (h : check circuit forProver bytes = true)
+    (decodes : circuit.flat.Decodes encodePublic bits toBits Spec) :
+    ∃ S, readSystem bytes = some S ∧ S.DecodesAsPrefix encodePublic bits toBits Spec := by
+  obtain ⟨S, read, pad, offset, words, carries⟩ := check_carries circuit forProver bytes h
+  obtain ⟨S', read', pad', words', prefixes⟩ := check_prefixes circuit forProver bytes h
+  obtain rfl : S = S' := Option.some.inj (read.symm.trans read')
+  obtain rfl : pad = pad' := by omega
+  obtain ⟨rfl, complete, distinct, reads, bound, sound⟩ := decodes
+  refine ⟨S, read, pad, words, fun stmt w spec => (prefixes _).mpr (complete stmt w spec),
+    distinct, fun i => moved S.wordLog offset (reads i),
+    fun i _ => moved_bound offset (reads i), fun pub z sat => ?_⟩
+  obtain ⟨stmt, w, eq, spec, held⟩ := sound pub _ (carries pub z sat)
+  exact ⟨stmt, w, eq, spec, fun i hi =>
+    (moved_of offset z (reads i).places (reads i).flip (bound i hi)).trans (held i hi)⟩
 
 end VK

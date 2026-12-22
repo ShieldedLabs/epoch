@@ -108,7 +108,7 @@ jobs:
           done
 
       # Compiled code: each exported file of a circuit with a theorem, read back from disk, is
-      # that circuit's verifying key. `VK.check_prefixes` says what follows when `VK.check` is
+      # that circuit's verifying key. `VK.check_decodes` says what follows when `VK.check` is
       # true of a file; that it is true of these, and so that the theorem is of something, is
       # this step. With `fields`, it must also refuse the file with each field changed.
       - name: Check that the exported files are their circuits' verifying keys

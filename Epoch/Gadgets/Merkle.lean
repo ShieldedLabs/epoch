@@ -39,8 +39,7 @@ def node (inputs : NodeInputs) : CircuitM (Vector (Value 32) 8) := do
 /-- The Merkle node chip: a swap and a compression in one chip, so that a path is calls of it
 and nothing else, each node's result going to the next call. The reference prover has this
 layout as an experiment (`blake3Merkle`); it keeps the swap in the caller, in a circuit where
-the paths are too small a part to tell the two apart. In a circuit that is mostly Merkle paths
-this one measured much the faster. In a circuit shaped like the transaction (421 compressions,
+the paths are too small a part to tell the two apart. In a circuit shaped like the transaction (421 compressions,
 16 paths of depth 32, 16 actions) no difference in the reference prover's time was measured
 between the swap here, in a chip of its own, or in one chip with every compression: its time
 there is that of its fixed domain, and the differences were smaller than the noise. What does

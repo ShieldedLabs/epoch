@@ -17,7 +17,7 @@ repository defines can change how this file is read. It fails unless:
   audited (`Statements.lean` and `Epoch/Spec`), outside this repository, or
   *named*: a circuit, or a system of one. A named definition's value is not read, because a
   statement says which public inputs the system accepts, whatever the system is, and a named
-  definition may be nowhere else in a statement: not beside the system that `Decides`, in a
+  definition may be nowhere else in a statement: not beside the system that `Decodes`, in a
   hypothesis or in a conclusion. A program a statement *assumes*
   accepted is not read either: `VK.check`, and only in hypotheses `VK.check … = true` of the
   statement itself. Every module that is not Lean's own counts, whichever library it is in.
@@ -62,15 +62,15 @@ def acceptance (type : Expr) : Option (Name × Array Expr) :=
   | _ => none
 
 /-- The constants of `e` that are not in a system it says something of: all but those of the
-system of `System.Decides` and of `System.DecidesAsPrefix`. A named definition may be only
+system of `System.Decodes` and of `System.DecodesAsPrefix`. A named definition may be only
 there, where whatever it is, the statement says what it accepts. -/
 def beside (e : Expr) : Array Name :=
   let blank : Expr := .sort .zero
   (e.replace fun sub =>
     let (f, args) := (sub.getAppFn, sub.getAppArgs)
-    if f.isConstOf `R1CS.System.Decides && 3 < args.size then
+    if f.isConstOf `R1CS.System.Decodes && 3 < args.size then
       some (mkAppN f (args.set! 3 blank))
-    else if f.isConstOf `R1CS.System.DecidesAsPrefix && 3 < args.size then
+    else if f.isConstOf `R1CS.System.DecodesAsPrefix && 3 < args.size then
       some (mkAppN f (args.set! 3 blank))
     else none).getUsedConstants
 

@@ -139,30 +139,57 @@ def System.CopiesHold (S : System) (pub : PublicInput S.publicWords) (W : Witnes
 def System.Satisfies (S : System) (pub : PublicInput S.publicWords) (W : Witness S.wordLog) : Prop :=
   S.GatesHold pub W ∧ S.CopiesHold pub W
 
-/-! ## 2. What a System Accepts
+/-! ## 2. What a System Accepts, and What Its Witnesses Hold
 
-A proof system for `S` shows, of a public input, that some witness satisfies `S` on it. So what a
-circuit proves is fixed by the public inputs its system accepts, whatever the system's gates
-are: `System.Decides` says which those are, and nothing else of the system need be read.
+A proof system for `S` shows, of a public input, that the prover has a witness that satisfies
+`S` on it. So what a circuit proves is fixed by which public inputs its system can be satisfied
+on, and what a satisfying witness holds, whatever the system's gates are: `System.Decodes` says
+both, and nothing else of the system need be read. A relation with a hash in it has a witness
+for nearly every statement, so that one exists says little: what matters is that the prover's
+witness holds one, at places fixed before the statement is.
 -/
 
 /-- `S` accepts `pub`: some witness satisfies it on `pub`. -/
 def System.Accepts (S : System) (pub : PublicInput S.publicWords) : Prop :=
   ∃ W : Witness S.wordLog, S.Satisfies pub W
 
-/-- **`S` is a circuit for `Spec`:** it has `publicWords` public words, and the public inputs it
-accepts are exactly the encodings of the statements that have a semantic witness meeting
-`Spec`. -/
-def System.Decides {Stmt SemWit : Type} {publicWords : Nat} (S : System)
-    (encodePublic : Stmt → PublicInput publicWords) (Spec : Stmt → SemWit → Prop) : Prop :=
-  ∃ h : S.publicWords = publicWords, ∀ pub : PublicInput publicWords,
-    S.Accepts (h ▸ pub) ↔ ∃ (stmt : Stmt) (w : SemWit), pub = encodePublic stmt ∧ Spec stmt w
+/-- Bit `p` of a witness: bit `p % 64` of word `p / 64`. -/
+def Witness.bit {wordLog : Nat} (W : Witness wordLog) (p : Nat) : Bool :=
+  (W (Fin.ofNat _ (p / 64))).getLsbD (p % 64)
+
+/-- How one bit is read of a witness: the XOR of its bits at `places`, and of `flip`. -/
+structure Read where
+  /-- The places of the witness's bits read. -/
+  places : List Nat
+  /-- Whether the bit is flipped. -/
+  flip : Bool
+
+/-- The bit `r` reads of `W`. -/
+def Read.of {wordLog : Nat} (r : Read) (W : Witness wordLog) : Bool :=
+  r.places.foldl (fun b p => b ^^ W.bit p) r.flip
+
+/-- **`S` is a circuit for `Spec`, whose witnesses hold a witness of `Spec`.** It has
+`publicWords` public words. Every statement with a semantic witness meeting `Spec` is accepted.
+A semantic witness is `bits` bits, as `toBits` writes it, and no two are written the same. And
+there are fixed places, the same for every statement and witness, such that whatever satisfies
+`S` on a public input, the public input encodes a statement, and the bits at those places are a
+semantic witness of it meeting `Spec`, as `toBits` writes it. -/
+def System.Decodes {Stmt SemWit : Type} {publicWords : Nat} (S : System)
+    (encodePublic : Stmt → PublicInput publicWords) (bits : Nat) (toBits : SemWit → Nat → Bool)
+    (Spec : Stmt → SemWit → Prop) : Prop :=
+  ∃ h : S.publicWords = publicWords,
+    (∀ (stmt : Stmt) (w : SemWit), Spec stmt w → S.Accepts (h ▸ encodePublic stmt)) ∧
+    (∀ w w' : SemWit, (∀ i < bits, toBits w i = toBits w' i) → w = w') ∧
+    ∃ reads : Nat → Read, (∀ i < bits, ∀ p ∈ (reads i).places, p < 64 * 2 ^ S.wordLog) ∧
+      ∀ (pub : PublicInput publicWords) (W : Witness S.wordLog), S.Satisfies (h ▸ pub) W →
+        ∃ (stmt : Stmt) (w : SemWit), pub = encodePublic stmt ∧ Spec stmt w ∧
+          ∀ i < bits, (reads i).of W = toBits w i
 
 /-! ## 3. A System as One Vector
 
 A prover that commits to one vector of words holds the public input in it: the vector begins
 with a word whose value is one, the unit, then the public words, then words of zero, and a
-verifier gives those words itself. `System.DecidesAsPrefix` is `System.Decides` of a system read
+verifier gives those words itself. `System.DecodesAsPrefix` is `System.Decodes` of a system read
 that way.
 -/
 
@@ -173,13 +200,20 @@ def prefixOf {publicWords : Nat} (pad : Nat) (pub : PublicInput publicWords) :
   fun i => if i.val = 0 then 1#64
     else if h : i.val - 1 < publicWords then pub ⟨i.val - 1, h⟩ else 0#64
 
-/-- **`S` is a circuit for `Spec`, over one vector:** its public words are the unit,
-`publicWords` words and some words of zero, and the words it accepts between those are exactly
-the encodings of the statements that have a semantic witness meeting `Spec`. -/
-def System.DecidesAsPrefix {Stmt SemWit : Type} {publicWords : Nat} (S : System)
-    (encodePublic : Stmt → PublicInput publicWords) (Spec : Stmt → SemWit → Prop) : Prop :=
-  ∃ (pad : Nat) (h : S.publicWords = 1 + publicWords + pad), ∀ pub : PublicInput publicWords,
-    S.Accepts (h ▸ prefixOf pad pub) ↔
-      ∃ (stmt : Stmt) (w : SemWit), pub = encodePublic stmt ∧ Spec stmt w
+/-- **`S` is a circuit for `Spec`, over one vector, whose witnesses hold a witness of `Spec`:**
+`System.Decodes`, with the public words between the unit and some words of zero, as a verifier
+gives them. -/
+def System.DecodesAsPrefix {Stmt SemWit : Type} {publicWords : Nat} (S : System)
+    (encodePublic : Stmt → PublicInput publicWords) (bits : Nat) (toBits : SemWit → Nat → Bool)
+    (Spec : Stmt → SemWit → Prop) : Prop :=
+  ∃ (pad : Nat) (h : S.publicWords = 1 + publicWords + pad),
+    (∀ (stmt : Stmt) (w : SemWit), Spec stmt w →
+      S.Accepts (h ▸ prefixOf pad (encodePublic stmt))) ∧
+    (∀ w w' : SemWit, (∀ i < bits, toBits w i = toBits w' i) → w = w') ∧
+    ∃ reads : Nat → Read, (∀ i < bits, ∀ p ∈ (reads i).places, p < 64 * 2 ^ S.wordLog) ∧
+      ∀ (pub : PublicInput publicWords) (W : Witness S.wordLog),
+        S.Satisfies (h ▸ prefixOf pad pub) W →
+          ∃ (stmt : Stmt) (w : SemWit), pub = encodePublic stmt ∧ Spec stmt w ∧
+            ∀ i < bits, (reads i).of W = toBits w i
 
 end R1CS

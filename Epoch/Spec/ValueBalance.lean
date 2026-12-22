@@ -30,6 +30,15 @@ def Relation (n : Nat) (x : Statement) (w : Values n) : Prop :=
     ((w.toList.map (·.1.toNat)).sum : Int) - ((w.toList.map (·.2.toNat)).sum : Int) =
       x.balance.toInt
 
+/-- The number of bits `n` actions' values are written as. -/
+def valuesBitCount (n : Nat) : Nat := 128 * n
+
+/-- Values, as bits: for each action, its spent value's 64 bits, then its new value's. -/
+def valuesBits {n : Nat} (w : Values n) (i : Nat) : Bool :=
+  if h : i / 128 < n then
+    if i % 128 < 64 then w[i / 128].1.getLsbD (i % 128) else w[i / 128].2.getLsbD (i % 128 - 64)
+  else false
+
 /-- The word of flags: bit 0 is whether spends are enabled, bit 1 whether outputs are. -/
 def flagsWord (x : Statement) : BitVec 64 :=
   BitVec.ofNat 64 (x.enableSpends.toNat + 2 * x.enableOutputs.toNat)

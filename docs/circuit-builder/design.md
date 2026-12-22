@@ -13,10 +13,10 @@ design.
    as the reference's, word for word. Nothing found rules out what the reference does for
    speed; two things its builder does are not done yet (`Epoch/TRUST.md`, "Known costs").
 3. **Soundness and completeness, checked by Lean's kernel.** One theorem for each example: its
-   system accepts a public input exactly when the specification's relation holds. One more
-   carries that to the bytes of a checked verifying key.
+   system accepts every statement that has a witness, and whatever satisfies it holds a
+   witness of the relation at fixed places. One more carries that to a checked key's bytes.
 4. **A small audit surface.** What a person reads to know what is proved is `Statements.lean`
-   and `Epoch/Spec`: about 655 lines for what the circuits accept and 333 for what a key's
+   and `Epoch/Spec`: about 730 lines for what the circuits accept and 333 for what a key's
    bytes mean. CI checks that the statements read nothing else. Proofs, gadgets and the
    compiler need no audit.
 5. **Three proved examples:** a Merkle path (hashing, chip calls), a value balance for
@@ -32,7 +32,7 @@ design.
 ## What it does not seek to do
 
 - **The transaction circuit**, or theorems for the three circuits of item 6.
-- **A comparison of speed with the reference's own circuit**, which waits for ours. Where a
+- **A like-for-like comparison of speed with the reference's own circuit**, which needs ours. Where a
   layout choice is open (the Merkle node), the code says so and keeps both to measure.
 - **A new prover or verifier, or changes to the reference upstream.** CI patches a copy to take
   our circuits (`Epoch/TRUST.md`, step 5).
