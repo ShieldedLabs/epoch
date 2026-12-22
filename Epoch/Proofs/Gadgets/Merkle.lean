@@ -67,7 +67,7 @@ theorem node_spec (inputs : NodeInputs) :
   obtain ⟨key, child, sibling, bit⟩ := inputs
   unfold node
   refine Spec.seq (swap_spec bit child sibling) fun swapped =>
-    (compress_spec _).mono fun r env h hswap => ?_
+    (compression_spec _).mono fun r env h hswap => ?_
   have hbit : (wordOf env bit).getLsbD 0 = bit.term.eval env 0 := by simp
   show wordsOf env r = if (wordOf env bit).getLsbD 0 then
       keyedNode (wordsOf env key) (wordsOf env sibling) (wordsOf env child)
@@ -137,14 +137,13 @@ theorem wordsOf_domainKeyValues (env : Env) (name : String) :
   simp [wordsOf, domainKeyValues, wordOf_constant]
 
 /-- **One layer of a Merkle path.** The node's words are the layer above the child's, with the
-sibling and bit the call holds: the call rule, of the node program's specification. -/
+sibling and bit the layer holds. -/
 theorem merkleStep_spec (key child : Vector (Value 32) 8) :
     Spec (merkleStep key child) fun r env => wordsOf env r.2 =
       layerStep (wordsOf env child) (wordsOf env key, wordsOf env r.1.1, r.1.2.term.eval env 0) := by
   unfold merkleStep
-  refine Spec.seq (callWhere_spec_args (I := NodeInputs) (O := Vector (Value 32) 8)
-    (program := node) (R := fun i o => o = nodeWords i) node_spec _ _)
-    fun ⟨⟨_, _, sibling, bit⟩, out⟩ => Spec.pure fun env hout => ?_
+  refine Spec.seq (Spec.true _) fun sibling => Spec.seq (Spec.true _) fun bit =>
+    Spec.seq (node_spec (key, child, sibling, bit)) fun out => Spec.pure fun env hout _ _ => ?_
   have hbit : (wordOf env bit).getLsbD 0 = bit.term.eval env 0 := by simp
   show wordsOf env out = if bit.term.eval env 0 then
       keyedNode (wordsOf env key) (wordsOf env sibling) (wordsOf env child)
@@ -198,7 +197,7 @@ theorem node_honest (inputs : NodeInputs) {c : Counters} {pre : Env → Prop}
   obtain ⟨hk, hc, hs, hb⟩ := hin
   unfold node
   refine Honest.seq (swap_honest bit child sibling hb hc hs) fun swapped c₁ h₁ hswapped =>
-    compress_honest _ ?_
+    compression_honest _ ?_
   simp only [below_prod, below_value]
   refine ⟨by scope, below_ofFn fun j => ?_, below_constant _ _ _, below_constant _ _ _,
     below_constant _ _ _⟩
@@ -221,32 +220,14 @@ theorem merkleStep_honest (key child : Vector (Value 32) 8) (sib : Vector (BitVe
       (fun r e => wordsOf e r.1.1 = sib ∧ wordOf e r.1.2 = bit)
       (bitsOf sib ++ [fun i => bit.getLsbD i]) := by
   unfold merkleStep
-  -- What the prover gives the chip's inputs: the key, the child, and the layer.
-  let given : NodeInputs :=
-    (key, child, Wires.constant (α := Vector (Value 32) 8 × Value 1) (sib, bit))
-  refine Honest.seq (callWhere_honest_given (I := NodeInputs) (O := Vector (Value 32) 8)
-    (program := node) (P := fun _ => True) (R := fun _ _ => True)
-    (ps := Wires.bits (α := Vector (Value 32) 8 × Value 1) (sib, bit))
-    (node_honest _ (below_ofVectors NodeInputs)) _ _ given ?_ (fun hpos => ?_)
-    fun _ _ => trivial) (fun ⟨⟨_, _, sibling, bit'⟩, out⟩ c₁ h₁ hscope =>
-      Honest.pure ?_ fun e he => ?_) ?_
-  · exact (below_prod _).mpr ⟨hk, (below_prod _).mpr ⟨hc, below_wiresConstant c _⟩⟩
-  · -- The key and the child are given as they are; the layer is the chip's own inputs.
-    -- Stated first, then given: the private inputs agree only up to computation.
-    have h := argsGiven_prod (argsGiven_given hpos 0 hk)
-      (argsGiven_prod (argsGiven_given hpos _ hc)
-        (argsGiven_private (α := Vector (Value 32) 8 × Value 1) c.frames _ (sib, bit)))
-    exact h
-  · simp only [below_prod] at hscope
-    obtain ⟨⟨-, -, hs, hb⟩, hout⟩ := hscope
-    exact ⟨(below_prod _).mpr ⟨hs, hb⟩, hout⟩
-  · have hread : (Wires.read e (sibling, bit') : Vector (BitVec 32) 8 × BitVec 1) = (sib, bit) :=
-      (congrArg (fun m => m.2.2) he.1.2).trans
-        (LawfulWires.read_constant (α := Vector (Value 32) 8 × Value 1) e (sib, bit))
-    exact ⟨congrArg Prod.fst hread, congrArg Prod.snd hread⟩
-  · show _ = ((List.ofFn fun i : Fin 8 => [fun j => sib[i].getLsbD j]).flatten ++ _) ++ []
-    rw [flatten_ofFn_singleton, List.append_nil]
-    rfl
+  refine Honest.seq (privateInputs_honest 8 32 sib) (fun sibling c₁ h₁ hs =>
+    Honest.seq (privateInput_honest 1 bit) (fun bit' c₂ h₂ hb =>
+      Honest.seq (node_honest (key, child, sibling, bit') ?_) (fun out c₃ h₃ hout =>
+        Honest.pure ⟨(below_prod _).mpr ⟨by scope, (below_value _).mpr (by scope)⟩, hout⟩
+          fun e he => ⟨Vector.ext fun i hi => by rw [getElem_wordsOf]; exact he.2.2.1 i hi,
+            he.2.1⟩) (by simp)) rfl) rfl
+  simp only [below_prod, below_value]
+  exact ⟨by scope, by scope, by scope, hb.1⟩
 
 /-- **A Merkle path**, holding the siblings and position bits given. -/
 theorem merklePath_honest {n : Nat} (sib : Vector (Vector (BitVec 32) 8) n)

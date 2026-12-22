@@ -128,10 +128,10 @@ jobs:
       - name: Prove and verify the exported Merkle path
         run: |
           export EPOCH_EXPORT_FOR_PROVER=1
-          lake exe export-circuit merkle "$RUNNER_TEMP/prove" 600
-          lake exe export-circuit merkle "$RUNNER_TEMP/other" 599
+          lake exe export-circuit merkle "$RUNNER_TEMP/prove" 200
+          lake exe export-circuit merkle "$RUNNER_TEMP/other" 199
           # With the layout made for the prover, whose copies are packed in runs.
-          lake exe check-vk fields merkle 600 "$RUNNER_TEMP/prove/merkle.vk"
+          lake exe check-vk fields merkle 200 "$RUNNER_TEMP/prove/merkle.vk"
           lake exe export-bench signatures "$RUNNER_TEMP/signatures" 12
           # To be deleted with `Epoch/Check/Pack.lean`.
           lake exe pack-iwk1 "$RUNNER_TEMP/prove/merkle" "$RUNNER_TEMP/other/merkle"

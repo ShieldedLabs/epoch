@@ -13,7 +13,7 @@ part of what a proof is about.
 
 `lake exe export-bench chain DIR N [inline|private]` writes a chain of `N` BLAKE3 compressions,
 as calls of the compression chip, inline, or with a private block of each call's own in the
-chip's columns. `export-bench mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]`
+chip's columns. `export-bench mix DIR COMPRESSIONS PATHS DEPTH [ACTIONS]`
 writes a circuit shaped like a transaction, and `export-bench signatures DIR COUNT` the chains
 example `COUNT` times in one circuit, which is large enough for the reference prover where the
 example alone is not; `export-bench nested DIR COUNT` writes chips that call chips. Each is
@@ -86,55 +86,29 @@ namespace Mix
 
 open Gadgets Gadgets.Blake3
 
-/-- The inputs of a compression with a swap of its block's halves built in. -/
-abbrev SwapCompressInputs :=
-  Vector (Value 32) 8 × Vector (Value 32) 8 × Vector (Value 32) 8 × Value 64 × Value 32 ×
-    Value 32 × Value 1
-
-/-- One chip for every compression: it swaps the halves of its block if its bit is set. -/
-def swapCompress : Template SwapCompressInputs (Vector (Value 32) 8) :=
-  Template.of "swap and compress" fun (key, x, y, counter, len, flags, bit) => do
-    let (left, right) ← swap bit x y
-    compress (key, halves left right, counter, len, flags)
-
-/-- One layer of a path, with the swap where `variant` puts it: `node` (the Merkle node chip),
-`swapchip` (the switch chip, `Gadgets.switch`, then the compression chip) or `onechip` (`swapCompress`). The sibling
-and the bit are private inputs of the chip that swaps. -/
-def layer (variant : String) (key child : Vector (Value 32) 8) :
-    CircuitM (Vector (Value 32) 8) := do
-  let flags := Value.constant 32 nodeFlags
-  match variant with
-  | "node" =>
-    let (_, out) ← merkleStep key child
-    return out
-  | "onechip" =>
-    let (_, out) ← callWhere swapCompress fun (_, _, sibling, _, _, _, bit) =>
-      (key, child, sibling, Value.constant 64 0, Value.constant 32 64, flags, bit)
-    return out
-  | _ =>
-    let (_, (left, right)) ← callWhere (switch 8) fun (_, layer) => (child, layer)
-    call compression (key, halves left right, Value.constant 64 0, Value.constant 32 64, flags)
+/-- A Merkle path of depth `depth` as one chip, as the reference has it: the swaps' rows are
+the chip's, once for every path, and each hash is a call of the compression chip. The leaf is
+the chip's input, and the siblings and bits are private inputs in its frame. -/
+def pathChip (depth : Nat) : Template (Vector (Value 32) 8) (Vector (Value 32) 8) :=
+  Template.of s!"merkle path {depth}" fun leaf => do
+    let (_, root) ← notePath depth leaf
+    return root
 
 /-- `compressions` compressions of one private block in a chain, then `paths` Merkle paths of
 depth `depth` from private leaves, then, if `actions` is not zero, the value balance of that
 many actions. The last chaining value and each root are public, and then the balance and the
 word of flags. -/
-def program (variant : String) (compressions paths depth actions : Nat) {n : Nat}
+def program (compressions paths depth actions : Nat) {n : Nat}
     (publics : Vector (Value 64) n) : CircuitM (List (Vector (Value 32) 8)) := do
   let word (j : Nat) := publics.toArray.getD j (Value.constant 64 0)
   let cv ← privateInputs 8 32
   let block ← privateInputs 16 32
   let last ← (List.range compressions).foldlM (fun cv _ =>
-    if variant == "onechip" then
-      call swapCompress (cv, Vector.ofFn fun i : Fin 8 => block[i.val],
-        Vector.ofFn fun i : Fin 8 => block[i.val + 8], Value.constant 64 0,
-        Value.constant 32 64,
-        Value.constant 32 0, Value.constant 1 0)
-    else call compression (cv, block, Value.constant 64 0, Value.constant 32 64, Value.constant 32 0)) cv
+    call compression
+      (cv, block, Value.constant 64 0, Value.constant 32 64, Value.constant 32 0)) cv
   let roots ← (List.range paths).mapM fun _ => do
     let leaf ← privateInputs 8 32
-    (List.range depth).foldlM (fun node l =>
-      layer variant (domainKeyValues (_root_.Transaction.nodeDomain l)) node) leaf
+    call (pathChip depth) leaf
   if actions ≠ 0 then
     let _ ← Examples.ValueBalance.program actions
       #v[word (4 * (paths + 1)), word (4 * (paths + 1) + 1)]
@@ -144,10 +118,10 @@ def program (variant : String) (compressions paths depth actions : Nat) {n : Nat
   return outs
 
 /-- Writes the circuit and a witness of it, from arbitrary private inputs. -/
-def run (dir : System.FilePath) (variant : String) (compressions paths depth actions : Nat) :
+def run (dir : System.FilePath) (compressions paths depth actions : Nat) :
     IO UInt32 := do
   let n := 4 * (paths + 1) + (if actions = 0 then 0 else 2)
-  let prog := program variant compressions paths depth actions (n := n)
+  let prog := program compressions paths depth actions (n := n)
   let circuit := Circuit.of n prog
   let outs := ((prog (publicValues n)).run (Circuit.start n)).1
   let many := (List.range (30 * (compressions + paths * (depth + 1) + actions) + 64)).map fun i =>
@@ -445,14 +419,14 @@ end Benes
 
 /-- `export-bench chain DIR N [inline|private]`, `export-bench signatures DIR COUNT`,
 `export-bench nested DIR COUNT`, `export-bench blocks DIR COUNT`, `export-bench benes DIR K [WIDTH LAYERS switch|network|kept]`,
-`export-bench mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]`. -/
+`export-bench mix DIR COMPRESSIONS PATHS DEPTH [ACTIONS]`. -/
 def main (args : List String) : IO UInt32 :=
   match args with
-  | "mix" :: dir :: variant :: compressions :: paths :: depth :: rest =>
-    if ["node", "swapchip", "onechip"].contains variant && rest.length ≤ 1 then
-      Mix.run dir variant compressions.toNat! paths.toNat! depth.toNat!
+  | "mix" :: dir :: compressions :: paths :: depth :: rest =>
+    if rest.length ≤ 1 then
+      Mix.run dir compressions.toNat! paths.toNat! depth.toNat!
         ((rest.head?.bind String.toNat?).getD 0)
-    else do IO.eprintln s!"mix: unknown variant {variant}, or too many arguments"; return 2
+    else do IO.eprintln "mix: too many arguments"; return 2
   | ["signatures", dir, count] => runSignatures dir count.toNat!
   | ["nested", dir, count] => Nested.run dir count.toNat!
   | ["blocks", dir, count] => Blocks.run dir count.toNat!
@@ -468,7 +442,7 @@ def main (args : List String) : IO UInt32 :=
     Check.Export.writeCircuit dir "private" circuit publics privates
   | _ => do
     IO.eprintln "usage: export-bench chain DIR N [inline|private] | signatures DIR COUNT | nested DIR COUNT | \
-      mix DIR node|swapchip|onechip COMPRESSIONS PATHS DEPTH [ACTIONS]"
+      mix DIR COMPRESSIONS PATHS DEPTH [ACTIONS]"
     return 2
 
 end Bench

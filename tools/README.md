@@ -21,10 +21,6 @@ domain is fixed at 2^21 words, and all but a few per cent of each time is that d
 | Circuit | Command | 1 worker | 6 workers |
 |---|---|---|---|
 | 12 chains signatures | `measure.sh N 9 signatures 12` | 306 ms | 85 ms |
-| 421 compressions, 16 paths of depth 32, 16 actions | `measure.sh N 9 mix node 421 16 32 16` | 324 ms | 94 to 98 ms |
-| the same, swap in its own chip | `... mix swapchip ...` | 331 ms | 95 to 96 ms |
-| the same, one chip for swap and every compression | `... mix onechip ...` | 331 ms | 96 to 99 ms |
+| 421 compressions, 16 paths of depth 32, 16 actions | `measure.sh N 9 mix 421 16 32 16` | 312 ms | 91 ms |
 
-The differences between the three layouts are within the noise, and what differs between them
-is a small part of each time. None of these is a like-for-like comparison with the reference's
-own circuit.
+Neither is a like-for-like comparison with the reference's own circuit.

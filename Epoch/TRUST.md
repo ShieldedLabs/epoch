@@ -62,7 +62,7 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
      (`Circuit.exported`) is what `compile` returns, lowered, over one vector.
    - **Gadgets** (`Epoch/Proofs/Gadgets`). A gadget is a program, and a chip is a `Template`,
      a program of its inputs; its specification is about that program, and no chip is
-     evaluated. The BLAKE3 compression chip's (`compression_spec`), and the Merkle node chip's
+     evaluated. The BLAKE3 compression chip's (`compression_spec`), and the Merkle node's
      (`node_spec`) and `notePath_spec`, stated against the transaction statement's `merkleRoot`,
      and the value balance's (`valueBalance_spec`), build on the
      primitives' (`Proofs/Arithmetization/Log.lean`, `Addition.lean`).
