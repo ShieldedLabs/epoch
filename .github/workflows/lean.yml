@@ -132,8 +132,10 @@ jobs:
           lake exe export-circuit merkle "$RUNNER_TEMP/other" 599
           # With the layout made for the prover, whose copies are packed in runs.
           lake exe check-vk fields merkle 600 "$RUNNER_TEMP/prove/merkle.vk"
+          lake exe export-bench signatures "$RUNNER_TEMP/signatures" 12
           # To be deleted with `Epoch/Check/Pack.lean`.
           lake exe pack-iwk1 "$RUNNER_TEMP/prove/merkle" "$RUNNER_TEMP/other/merkle"
+          lake exe pack-iwk1 "$RUNNER_TEMP/signatures/signatures"
           cd tools/reference-prove
           ./setup.sh
           cargo build --release --locked
@@ -144,8 +146,6 @@ jobs:
           # The same for twelve of the chains' signatures, which no theorem is about: a circuit
           # with private chip inputs, a routing network and copies narrower than a word, which
           # the Merkle path does not have.
-          lake exe export-bench signatures "$RUNNER_TEMP/signatures" 12
-          lake exe pack-iwk1 "$RUNNER_TEMP/signatures/signatures"
           target/release/reference-prove "$RUNNER_TEMP/signatures/signatures" \
             "$(cat signatures.key)" "$(cat signatures.packed.key)" "$RUNNER_TEMP/other/merkle" 2
 
