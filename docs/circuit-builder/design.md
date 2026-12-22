@@ -33,8 +33,7 @@ design.
 ## What it does not seek to do
 
 - **The transaction circuit**, or theorems for the three circuits of item 6.
-- **A like-for-like comparison of speed with the reference's own circuit**, which needs ours. Where a
-  layout choice is open (the Merkle node), the code says so and keeps both to measure.
+- **A like-for-like comparison of speed with the reference's own circuit**, which needs ours.
 - **A new prover or verifier, or changes to the reference upstream.** CI patches a copy to take
   our circuits (`Epoch/TRUST.md`, step 5).
 - **Proofs about the prover, the verifier or Rust code**, or of the exported witness program:
