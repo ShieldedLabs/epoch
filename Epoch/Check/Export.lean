@@ -12,7 +12,10 @@ with an honest witness (`DIR/merkle.wit`), two files:
 - `DIR/merkle.vk`, its verifying key: the constraints and nothing else. `VK.readSystem` says
   what it means, and `lake exe check-vk` checks that it is the circuit's.
 - `DIR/merkle.pk`, what the prover needs beyond it: the witness program, the tree of calls and
-  the chips' names. No soundness rests on it.
+  the chips' names. No theorem is about it, and soundness rests on it until the reference
+  reads the two files: their verifier takes one file packed from both, and a crafted one can
+  change the constraints packed. `reference-constraints` and the packed file's committed
+  digest are what catch that (`Epoch/TRUST.md`, step 4).
 
 The fields are those of the flat `IWK1` kernel format of ShieldedLabs/epoch-joinsplit, encoded as
 there, so that its kernels can be run on a circuit this builder emits. `export-circuit chains
@@ -451,8 +454,9 @@ def verifyingKey (C : ChipSystem) (layouts : Array ChipLayout)
 /-- What the prover needs of `circuit` beyond its verifying key, and what the reference's
 witness steps cannot say of it. After `EPK1`: for each chip its name,
 its bits of input, the bits it commits, its private slots, and its witness program, with the
-program's length first; the region of each chip; and the tree of invocations. No soundness rests
-on it: a wrong one can stop a proof, and not make a false one verify. -/
+program's length first; the region of each chip; and the tree of invocations. No theorem is
+about it, and a wrong one can make a false statement verify once packed with the key: see the
+module's doc. -/
 def proverFile (circuit : Circuit) (C : ChipSystem) (publicWords : Nat) :
     ByteArray × Array String := Id.run do
   let T := circuit.tables
@@ -526,7 +530,7 @@ def writeCircuit (dir : System.FilePath) (name : String) (circuit : Circuit)
     | IO.eprintln "the private inputs are not those the circuit takes"; return 1
   -- The witness ends where the last region does: the system's own domain is padded to a power
   -- of two, which the offset would otherwise double. The layout is that of the system the
-  -- export theorem is about (`Circuit.exported`, `Circuit.exported_prefixes`).
+  -- export theorem is about (`Circuit.exported`, `exportedSystem_lifts`).
   let words := words.extract 0 (wordsUsed C)
   IO.println s!"witness: {words.size} words ({← since} ms)"
   let publicWords := C.publicWords + exportPad C forProver

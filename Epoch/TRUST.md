@@ -124,9 +124,12 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    disk and runs `VK.check` on its bytes, and `VK.check_decodes` says that bytes it accepts are
    a system that the same vectors satisfy. What the bytes mean is `VK.readSystem`
    (`Epoch/Spec/VK.lean`), which is audited and passes over no byte. No theorem is about the
-   prover's file: a wrong one can stop a proof from being made, and not make a false one verify.
-   That rests on their loader: it makes the copy checks its verifier uses from the prover's
-   data, and refuses a file in which they are not the key's.
+   prover's file, and a wrong one can make a false statement verify: their verifier takes one
+   file, packed from both (step 4), and their loader does not compare the constraints it reads
+   there with the key's. A crafted prover's file, with the key unchanged, packs into a file
+   whose verifier accepts a false root. What stops it is step 4: `reference-constraints`
+   compares the constraints the loader holds with those Lean reads from the key, and the
+   packed file's digest, which their verifier binds, is committed.
    CI runs the check on the key of each circuit with a theorem, and on each with a field
    changed by one, for the first, middle and last field of each kind, which it must refuse
    unless the change leaves the system the same. A digest of each key CI exports is committed

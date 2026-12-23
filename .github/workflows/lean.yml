@@ -33,6 +33,11 @@ jobs:
         with:
           build-args: --wfail
 
+      # Building writes only under `.lake`: no tracked file, such as the statements or the
+      # pinned file, is changed before the comparator reads it.
+      - name: Check that the build changed no tracked file
+        run: git diff --exit-code --stat
+
       # `Statements.lean`, the statements `lake comparator` checks, `Surface.lean`, the check
       # of what they read, the executables' entry points in `Main`, and the circuits measured
       # against the reference prover in `Bench`, which have no theorem, are the Lean files
@@ -57,6 +62,11 @@ jobs:
           bad=$(grep -rnE '\b(sorry|sorryAx|native_decide|bv_decide|unsafe|opaque|axiom|csimp|implemented_by|extern|ofReduceBool|skipKernelTC)\b|\+native|@\[export|\bpartial +def\b|maxHeartbeats|maxRecDepth|\.[12]\.[12]\.[12]' \
             --include='*.lean' Epoch Main Bench || true)
           bad="$bad$(grep -nE 'maxHeartbeats|maxRecDepth|moreLeanArgs|weakLeanArgs' lakefile.toml Statements.lean Surface.lean || true)"
+          # Commands that run code while a file builds, which could rewrite the statements or
+          # the pinned file before the comparator reads them. `Surface.lean` runs its checks so,
+          # and is outside these directories.
+          bad="$bad$(grep -rnE '(^|[^[:alnum:]_])(#eval!?|run_cmd|run_elab|run_meta|run_tac|initialize|builtin_initialize|elab|elab_rules|simproc|dsimproc)([^[:alnum:]_!]|$)|@\[[^]]*\b(init|builtin_init|command_elab|term_elab|tactic|env_extension)\b' \
+            --include='*.lean' Epoch Main Bench || true)"
           if [ -n "$bad" ]; then
             echo "$bad"
             exit 1

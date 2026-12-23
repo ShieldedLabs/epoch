@@ -4,9 +4,10 @@ import Epoch.Proofs.R1CS
 /-!
 # The exported system accepts what the compiled system accepts
 
-`Circuit.exported_prefixes`: the system over one vector that the exporter writes, with the
-unit and the public words as the verifier's prefix, accepts a public input's prefix exactly
-when the circuit's system accepts the public input. The steps:
+`exportedSystem_holds` and `exportedSystem_lifts`: the system over one vector that the
+exporter writes, with the unit and the public words as the verifier's prefix, is satisfied on a
+public input's prefix exactly when the circuit's system is satisfied on the public input. The
+steps:
 
 - an operand over the vector has the value of the system's operand on the witness the vector
   holds from its offset (`eval_vectorOperand`), so the vector satisfies one system exactly
