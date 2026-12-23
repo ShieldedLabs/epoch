@@ -1,4 +1,3 @@
-import Epoch.Check.Cases
 import Epoch.Check.Transaction
 import Epoch.Check.Witness
 import Epoch.Arithmetization.Exported
@@ -20,10 +19,8 @@ an honest witness (`DIR/NAME.wit`, `NAME` being the circuit's), two files:
   digest are what catch that (`Epoch/TRUST.md`, step 4).
 
 The fields are those of the flat `IWK1` kernel format of ShieldedLabs/epoch-joinsplit, encoded as
-there, so that its kernels can be run on a circuit this builder emits. `export-circuit chains
-DIR` writes the chains example. `writeCircuit` writes any circuit; the circuits measured against
-the reference, which have no theorem, are outside the library (`Bench/Circuits.lean`,
-`lake exe export-bench`).
+there, so that its kernels can be run on a circuit this builder emits. `writeCircuit`
+writes any circuit.
 
 `tools/reference-witness` runs their witness generator on what is written and compares its
 witness with ours, and `tools/reference-prove` proves and verifies it with their prover. How a chip system maps to their kernel:
@@ -578,14 +575,6 @@ def writeCircuit (dir : System.FilePath) (name : String) (circuit : Circuit)
     key_bytes={key.size} prover_bytes={prover.size} ({← since} ms)"
   return 0
 
-/-- Writes the chains example and a witness of it. -/
-def runChains (dir : System.FilePath) : IO UInt32 := do
-  let some (x, w) := Check.chainsCase 0 | do
-    IO.eprintln "no counter gives digits of the sum wanted"
-    return 1
-  let publics := (Array.ofFn fun j : Fin 8 => (Examples.Chains.encodePublic x j).toNat)
-  writeCircuit dir "chains" Examples.Chains.circuit publics (Examples.Chains.inputNumbers x w)
-
 /-- The name of the transaction's circuit, in commands and of its files: it says what is not
 checked, so that no one takes the files for the whole transaction's. -/
 def transactionName : String := "transaction-without-spend-authority"
@@ -601,13 +590,12 @@ def runTransaction (dir : String) (N : Nat) : IO UInt32 := do
   writeCircuit dir transactionName (TransactionWithoutSpendAuthority.circuit N)
     (words.toArray.map (·.toNat)) (Check.Transaction.inputNumbers w)
 
-/-- `export-circuit chains DIR` or `export-circuit transaction-without-spend-authority DIR N`. -/
+/-- `export-circuit transaction-without-spend-authority DIR N`. -/
 def main (args : List String) : IO UInt32 :=
   match args with
-  | ["chains", dir] => Check.Export.runChains dir
   | ["transaction-without-spend-authority", dir, n] => Check.Export.runTransaction dir n.toNat!
   | _ => do
-    IO.eprintln "usage: export-circuit chains DIR | transaction-without-spend-authority DIR N"
+    IO.eprintln "usage: export-circuit transaction-without-spend-authority DIR N"
     return 2
 
 end Check.Export

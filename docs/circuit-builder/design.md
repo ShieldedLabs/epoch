@@ -12,23 +12,17 @@ says but the signature by `ak` over `sighash`, which is neither checked nor assu
 2. **Output the reference prover takes, in its own encoding.** The compression chip is laid out
    as the reference's, word for word. Nothing found rules out what the reference does for
    speed; two things its builder does are not done yet (`Epoch/TRUST.md`, "Known costs").
-3. **Soundness and completeness, checked by Lean's kernel.** One theorem for each circuit,
+3. **Soundness and completeness, checked by Lean's kernel.** One theorem for the circuit,
    about the system the circuit is exported as: every witness of a statement is held by a vector
    that satisfies it, and whatever satisfies it holds a witness, at fixed places. One more
    carries that to a checked key's bytes.
 4. **A small audit surface.** What a person reads to know what is proved is `Statements.lean`
-   and `Epoch/Spec`: about 800 lines for what the circuits accept and 333 for what a key's
+   and `Epoch/Spec`: about 680 lines for what the circuits accept and 333 for what a key's
    bytes mean. CI checks that the statements read nothing else. Proofs, gadgets and the
    compiler need no audit.
 5. **The transaction without spend authority,** proved for fewer than `2^63` Actions, and proved
    and verified by the reference at the 2, 4, 8 and 16 the specification allows.
-6. **A second proved circuit,** hash chains, for what the transaction does not have: private
-   chip inputs and routing.
-7. **Three more with no theorem, checked against the reference in CI** (`Bench/Circuits.lean`).
-   The reference's generator computes and checks the witnesses of two: chips that call chips,
-   and a routing network of `n log n` switches. The third, twenty of the chains' signatures,
-   the reference proves and verifies, and its constraints are compared with Lean's.
-8. **A verifying key that is checked.** The export is a verifying key and a prover's file; a
+6. **A verifying key that is checked.** The export is a verifying key and a prover's file; a
    proved checker confirms a key's bytes are the circuit the theorems are about. A packer, to
    be deleted, joins the two into the one file the reference loads today; that the loaded file
    has the key's constraints is tested, not proved (`Epoch/TRUST.md`, step 4).
@@ -37,7 +31,8 @@ says but the signature by `ak` over `sighash`, which is neither checked nor assu
 
 - **Spend authority.** An accepted proof does not show that a spend is authorized, and nothing
   links it yet to a signature proved elsewhere (`Epoch/TRUST.md`).
-- **Theorems** for the three circuits of item 7.
+- **A signature's circuit.** Hash chains, with private chip inputs and routing, are a second
+  proved circuit in a follow-on PR, to show that the builder takes them too.
 - **A like-for-like comparison of speed with the reference's own circuit**, which needs ours.
 - **A new prover or verifier, or changes to the reference upstream.** CI patches a copy to take
   our circuits (`Epoch/TRUST.md`, step 4).

@@ -330,18 +330,6 @@ theorem Honest.mono {α : Type} {prog : CircuitM α} {c : Counters} {pre pre' : 
   exact ⟨env', hrun, hag, hfresh', hb, fun e he =>
     ⟨(hst e he).1, hQ _ e (hp e (hag.trans (he.mono hle))) (hst e he).2⟩⟩
 
-/-- What a program's specification shows of its result holds after an honest run of it. -/
-theorem Honest.withSpec {α : Type} {prog : CircuitM α} {c : Counters} {pre : Env → Prop}
-    {S : α → Counters → Prop} {Q φ : α → Env → Prop} {ps : List Bits}
-    (h : Honest prog c pre S Q ps) (hs : Spec prog φ) :
-    Honest prog c pre S (fun r e => Q r e ∧ φ r e) ps := by
-  intro hc
-  obtain ⟨hle, hS, hfill⟩ := h hc
-  refine ⟨hle, hS, fun env rest hfresh hp => ?_⟩
-  obtain ⟨env', hrun, hag, hfresh', hb, hst⟩ := hfill env rest hfresh hp
-  exact ⟨env', hrun, hag, hfresh', hb, fun e he =>
-    ⟨(hst e he).1, (hst e he).2, hs c e (hst e he).1⟩⟩
-
 /-- **One step**, with no use of the first program's specification. -/
 theorem Honest.seq {α β : Type} {m : CircuitM α} {f : α → CircuitM β} {c : Counters}
     {pre : Env → Prop} {S : α → Counters → Prop} {Q : α → Env → Prop}
@@ -932,22 +920,6 @@ inductive ArgsGiven (k : Nat) : Nat → List Nat → List Term → List Term →
     isOwnInput a k first w = true → (∀ e, g.eval e = p) → ArgsGiven k (first + 1) ws as gs ps →
     ArgsGiven k first (w :: ws) (a :: as) (g :: gs) (p :: ps)
 
-theorem ArgsGiven.append {k : Nat} {first : Nat} {ws₁ : List Nat} {as₁ gs₁ : List Term}
-    {ps₁ : List Bits} (h₁ : ArgsGiven k first ws₁ as₁ gs₁ ps₁) :
-    ∀ {ws₂ : List Nat} {as₂ gs₂ : List Term} {ps₂ : List Bits},
-      ArgsGiven k (first + ws₁.length) ws₂ as₂ gs₂ ps₂ →
-      ArgsGiven k first (ws₁ ++ ws₂) (as₁ ++ as₂) (gs₁ ++ gs₂) (ps₁ ++ ps₂) := by
-  induction h₁ with
-  | nil first => intro _ _ _ _ h₂; simpa using h₂
-  | given ho _ ih =>
-    intro _ _ _ _ h₂
-    refine .given ho (ih ?_)
-    rwa [List.length_cons, ← Nat.add_assoc, Nat.add_right_comm] at h₂
-  | own ho hc _ ih =>
-    intro _ _ _ _ h₂
-    refine .own ho hc (ih ?_)
-    rwa [List.length_cons, ← Nat.add_assoc, Nat.add_right_comm] at h₂
-
 /-- The private inputs a call takes are those its arguments leave to the prover. -/
 theorem ArgsGiven.ownInputs {k first : Nat} {ws : List Nat} {as gs : List Term} {ps : List Bits}
     (h : ArgsGiven k first ws as gs ps) : ownInputs k first ws as = ps.length := by
@@ -1019,59 +991,11 @@ theorem argsGiven_same {c : Counters} (hc : 0 < c.frames) :
   | _, [], _ :: _, hl, _ => by simp at hl
   | _, _ :: _, [], hl, _ => by simp at hl
 
-/-- Arguments that are the chip's inputs are private inputs, given what values that hold `ps`
-in every environment hold. -/
-theorem argsGiven_own {k : Nat} :
-    ∀ (first : Nat) (ws : List Nat) (as gs : List Term) (ps : List Bits),
-      OwnInputs k first ws as → as.length = ws.length → gs.length = ws.length →
-      (∀ e, gs.map (fun g => g.eval e) = ps) → ArgsGiven k first ws as gs ps
-  | first, [], [], [], [], _, _, _, _ => .nil first
-  | first, w :: ws, a :: as, g :: gs, p :: ps, ho, ha, hg, hc =>
-    .own ho.1 (fun e => (List.cons.inj (hc e)).1) (argsGiven_own (first + 1) ws as gs ps ho.2
-      (by simpa using ha) (by simpa using hg) fun e => (List.cons.inj (hc e)).2)
-  | _, [], [], [], _ :: _, _, _, _, hc => by simpa using hc fun _ _ => false
-  | _, _ :: _, _ :: _, _ :: _, [], _, _, _, hc => by simpa using hc fun _ _ => false
-  | _, [], _ :: _, _, _, _, ha, _, _ => by simp at ha
-  | _, [], [], _ :: _, _, _, _, hg, _ => by simp at hg
-  | _, _ :: _, [], _, _, _, ha, _, _ => by simp at ha
-  | _, _ :: _, _ :: _, [], _, _, _, hg, _ => by simp at hg
-
-/-- A pair's arguments give its values when each part's do. -/
-theorem argsGiven_prod {α β : Type} [Wires α] [Wires β] [LawfulWires α] {k first : Nat}
-    {a g : α} {b g' : β} {ps₁ ps₂ : List Bits}
-    (h₁ : ArgsGiven k first (Wires.widths α) (Wires.terms a) (Wires.terms g) ps₁)
-    (h₂ : ArgsGiven k (first + (Wires.widths α).length) (Wires.widths β) (Wires.terms b)
-      (Wires.terms g') ps₂) :
-    ArgsGiven k first (Wires.widths (α × β)) (Wires.terms (a, b)) (Wires.terms (g, g'))
-      (ps₁ ++ ps₂) :=
-  h₁.append h₂
-
 /-- An argument in scope is given as it is. -/
 theorem argsGiven_given {α : Type} [Wires α] [LawfulWires α] {c : Counters} (hc : 0 < c.frames)
     (first : Nat) {a : α} (h : Wires.Below c a) :
     ArgsGiven c.frames first (Wires.widths α) (Wires.terms a) (Wires.terms a) [] :=
   argsGiven_same hc first _ _ (LawfulWires.terms_length a) h
-
-/-- Constants are in scope everywhere. -/
-theorem below_wiresConstant {α : Type} [Wires α] [LawfulWires α] (c : Counters)
-    (m : Wires.Meaning α) : Wires.Below c (Wires.constant m : α) := fun t ht p hp => by
-  rw [LawfulWires.terms_constant m t ht] at hp
-  cases hp
-
-/-- A constant holds what it is a constant of. -/
-@[simp] theorem wordOf_wiresConstant (env : Env) {w : Nat} (m : BitVec w) :
-    wordOf env (Wires.constant (α := Value w) m) = m :=
-  LawfulWires.read_constant (α := Value w) env m
-
-/-- **A private input of a call.** A chip's inputs as their own arguments are private inputs
-of the call; the prover gives them `m`, as the bits of its words. The given value to pass
-`callWhere_honest_given` is `Wires.constant m`. -/
-theorem argsGiven_private {α : Type} [Wires α] [LawfulWires α] (k first : Nat)
-    (m : Wires.Meaning α) :
-    ArgsGiven k first (Wires.widths α) (Wires.terms (Wires.shift k (Wires.ofVectors 0 first : α)))
-      (Wires.terms (Wires.constant m : α)) (Wires.bits (α := α) m) :=
-  argsGiven_own first _ _ _ _ (LawfulWires.inputs_own k first) (LawfulWires.terms_length _)
-    (LawfulWires.terms_length _) fun e => LawfulWires.bits_constant e m
 
 /-- **A call whose inputs hold given values.** The prover gives the chip's inputs what the
 values `given`, in scope, hold. If inputs bound to `given` are bound to the arguments, and an

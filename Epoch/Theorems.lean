@@ -1,4 +1,3 @@
-import Epoch.Proofs.Examples.ChainsComplete
 import Epoch.Proofs.Circuits.TransactionWithoutSpendAuthority
 import Epoch.Proofs.Arithmetization.Exported
 import Epoch.Proofs.VK

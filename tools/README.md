@@ -15,8 +15,7 @@ be deleted without touching the Lean code.
   than its own (`Epoch/TRUST.md`, step 4, says what the patch changes).
   `reference-prove digests DIR/NAME` prints the two digests of a circuit whose digests are not
   committed, for `measure.sh`; it checks nothing of the circuit's identity.
-- `measure.sh WORKERS REPS KIND ARGS...`: exports the transaction's circuit, or one of
-  `Bench/Circuits.lean`, and prints
+- `measure.sh WORKERS REPS KIND ARGS...`: exports the transaction's circuit and prints
   the reference's proving and verifying times for it. Its header has examples.
 
 The digests of the transaction without spend authority, at 2, 4, 8 and 16 Actions, are in
@@ -28,8 +27,6 @@ domain is fixed at 2^21 words, and all but a few per cent of each time is that d
 
 | Circuit | Command | 1 worker | 6 workers |
 |---|---|---|---|
-| 20 chains signatures | `measure.sh N 9 signatures 20` | 303 ms | 85 ms |
 | transaction without spend authority, 16 Actions | `measure.sh N 9 transaction-without-spend-authority 16` | 271 ms | 79 ms |
 
-Neither is a like-for-like comparison with the reference's own circuit: the transaction has no
-signature here, whose routing network would be most of its key (`Epoch/TRUST.md`, "Known costs").
+It is not a like-for-like comparison with the reference's own circuit, which checks a signature.

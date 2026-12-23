@@ -25,16 +25,12 @@ Read these before changing the Lean code:
 CI (`.github/workflows/lean.yml`) runs, among others:
 
 - `lake build --wfail`;
-- `lake exe check-transaction-without-spend-authority` at 2, 4, 8 and 16, and
-  `lake exe check-chains`;
-- `lake exe export-circuit`, whose transaction **without spend authority** the reference proves
-  and verifies at each of those sizes, and `lake exe export-bench` for three circuits with no
-  theorem, whose exports the reference prover's witness generator, prover and verifier check
-  (`tools/reference-witness`, `tools/reference-prove`): two for the witness generator, and
-  `signatures 20`, with private chip inputs, routing and copies narrower than a word, which the
-  reference proves and verifies as it does the transaction;
-- `lake exe check-vk`, which checks that the verifying key exported of each circuit with a theorem
-  is its own, and refuses it with a field changed, for a sample of each kind of field;
+- `lake exe check-transaction-without-spend-authority` at 2, 4, 8 and 16;
+- `lake exe export-circuit`, whose transaction **without spend authority** the reference prover's
+  witness generator, prover and verifier check at each of those sizes (`tools/reference-witness`,
+  `tools/reference-prove`);
+- `lake exe check-vk`, which checks that the verifying key exported at each size is the
+  circuit's own, and refuses it with a field changed, for a sample of each kind of field;
 - the axiom audit and leanchecker;
 - `lake comparator`, which checks `Epoch.Theorems` against `Statements.lean`, and
   `lake env lean Surface.lean`, which checks what the statements read and that they are those

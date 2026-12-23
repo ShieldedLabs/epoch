@@ -11,6 +11,6 @@
 # build `Main`.
 set -euo pipefail
 jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
-git ls-files 'Epoch/*.lean' 'Main/*.lean' 'Bench/*.lean' \
+git ls-files 'Epoch/*.lean' 'Main/*.lean' \
   | sed 's/\.lean$//; s,/,.,g' \
   | xargs -P "$jobs" -I{} sh -c 'lake env leanchecker "{}" || { echo "leanchecker failed on {}" >&2; exit 255; }'
