@@ -20,36 +20,68 @@ use epoch_joinsplit::r1cs::{CircuitLayout, CopyColumn, KernelCircuit};
 type Check = (u64, Vec<u64>);
 
 fn push(out: &mut Vec<u8>, n: usize) {
-    out.extend(u32::try_from(n).expect("a number of the format").to_le_bytes());
+    out.extend(
+        u32::try_from(n)
+            .expect("a number of the format")
+            .to_le_bytes(),
+    );
 }
 
 /// The pins of each row of one side of a chip.
+///
+/// The compiled form is evaluated on the unit alone, then on each word with a lane for each of
+/// its bits, so once for each word: the words are shared out among threads, and each row is the
+/// unit's pins followed by those of each thread's words in order.
 fn rows(side: &StoredCsr, used: usize, packets: usize) -> Vec<Vec<usize>> {
     let mut rows = vec![Vec::new(); 64 * packets];
-    let mut words = vec![[0u64; 64]; used];
-    // The unit alone, then for each word a lane for each of its bits.
-    side.forward().emit_lanes(&words, 1, |packet, value| {
-        for lane in (0..64).filter(|lane| value[0] >> lane & 1 == 1) {
-            rows[64 * packet + lane].push(0);
-        }
-    });
-    for word in 0..used {
-        words[word] = std::array::from_fn(|bit| 1 << bit);
-        side.forward().emit_lanes(&words, 0, |packet, value| {
-            for (bit, value) in value.iter().enumerate() {
-                for lane in (0..64).filter(|lane| value >> lane & 1 == 1) {
-                    rows[64 * packet + lane].push(64 * word + bit + 1);
-                }
+    side.forward()
+        .emit_lanes(&vec![[0u64; 64]; used], 1, |packet, value| {
+            for lane in (0..64).filter(|lane| value[0] >> lane & 1 == 1) {
+                rows[64 * packet + lane].push(0);
             }
         });
-        words[word] = [0; 64];
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    let share = used.div_ceil(threads).max(1);
+    let parts: Vec<Vec<Vec<usize>>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..used)
+            .step_by(share)
+            .map(|first| {
+                scope.spawn(move || {
+                    let mut rows = vec![Vec::new(); 64 * packets];
+                    let mut words = vec![[0u64; 64]; used];
+                    for word in first..used.min(first + share) {
+                        words[word] = std::array::from_fn(|bit| 1 << bit);
+                        side.forward().emit_lanes(&words, 0, |packet, value| {
+                            for (bit, value) in value.iter().enumerate() {
+                                for lane in (0..64).filter(|lane| value >> lane & 1 == 1) {
+                                    rows[64 * packet + lane].push(64 * word + bit + 1);
+                                }
+                            }
+                        });
+                        words[word] = [0; 64];
+                    }
+                    rows
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("a thread of rows"))
+            .collect()
+    });
+    for part in parts {
+        for (row, pins) in rows.iter_mut().zip(part) {
+            row.extend(pins);
+        }
     }
     rows
 }
 
 fn read(check: &mut Check, word: usize, source: usize, lane: usize, length: usize) {
     for i in 0..length {
-        check.1.push(((lane + i) as u64) << 38 | (word as u64) << 6 | (source + i) as u64);
+        check
+            .1
+            .push(((lane + i) as u64) << 38 | (word as u64) << 6 | (source + i) as u64);
     }
 }
 
@@ -79,7 +111,13 @@ fn packed(circuit: &CircuitLayout) -> Option<Vec<Check>> {
                 CopyColumn::Unit(mask) => checks[port].0 ^= mask,
                 CopyColumn::Run { source, lane, len } => {
                     let (source, lane, len) = (source as usize, lane as usize, len as usize);
-                    read(&mut checks[port], 2 * pair + source / 64, source % 64, lane, len);
+                    read(
+                        &mut checks[port],
+                        2 * pair + source / 64,
+                        source % 64,
+                        lane,
+                        len,
+                    );
                 }
             }
         }
@@ -87,8 +125,8 @@ fn packed(circuit: &CircuitLayout) -> Option<Vec<Check>> {
     Some(checks)
 }
 
-/// The constraints of the circuit with the copy checks given, as Lean lists them.
-fn listing(circuit: &CircuitLayout, checks: Vec<Check>) -> Vec<u8> {
+/// The constraints of the circuit without its copy checks, as Lean lists them.
+fn constraints(circuit: &CircuitLayout) -> Vec<u8> {
     let mut out = Vec::new();
     for n in [
         circuit.public_words,
@@ -99,6 +137,8 @@ fn listing(circuit: &CircuitLayout, checks: Vec<Check>) -> Vec<u8> {
     ] {
         push(&mut out, n);
     }
+    // Each chip's rows, found once however many groups invoke it.
+    let mut chips: Vec<Option<Vec<u8>>> = vec![None; circuit.defs.len()];
     for group in &circuit.groups {
         let chip = &circuit.defs[group.chip_idx];
         for n in [
@@ -110,13 +150,25 @@ fn listing(circuit: &CircuitLayout, checks: Vec<Check>) -> Vec<u8> {
         ] {
             push(&mut out, n);
         }
-        for side in [&chip.local_a, &chip.local_b, &chip.local_c] {
-            for row in rows(side, chip.used_words, chip.packets()) {
-                push(&mut out, row.len());
-                row.into_iter().for_each(|pin| push(&mut out, pin));
+        let listed = chips[group.chip_idx].get_or_insert_with(|| {
+            let mut listed = Vec::new();
+            for side in [&chip.local_a, &chip.local_b, &chip.local_c] {
+                for row in rows(side, chip.used_words, chip.packets()) {
+                    push(&mut listed, row.len());
+                    row.into_iter().for_each(|pin| push(&mut listed, pin));
+                }
             }
-        }
+            listed
+        });
+        out.extend_from_slice(listed);
     }
+    out
+}
+
+/// The constraints of the circuit, listed by `constraints`, with the copy checks given, as Lean
+/// lists them.
+fn listing(constraints: &[u8], checks: Vec<Check>) -> Vec<u8> {
+    let mut out = constraints.to_vec();
     push(&mut out, checks.len());
     for (constant, mut bits) in checks {
         bits.sort_unstable();
@@ -144,13 +196,16 @@ fn main() -> Result<(), String> {
     let lean = std::fs::read(lean).map_err(|e| format!("{lean}: {e}"))?;
     let kernel = KernelCircuit::load(key)?;
     let circuit = kernel.layout();
+    let constraints = constraints(circuit);
     let compare = |checks: Vec<Check>, whose: &str| {
-        let ours = listing(circuit, checks);
+        let ours = listing(&constraints, checks);
         if ours == lean {
             return Ok(());
         }
         let at = ours.iter().zip(&lean).take_while(|(x, y)| x == y).count();
-        Err(format!("{key}: the constraints with {whose} differ from Lean's at byte {at}"))
+        Err(format!(
+            "{key}: the constraints with {whose} differ from Lean's at byte {at}"
+        ))
     };
     compare(table(circuit), "the loader's copies")?;
     let columns = packed(circuit);

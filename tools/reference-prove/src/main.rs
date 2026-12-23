@@ -21,15 +21,22 @@
 //! adds a constructor that takes the digest to pin and removes their verifier's check that a
 //! proof's length is their circuit's modulo 32 (a proof's length depends on the circuit's
 //! number of packets, so ours are refused by it). So this is not their verifier as published,
-//! and nothing is claimed here of that prover's security on a circuit it was not made for: this demonstrates that what is exported is a circuit their prover
-//! runs. Their outer argument commits a domain of `2 ^ 21` words and takes a public prefix
-//! of whole pairs of words, so export with `EPOCH_EXPORT_FOR_PROVER=1`; and their loader packs
-//! copies only for a circuit of at least 4,096 checks. The times printed are of this machine; nothing is asserted of
-//! them.
+//! and nothing is claimed here of that prover's security on a circuit it was not made for:
+//! this demonstrates that what is exported is a circuit their prover runs. Their outer argument
+//! commits a domain of `2 ^ 21` words and takes a public prefix of whole pairs of words, so
+//! export with `EPOCH_EXPORT_FOR_PROVER=1`; and their loader packs copies only for a circuit of
+//! at least 4,096 checks. The times printed are of this machine; nothing is asserted of them.
 
 use epoch_joinsplit::composition::{RecoveryCircuit, RecoveryKey};
 use epoch_joinsplit::r1cs::KernelCircuit;
 use std::time::Instant;
+
+/// The digest of a packed file, in hex, as `PACKED` is given.
+fn digest(kernel: &KernelCircuit) -> String {
+    blake3::Hash::from_bytes(*kernel.digest())
+        .to_hex()
+        .to_string()
+}
 
 fn main() -> Result<(), String> {
     let args: Vec<_> = std::env::args().skip(1).collect();
@@ -39,8 +46,7 @@ fn main() -> Result<(), String> {
         && mode == "digests"
     {
         let key = std::fs::read(format!("{stem}.vk")).map_err(|e| format!("{stem}.vk: {e}"))?;
-        let packed = KernelCircuit::load(format!("{stem}.iwk"))?;
-        let packed: String = packed.digest().iter().map(|b| format!("{b:02x}")).collect();
+        let packed = digest(&KernelCircuit::load(format!("{stem}.iwk"))?);
         println!("{} {packed}", blake3::hash(&key).to_hex());
         return Ok(());
     }
@@ -48,7 +54,10 @@ fn main() -> Result<(), String> {
         return Err("usage: reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS]]".into());
     };
     let number = |i: usize, default: usize| match args.get(i) {
-        Some(n) => n.parse::<usize>().map(|n| n.max(1)).map_err(|_| format!("{n} is not a number")),
+        Some(n) => n
+            .parse::<usize>()
+            .map(|n| n.max(1))
+            .map_err(|_| format!("{n} is not a number")),
         None => Ok(default),
     };
     let (workers, reps) = (number(4, 1)?, number(5, 1)?);
@@ -57,28 +66,39 @@ fn main() -> Result<(), String> {
     };
     let identity = blake3::hash(&read("vk")?);
     if identity.to_hex().as_str() != key_digest {
-        return Err(format!("{stem}.vk has the digest {identity}, not the key's"));
+        return Err(format!(
+            "{stem}.vk has the digest {identity}, not the key's"
+        ));
     }
     let kernel = KernelCircuit::load(format!("{stem}.iwk"))?;
     let public_words = kernel.layout().public_words;
-    let public: Vec<u64> = read("wit")?
-        .chunks_exact(8)
-        .take(public_words)
-        .map(|w| u64::from_le_bytes(w.try_into().unwrap()))
+    let witness = read("wit")?;
+    let (chunks, rest) = witness.as_chunks::<8>();
+    if !rest.is_empty() || chunks.len() != kernel.layout().num_words() {
+        return Err(format!(
+            "{stem}.wit has {} bytes, not the {} words of the circuit",
+            witness.len(),
+            kernel.layout().num_words()
+        ));
+    }
+    let public: Vec<u64> = chunks[..public_words]
+        .iter()
+        .map(|&w| u64::from_le_bytes(w))
         .collect();
     let private = read("priv")?;
-    let digest = |kernel: &KernelCircuit| -> String {
-        kernel.digest().iter().map(|byte| format!("{byte:02x}")).collect()
-    };
     let found = digest(&kernel);
     let circuit = RecoveryCircuit::compile_with(kernel, packed_digest)
         .map_err(|e| format!("{stem}.iwk, whose digest is {found}: {e}"))?;
+    // Their prover takes the kernel it compiles, so the refusal loads `OTHER.iwk` again.
     let load_other = || KernelCircuit::load(format!("{other}.iwk"));
-    let own = digest(&load_other()?);
-    RecoveryCircuit::compile_with(load_other()?, &own)
+    let other_kernel = load_other()?;
+    let own = digest(&other_kernel);
+    RecoveryCircuit::compile_with(other_kernel, &own)
         .map_err(|e| format!("{other}.iwk is to be a circuit their prover takes: {e}"))?;
     if RecoveryCircuit::compile_with(load_other()?, packed_digest).is_ok() {
-        return Err(format!("{other}.iwk is taken under the digest of {stem}.iwk"));
+        return Err(format!(
+            "{other}.iwk is taken under the digest of {stem}.iwk"
+        ));
     }
     let key = RecoveryKey::new(&circuit);
     let prover = key.prover(workers)?;
@@ -110,7 +130,10 @@ fn main() -> Result<(), String> {
     for word in 1..public_words {
         wrong[word] ^= 1 << (word % 64);
         if key.verify(&wrong, &proof).is_ok() {
-            return Err(format!("the proof verifies with public word {} changed", word - 1));
+            return Err(format!(
+                "the proof verifies with public word {} changed",
+                word - 1
+            ));
         }
         wrong[word] = public[word];
     }

@@ -23,7 +23,11 @@ lake exe export-circuit merkle "$out/other" 599 > /dev/null
 stem=$(ls "$out"/circuit/*.vk | sed 's/\.vk$//')
 lake exe pack-iwk1 "$stem" "$out/other/merkle" > /dev/null
 prove=tools/reference-prove/target/release/reference-prove
-(cd tools/reference-prove && cargo build --release --locked 2> /dev/null)
+# Cargo's progress is hidden, and its output shown if the build fails.
+(cd tools/reference-prove && cargo build --release --locked 2> "$out/build.log") || {
+  cat "$out/build.log" >&2
+  exit 1
+}
 # shellcheck disable=SC2046
 "$prove" "$stem" $("$prove" digests "$stem") "$out/other/merkle" "$workers" "$reps"
 rm -r "$out"

@@ -68,7 +68,9 @@ fn mutations(
         if let Some(other) = (1..group.invocations).find(|&i| words(i) != words(0)) {
             all.push((
                 format!("frame {other} of {} in place of its first", chip.name),
-                (0..chip.used_words).map(|k| (frame(0) + k, honest[frame(other) + k])).collect(),
+                (0..chip.used_words)
+                    .map(|k| (frame(0) + k, honest[frame(other) + k]))
+                    .collect(),
             ));
         }
     }
@@ -92,20 +94,20 @@ fn main() -> Result<(), String> {
     };
     let kernel = KernelCircuit::load(format!("{stem}.iwk"))?;
     let circuit = kernel.layout();
-    let lean: Vec<u64> = read("wit")?
-        .chunks_exact(8)
-        .map(|w| u64::from_le_bytes(w.try_into().unwrap()))
-        .collect();
-    let private = read("priv")?;
-    if lean.len() != circuit.num_words() {
+    let witness = read("wit")?;
+    let (chunks, rest) = witness.as_chunks::<8>();
+    if !rest.is_empty() || chunks.len() != circuit.num_words() {
         return Err(format!(
-            "the Lean witness has {} words, the circuit {}",
-            lean.len(),
+            "{stem}.wit has {} bytes, not the {} words of the circuit",
+            witness.len(),
             circuit.num_words()
         ));
     }
+    let lean: Vec<u64> = chunks.iter().map(|&w| u64::from_le_bytes(w)).collect();
+    let private = read("priv")?;
     let public = &lean[..circuit.public_words];
-    let differs = |words: &[u64], whose: &str| match (0..words.len()).find(|&i| words[i] != lean[i]) {
+    let differs = |words: &[u64], whose: &str| match (0..words.len()).find(|&i| words[i] != lean[i])
+    {
         Some(at) => Err(format!(
             "word {at} differs: {whose} {:#018x}, Lean {:#018x}",
             words[at], lean[at]
@@ -138,13 +140,19 @@ fn main() -> Result<(), String> {
         for &(word, value) in changes {
             words[word] = value;
         }
-        if circuit.check_satisfies(&words[..circuit.public_words], &words).is_ok() {
+        if circuit
+            .check_satisfies(&words[..circuit.public_words], &words)
+            .is_ok()
+        {
             return Err(format!("the circuit accepts a witness with {what} changed"));
         }
         for &(word, _) in changes {
             words[word] = lean[word];
         }
     }
-    println!("  {} mutations of the witness: all rejected", mutations.len());
+    println!(
+        "  {} mutations of the witness: all rejected",
+        mutations.len()
+    );
     Ok(())
 }
