@@ -14,14 +14,13 @@ or message.
 
 It then checks signatures that are wrong in one way each. A wrong leaf, a wrong value, a step's
 position changed and a switch set wrongly each give a witness whose chains' ends do not hash to
-the key, or whose routed items do not match, and the key's comparison alone may refuse them.
-Two signatures are made to fail at one place only (`forge`), with the key their routed ends hash
-to: one routes two chains' ends to each other's place, which only the ends' tags refuse; the
-other has digits that sum to 4 more than they must and walks the 4 steps left over round a
-chain through position 3. The tags of what is routed make each of the digits' sum and a step's
-position at most 2 follow from the other, so that signature is refused while either constraint
-is there: the check cannot tell one of them missing, only both. An honest signature made by
-`forge` is accepted, so that what `forge` makes fails only where it is wrong.
+the key, or whose routed items do not match, and the key's comparison alone may refuse them. Two
+signatures are made to fail at one place only (`forge`), with the key their routed ends hash to:
+one routes two chains' ends to each other's place, which only the ends' tags refuse; the other
+has digits that sum to 4 more than they must and walks the 4 steps left over round a chain
+through position 3, which only the row that keeps a step's position at most 2 refuses: with it,
+the tags of what is routed make the digits sum as they must. An honest signature made by `forge`
+is accepted, so that what `forge` makes fails only where it is wrong.
 
 This is compiled code testing the compiler, the layout of a witness in words, and the
 exporter's generator, on hash keys that depend on private inputs, digits, and routing.
@@ -79,8 +78,8 @@ def swappedEnds (x : Statement) (w : Signature) : Statement × List Nat :=
 /-- A signature whose digits sum to 4 more than they must, so that its chains take 4 steps
 fewer than the circuit has, which walks the 4 left over round a chain whose digit is 3: from
 position 3, where a step's position wraps to 0, back to 3. The tags of what is routed match,
-and the key is that of the ends routed; only the digits' sum is wrong, and a step's position
-is 3. -/
+and the key is that of the ends routed; only a step's position, 3, is wrong, and the digits'
+sum with it. -/
 def wrapped (x : Statement) (w : Signature) : Option (Statement × List Nat) := do
   let c ← (List.range chains).find? fun i => (digits x w).toList.getD i 0 == 3
   let start := w.values.toList.getD c default

@@ -25,8 +25,13 @@ the result of a step at position 1, or the signature's value if its digit is 2; 
 step's position is at most 2, by a row, so its result's position is one more and no walk comes
 back to where it was.
 
+The digits' sum has no constraint of its own. What is routed is what was made in another
+order, so the positions of the two sum alike: the digits and each step's position, plus one,
+on one side, and each step's position and each end's 3 on the other. The digits sum to 12
+less the number of steps, 6.
+
 What the example adds to the others: hash keys that depend on secrets, digits read out of a
-digest, a sum of narrow values, and routing by private inputs.
+digest, and routing by private inputs.
 -/
 
 namespace Examples.Chains
@@ -69,14 +74,6 @@ structure Handles where
   /-- Each chain's value. -/
   values : Vector (Vector (Value 32) 4) chains
 
-/-- The digit sum chip: the sum of the four digits, of two bits each, of a word's low byte. The
-word is the chip's input, since a row reads only its own chip's vectors. -/
-def digitSumChip : Template (Value 32) (Value 8) :=
-  Template.of "digit sum" fun word => do
-    let sum ← wrappingAdd (word.place 0 2 0 8) (word.place 2 2 0 8)
-    let sum ← wrappingAdd sum (word.place 4 2 0 8)
-    wrappingAdd sum (word.place 6 2 0 8)
-
 /-- A step: its chain and position, private inputs with the position at most 2, the value it
 is of, a private input, and the item it makes. -/
 def step (seed : Vector (Value 32) 4) (leaf : Value 16) : CircuitM (Item × Item) := do
@@ -97,11 +94,9 @@ def program (publics : Vector (Value 64) 8) : CircuitM Handles := do
   let counter ← privateInput 32
   let address (type : Nat) : Vector (Value 32) 4 :=
     Address.words ⟨type, 0, Value.constant 32 0, leaf, Value.constant 16 0, Value.constant 32 0⟩
-  -- The digits, and their sum.
+  -- The digits.
   let digest ← tweakHash seed (address 3) (blockOf (message.toList ++ [counter])) 20
   let digit (i : Nat) : Value 2 := digest[0].slice (2 * i) 2
-  let sum ← call digitSumChip digest[0]
-  assertEqual sum (Value.constant 8 digitSum)
   -- The signature's values, each at its chain and its digit, and the steps.
   let values ← Vector.ofFnM fun _ : Fin chains => privateInputs 4 32
   let given : Vector Item chains := Vector.ofFn fun i =>

@@ -16,10 +16,12 @@ The argument with no circuit in it is `chainEnd_of_made`: if each step's value w
 signature's value of its chain at its digit or as the result of a step of its chain at the
 position before, then so was everything made, and it leads to the end of its chain from the
 signature's value. `ends_of_routed` gives its hypothesis from what the circuit checks: what is
-routed is among what was made (`route_mem`), the steps are of the first of what is routed, and
-the rest has the tags of the chains' ends. `program_builds` composes it with the gadgets'
-specifications (`step_spec`, `digitSumChip_spec`, `tweakHash_spec`), and `relation_of_holds`
-reads the result on the statement's public words. Nothing is evaluated.
+routed is among what was made (`exists_of_perm`), the steps are of the first of what is routed,
+and the rest has the tags of the chains' ends. The digits' sum follows from the same checks
+(`digitSum_of_routed`): what is routed is what was made in another order (`route_perm`), so
+the positions of their tags sum alike. `program_builds` composes these with the gadgets'
+specifications (`step_spec`, `tweakHash_spec`), and `relation_of_holds` reads the result on
+the statement's public words. Nothing is evaluated.
 -/
 
 namespace Examples.Chains
@@ -195,27 +197,6 @@ theorem step_spec (seed : Vector (Value 32) 4) (leaf : Value 16) :
   rw [stepValue_eq, BitVec.ofNat_toNat, BitVec.ofNat_toNat, BitVec.extractLsb'_eq_self,
     BitVec.extractLsb'_eq_self]
 
-/-! ## The digits' sum -/
-
-/-- The sum of the four digits of a word's low byte. -/
-def digitTotal (word : BitVec 32) : BitVec 8 :=
-  (word.extractLsb' 0 2).setWidth 8 + (word.extractLsb' 2 2).setWidth 8 +
-    (word.extractLsb' 4 2).setWidth 8 + (word.extractLsb' 6 2).setWidth 8
-
-/-- **The digit sum chip.** -/
-theorem digitSumChip_spec (word : Value 32) :
-    Spec (call digitSumChip word) fun sum env => wordOf env sum = digitTotal (wordOf env word) := by
-  unfold digitSumChip
-  refine call_spec (I := Value 32) (O := Value 8) (R := fun w o => o = digitTotal w)
-    (fun word => ?_) _ _
-  refine Spec.seq (wrappingAdd_spec _ _ (by omega)) fun s₁ =>
-    Spec.seq (wrappingAdd_spec _ _ (by omega)) fun s₂ =>
-      (wrappingAdd_spec _ _ (by omega)).mono fun s₃ env h₃ h₂ h₁ => ?_
-  show wordOf env s₃ = digitTotal (wordOf env word)
-  rw [h₃, h₂, h₁, wordOf_place env word 0 2 8 (by omega), wordOf_place env word 2 2 8 (by omega),
-    wordOf_place env word 4 2 8 (by omega), wordOf_place env word 6 2 8 (by omega)]
-  rfl
-
 /-! ## What is routed -/
 
 /-- Items with the same words have the same tag and the same value. -/
@@ -343,6 +324,106 @@ theorem ends_of_routed (env : Env) (seed : Vector Blake3.Word 4) (leaf : BitVec 
   simp only [hi]
   rfl
 
+/-- A sum of numbers each one more is the sum of the numbers and their count. -/
+theorem sum_ofFn_add_one {m : Nat} (f : Fin m → Nat) :
+    (List.ofFn fun s => f s + 1).sum = (List.ofFn f).sum + m := by
+  induction m with
+  | zero => simp
+  | succ m ih =>
+    simp only [List.ofFn_succ, List.sum_cons]
+    rw [ih fun s => f s.succ]
+    omega
+
+/-- The position of an item's words: that of its tag. -/
+def positionOf (x : Vector Blake3.Word 5) : Nat := (x[0].extractLsb' 8 2).toNat
+
+/-- The positions of items' words. -/
+theorem map_positionOf {m : Nat} (env : Env) (v : Vector Item m) :
+    (itemWords env v).toList.map positionOf =
+      List.ofFn fun t : Fin m => ((wordOf env v[t][0]).extractLsb' 8 2).toNat := by
+  apply List.ext_getElem (by simp)
+  intro t h₁ h₂
+  simp only [List.getElem_map, Vector.getElem_toList, List.getElem_ofFn, positionOf,
+    getElem_itemWords, getElem_wordsOf]
+  rfl
+
+/-- **The digits sum as they must.** If what is routed is what was made, in some order: the
+signature's values, each at its chain and digit, and the steps' results, each a position on
+from the step's; the first of what is routed is what the steps are of; and the rest is at
+position 3; then the positions on the two sides sum alike, and the digits sum to
+`3 * chains - steps`, which is `digitSum`. -/
+theorem digitSum_of_routed (env : Env) (seed : Vector Blake3.Word 4) (leaf : BitVec 16)
+    (word : Value 32) (values : Vector (Vector (Value 32) 4) chains)
+    (walked : Vector (Item × Item) steps) (routed : Vector Item (chains + steps))
+    (hwalked : ∀ s : Fin steps, ∃ c p q : BitVec 2, q.toNat = p.toNat + 1 ∧
+      wordOf env walked[s].1[0] = tagOf c p ∧ wordOf env walked[s].2[0] = tagOf c q ∧
+      wordsOf env (Item.value walked[s].2) = stepValue seed leaf c.toNat p.toNat
+        (wordsOf env (Item.value walked[s].1)))
+    (hperm : (itemWords env routed).toList.Perm (itemWords env
+        ((Vector.ofFn fun i : Fin chains =>
+          item (tagWord (Value.constant 2 i.val) (word.slice (2 * i.val) 2)) values[i]) ++
+            walked.map (·.2))).toList)
+    (hin : ∀ s : Fin steps, wordsOf env routed[s.val] = wordsOf env walked[s].1)
+    (hend : ∀ i : Fin chains,
+      wordOf env routed[steps + i.val][0] = tagOf (BitVec.ofNat 2 i.val) 3#2) :
+    ((Vector.ofFn fun i : Fin chains => (wordOf env word).extractLsb' (2 * i.val) 2).toList.map
+      (·.toNat)).sum = digitSum := by
+  let P : Fin steps → Nat := fun s => ((wordOf env walked[s].1[0]).extractLsb' 8 2).toNat
+  have hsum := (hperm.map positionOf).sum_nat
+  rw [map_positionOf, map_positionOf] at hsum
+  rw [show (List.ofFn fun t : Fin (chains + steps) =>
+      ((wordOf env routed[t][0]).extractLsb' 8 2).toNat) =
+    List.ofFn (n := steps + chains) fun t =>
+      ((wordOf env (routed[t.val]'(by omega))[0]).extractLsb' 8 2).toNat from rfl,
+    List.ofFn_add, List.ofFn_add, List.sum_append, List.sum_append] at hsum
+  -- What is routed: what the steps are of, then the ends, at position 3.
+  have hfirst : (List.ofFn fun s : Fin steps =>
+      ((wordOf env (routed[(s.castLE (Nat.le_add_right steps chains)).val]'(by omega))[0]
+        ).extractLsb' 8 2).toNat) = List.ofFn P := by
+    refine congrArg List.ofFn (funext fun s => ?_)
+    show ((wordOf env routed[s.val][0]).extractLsb' 8 2).toNat = _
+    rw [← getElem_wordsOf, hin s, getElem_wordsOf]
+  have hlast : (List.ofFn fun i : Fin chains =>
+      ((wordOf env (routed[(i.natAdd steps).val]'(by omega))[0]).extractLsb' 8 2).toNat) =
+        List.ofFn fun _ : Fin chains => 3 := by
+    refine congrArg List.ofFn (funext fun i => ?_)
+    show ((wordOf env routed[steps + i.val][0]).extractLsb' 8 2).toNat = _
+    rw [hend i, tagOf_position]
+    rfl
+  -- What was made: the signature's values at their digits, then the steps' results.
+  have hgiven : (List.ofFn fun i : Fin chains =>
+      ((wordOf env ((Vector.ofFn fun i : Fin chains =>
+          item (tagWord (Value.constant 2 i.val) (word.slice (2 * i.val) 2)) values[i]) ++
+            walked.map (·.2))[i.castLE (Nat.le_add_right chains steps)][0]).extractLsb'
+        8 2).toNat) =
+      List.ofFn fun i : Fin chains => ((wordOf env word).extractLsb' (2 * i.val) 2).toNat := by
+    refine congrArg List.ofFn (funext fun i => ?_)
+    simp only [Fin.getElem_fin, Fin.val_castLE, Vector.getElem_append, i.isLt, dite_true,
+      Vector.getElem_ofFn]
+    show ((wordOf env (tagWord (Value.constant 2 i.val) (word.slice (2 * i.val) 2))).extractLsb'
+      8 2).toNat = _
+    rw [wordOf_tagWord, tagOf_position,
+      wordOf_slice env word (by have : i.val < 4 := i.isLt; omega)]
+  have hmade : (List.ofFn fun s : Fin steps =>
+      ((wordOf env ((Vector.ofFn fun i : Fin chains =>
+          item (tagWord (Value.constant 2 i.val) (word.slice (2 * i.val) 2)) values[i]) ++
+            walked.map (·.2))[s.natAdd chains][0]).extractLsb' 8 2).toNat) =
+      List.ofFn fun s => P s + 1 := by
+    refine congrArg List.ofFn (funext fun s => ?_)
+    simp only [Fin.getElem_fin, Fin.val_natAdd, Vector.getElem_append,
+      show ¬ chains + s.val < chains by omega, dite_false, Nat.add_sub_cancel_left,
+      Vector.getElem_map]
+    obtain ⟨c, p, q, hq, h₁, h₂, -⟩ := hwalked s
+    show ((wordOf env walked[s].2[0]).extractLsb' 8 2).toNat =
+      ((wordOf env walked[s].1[0]).extractLsb' 8 2).toNat + 1
+    rw [h₁, h₂, tagOf_position, tagOf_position, hq]
+  rw [hfirst, hlast, hgiven, hmade, sum_ofFn_add_one P] at hsum
+  rw [show (List.ofFn fun _ : Fin chains => 3).sum = 12 from rfl] at hsum
+  simp only [Vector.toList_ofFn, List.map_ofFn, Function.comp_def]
+  have : steps = 6 := rfl
+  show _ = 6
+  omega
+
 /-! ## The program -/
 
 /-- The words of values, as a list. -/
@@ -362,7 +443,8 @@ theorem program_builds (publics : Vector (Value 64) 8) :
       let leaf := wordOf env h.leaf
       let digest := tweak seed (addressWords 3 leaf 0 0)
         (message.toList ++ [wordOf env h.counter]) 20
-      digitTotal digest[0] = 6#8 ∧
+      ((Vector.ofFn fun i : Fin chains => digest[0].extractLsb' (2 * i.val) 2).toList.map
+        (·.toNat)).sum = digitSum ∧
       ∃ key : Vector (Value 32) 8,
         (∀ j : Fin 4, wordOf env #v[publics[4], publics[5], publics[6], publics[7]][j] =
           joined (wordOf env key[2 * j.val]) (wordOf env key[2 * j.val + 1])) ∧
@@ -373,18 +455,16 @@ theorem program_builds (publics : Vector (Value 64) 8) :
   unfold program
   refine Spec.seq (Spec.true _) fun leaf => Spec.seq (Spec.true _) fun counter =>
     Spec.seq (tweakHash_spec _ _ _ 20) fun digest =>
-    Spec.seq (digitSumChip_spec digest[0]) fun sum =>
-    Spec.seq (assertEqual_spec _ _) fun _ =>
     Spec.seq (Spec.true _) fun values =>
     Spec.seq (Spec.ofFnM fun _ => step_spec _ leaf) fun walked =>
-    Spec.seq (route_mem _ _) fun routed =>
+    Spec.seq (route_perm _ _) fun routed =>
     Spec.seq (Spec.ofFnM fun s : Fin steps => Spec.ofFnM fun k : Fin 5 =>
       assertEqual_spec _ _) fun _ =>
     Spec.seq (Spec.ofFnM fun i : Fin chains => assertEqual_spec _ _) fun _ =>
     Spec.seq (tweakHash_spec _ _ _ 64) fun key =>
     Spec.seq (assertPublicWords_spec key _) fun _ =>
-    Spec.pure fun env hpub hkey hends hins hroute hwalked _ hsum hsumchip hdigest _ _ => ?_
-  dsimp only at hdigest hkey hroute ⊢
+    Spec.pure fun env hpub hkey hends hins hperm hwalked _ hdigest _ _ => ?_
+  dsimp only at hdigest hkey hperm ⊢
   rw [wordsOf_address, wordsOf_blockOf, tweakWords_block, wordOf_constant, wordOf_constant,
     List.map_append, ← toList_wordsOf] at hdigest
   have h0 : wordOf env digest[0] = (tweak (wordsOf env (halfWords publics[0] publics[1]))
@@ -392,17 +472,19 @@ theorem program_builds (publics : Vector (Value 64) 8) :
       ((wordsOf env (halfWords publics[2] publics[3])).toList ++ [wordOf env counter]) 20)[0] := by
     rw [← getElem_wordsOf, hdigest]
     rfl
+  have hin : ∀ s : Fin steps, wordsOf env routed[s.val] = wordsOf env walked[s].1 := fun s => by
+    apply Vector.ext; intro k hk
+    rw [getElem_wordsOf, getElem_wordsOf]
+    exact hins s ⟨k, hk⟩
+  have hend : ∀ i : Fin chains,
+      wordOf env routed[steps + i.val][0] = tagOf (BitVec.ofNat 2 i.val) 3#2 := fun i => by
+    rw [hends i, wordOf_tagWord, wordOf_constant, wordOf_constant]
   refine ⟨?_, key, hpub, ?_⟩
-  · rw [← h0, ← hsumchip, hsum, wordOf_constant]
-  · have hin : ∀ s : Fin steps, wordsOf env routed[s.val] = wordsOf env walked[s].1 := fun s => by
-      apply Vector.ext; intro k hk
-      rw [getElem_wordsOf, getElem_wordsOf]
-      exact hins s ⟨k, hk⟩
-    have hend : ∀ i : Fin chains,
-        wordOf env routed[steps + i.val][0] = tagOf (BitVec.ofNat 2 i.val) 3#2 := fun i => by
-      rw [hends i, wordOf_tagWord, wordOf_constant, wordOf_constant]
-    have hvalues := ends_of_routed env _ (wordOf env leaf) digest[0] values walked routed hwalked
-      hroute hin hend
+  · rw [← h0]
+    exact digitSum_of_routed env _ (wordOf env leaf) digest[0] values walked routed hwalked hperm
+      hin hend
+  · have hvalues := ends_of_routed env _ (wordOf env leaf) digest[0] values walked routed hwalked
+      (exists_of_perm env hperm) hin hend
     have hlist : List.map (wordOf env) (List.flatMap (fun x => x.toList)
         (Vector.ofFn fun i : Fin chains => Item.value routed[steps + i.val]).toList) =
         (List.ofFn fun i : Fin chains =>
@@ -490,23 +572,6 @@ theorem encodePublic_eq (x : Statement) (j : Nat) (hj : j < 8) :
 
 /-! ## Soundness -/
 
-/-- Digits whose total is 6 sum to 6. -/
-theorem sum_of_digitTotal (word : BitVec 32) (h : digitTotal word = 6#8) :
-    ((Vector.ofFn fun i : Fin chains => word.extractLsb' (2 * i.val) 2).toList.map
-      (·.toNat)).sum = digitSum := by
-  have h := congrArg BitVec.toNat h
-  have h₀ := (word.extractLsb' 0 2).isLt
-  have h₁ := (word.extractLsb' 2 2).isLt
-  have h₂ := (word.extractLsb' 4 2).isLt
-  have h₃ := (word.extractLsb' 6 2).isLt
-  simp only [digitTotal, BitVec.toNat_add, BitVec.toNat_setWidth, BitVec.toNat_ofNat] at h
-  show ((Vector.ofFn fun i : Fin 4 => word.extractLsb' (2 * i.val) 2).toList.map
-    (·.toNat)).sum = 6
-  simp only [Vector.toList_ofFn, List.ofFn_succ, List.ofFn_zero, List.map_cons, List.map_nil,
-    List.sum_cons, List.sum_nil, Fin.val_zero, Fin.val_succ, Nat.mul_zero, Nat.zero_add,
-    Nat.reduceAdd, Nat.reduceMul]
-  omega
-
 /-- In an environment where the public words are a statement's and the program's log holds,
 the program's handles hold a signature in the relation with the statement. -/
 theorem relation_of_holds (x : Statement) (env : Env)
@@ -570,7 +635,7 @@ theorem relation_of_holds (x : Statement) (env : Env)
     | 5, _ => exact k2.2
     | 6, _ => exact k3.1
     | 7, _ => exact k3.2
-  refine ⟨sum_of_digitTotal _ hsum, ?_⟩
+  refine ⟨hsum, ?_⟩
   rw [← hwords, hkey]
   have hl : (extract env).leaf = wordOf env handles.leaf := rfl
   have hc : (extract env).counter = wordOf env handles.counter := rfl

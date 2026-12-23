@@ -13,15 +13,14 @@ With soundness, the system the circuit is exported as holds a signature at fixed
 statement's words, and whatever satisfies it holds a signature of the statement it is
 satisfied on.
 
-An honest prover can run each gadget (`digitSumChip_honest`, `step_honest`, and the tweakable
-hash's, the chain step's and the routing's rules with theirs), and so the program
-(`program_honest`), given switch settings that route what is made to what is wanted. The
-generator's settings are such settings (`settings_route`): what is made, the signature's values
-and the steps' results, is what is wanted, the steps' inputs and the chains' ends, in another
-order (`made_perm`, chain by chain: `chainSteps_made`), and the triangle's settings make of its
-items whatever is wanted that is the items in another order
-(`Network.apply_triangleSettings`). The private inputs the generator gives are those the
-program was run on (`privateInputs_eq`).
+An honest prover can run each gadget (`step_honest`, and the tweakable hash's, the chain step's
+and the routing's rules with theirs), and so the program (`program_honest`), given switch
+settings that route what is made to what is wanted. The generator's settings are such settings
+(`settings_route`): what is made, the signature's values and the steps' results, is what is
+wanted, the steps' inputs and the chains' ends, in another order (`made_perm`, chain by chain:
+`chainSteps_made`), and the triangle's settings make of its items whatever is wanted that is the
+items in another order (`Network.apply_triangleSettings`). The private inputs the generator
+gives are those the program was run on (`privateInputs_eq`).
 -/
 
 namespace Examples.Chains
@@ -29,20 +28,6 @@ namespace Examples.Chains
 open Arithmetization Gadgets Gadgets.Blake3
 
 /-! ## The gadgets -/
-
-/-- **An honest prover can run the digit sum chip**, on a word in scope. -/
-theorem digitSumChip_honest (word : Value 32) {c : Counters} {pre : Env → Prop}
-    (hw : word.term.Below c) :
-    Honest (call digitSumChip word) c pre (fun r c' => r.term.Below c') fun _ _ => True := by
-  unfold digitSumChip
-  refine (call_honest (I := Value 32) (O := Value 8) (P := fun _ => True)
-    (R := fun _ _ => True) ?_ _ word ((below_value _).mpr hw) fun _ _ => trivial).mono
-    (fun _ h => h) (fun r c' h => (below_value _).mp h) fun _ _ _ h => h
-  have hw₀ := (below_value _).mp (below_ofVectors (Value 32))
-  refine Honest.seq (wrappingAdd_honest _ _ (by omega) (by scope) (by scope))
-    fun s₁ c₁ h₁ hs₁ => Honest.seq (wrappingAdd_honest _ _ (by omega) (by scope) (by scope))
-      fun s₂ c₂ h₂ hs₂ => (wrappingAdd_honest _ _ (by omega) (by scope) (by scope)).mono
-        (fun _ _ => trivial) (fun r c' h => (below_value _).mpr h) fun _ _ _ h => h
 
 theorem below_address {c : Counters} {type : Nat} {leaf a : Value 16} {b : Value 32}
     (hl : leaf.term.Below c) (ha : a.term.Below c) (hb : b.term.Below c) :
@@ -319,29 +304,6 @@ theorem digits_getElem (x : Statement) (w : Signature) (i : Fin chains) :
   unfold digits digestWord
   rw [Vector.getElem_ofFn]
 
-/-- Digits that sum to 6 have the total 6. -/
-theorem digitTotal_of_sum (word : BitVec 32)
-    (h : ((Vector.ofFn fun i : Fin chains => word.extractLsb' (2 * i.val) 2).toList.map
-      (·.toNat)).sum = digitSum) : digitTotal word = 6#8 := by
-  have h : ((Vector.ofFn fun i : Fin 4 => word.extractLsb' (2 * i.val) 2).toList.map
-    (·.toNat)).sum = 6 := h
-  have h₀ := (word.extractLsb' 0 2).isLt
-  have h₁ := (word.extractLsb' 2 2).isLt
-  have h₂ := (word.extractLsb' 4 2).isLt
-  have h₃ := (word.extractLsb' 6 2).isLt
-  simp only [Vector.toList_ofFn, List.ofFn_succ, List.ofFn_zero, List.map_cons, List.map_nil,
-    List.sum_cons, List.sum_nil, Fin.val_zero, Fin.val_succ, Nat.mul_zero, Nat.zero_add,
-    Nat.reduceAdd, Nat.reduceMul] at h
-  apply BitVec.eq_of_toNat_eq
-  simp only [digitTotal, BitVec.toNat_add, BitVec.toNat_setWidth, BitVec.toNat_ofNat]
-  omega
-
-theorem digitTotal_digestWord (x : Statement) (w : Signature)
-    (h : ((digits x w).toList.map (·.toNat)).sum = digitSum) :
-    digitTotal (digestWord x w) = 6#8 := by
-  unfold digits at h
-  exact digitTotal_of_sum _ h
-
 /-- The digest's first word is the word the digits are read from. -/
 theorem wordOf_digest (x : Statement) (w : Signature) (e : Env) (seed message : Vector (Value 32) 4)
     (leaf : Value 16) (counter : Value 32) (digest : Vector (Value 32) 8)
@@ -560,12 +522,9 @@ theorem program_honest (x : Statement) (w : Signature) (hrel : Relation x w)
     Honest.seqSpec (tweakHash_honest _ _ _ 20 (by scope)
         (below_address (by scope) (below_constant _ _ _) (below_constant _ _ _))
         (below_blockOf fun v hv => ?_)) (tweakHash_spec _ _ _ 20) (fun digest c₃ h₃ hdigest =>
-    Honest.seqSpec (digitSumChip_honest digest[0] (by scope)) (digitSumChip_spec digest[0])
-      (fun sum c₄ h₄ hsum =>
-    Honest.seq (assertEqual_honest _ _ fun e he => ?_) (fun _ c₅ h₅ _ =>
     Honest.seq (Honest.ofFnM_taking (fun (r : Vector (Value 32) 4) c' => Wires.Below c' r)
         (fun _ _ _ hle h => h.mono hle) (Q := fun i r e => wordsOf e r = w.values[i])
-        (fun i => bitsOf w.values[i]) c₅ fun i c' _ =>
+        (fun i => bitsOf w.values[i]) c₃ fun i c' _ =>
           (privateInputs_honest 4 32 w.values[i]).mono (fun _ h => h) (fun _ _ h => h)
             fun r e _ h => Vector.ext fun k hk => by rw [getElem_wordsOf]; exact h k hk)
       (fun values c₆ h₆ hvalues =>
@@ -595,16 +554,12 @@ theorem program_honest (x : Statement) (w : Signature) (hrel : Relation x w)
         (below_blockOf fun v hv => ?_)) (tweakHash_spec _ _ _ 64) (fun key c₁₁ h₁₁ hkey =>
     Honest.seq (assertPublicWords_honest key _ fun e he j => ?_) (fun _ _ _ _ =>
       Honest.pure trivial fun _ he => by
-        obtain ⟨-, -, -, -, -, -, -, -, hvalues, -, -, -, -, -, hc, hl, -⟩ := he
-        exact ⟨hl, hc, hvalues⟩)))))))))))) ?_
+        obtain ⟨-, -, -, -, -, -, -, -, hvalues, -, -, hc, hl, -⟩ := he
+        exact ⟨hl, hc, hvalues⟩)))))))))) ?_
   · rcases List.mem_append.mp hv with h | h
     · exact (below_of_mem hmessage v h).mono (Counters.le_trans h₁ h₂)
     · obtain rfl := List.mem_singleton.mp h
       exact hcounter.1
-  · obtain ⟨hsumspec, -, hd, -, hc, hl, hp⟩ := he
-    obtain ⟨hs, hm, -⟩ := public_words x e hp
-    rw [hsumspec, wordOf_digest x w e _ _ leaf counter digest hs hm hl hc hd,
-      digitTotal_digestWord x w hrel.1, wordOf_constant]
   · have := (entry_lt x w hlen s).2
     rw [BitVec.toNat_ofNat]
     omega
@@ -616,7 +571,7 @@ theorem program_honest (x : Statement) (w : Signature) (hrel : Relation x w)
         ((hvalues ⟨u, by assumption⟩).mono h₇)
     · rw [Vector.getElem_map]
       exact (hwalked ⟨u - chains, by omega⟩).2
-  · obtain ⟨hr, hspec, hQ, hvals, -, -, -, hd, -, hc, hl, hp⟩ := he
+  · obtain ⟨hr, hspec, hQ, hvals, hd, -, hc, hl, hp⟩ := he
     obtain ⟨hs, hm, -⟩ := public_words x e hp
     have H := routed_wanted x w hlen bits hroute e _ _ leaf counter digest values walked routed
       hs hm hl hc hd hvals hspec hQ hr
@@ -625,7 +580,7 @@ theorem program_honest (x : Statement) (w : Signature) (hrel : Relation x w)
     have h2 : wordsOf e walked[s].1 = stepIn (entry x w hlen s) :=
       wordsOf_item e _ _ _ _ (hQ s).1 (hQ s).2
     rw [Fin.getElem_fin, Fin.getElem_fin, ← getElem_wordsOf, ← getElem_wordsOf, h1, ← h2]
-  · obtain ⟨-, hr, hspec, hQ, hvals, -, -, -, hd, -, hc, hl, hp⟩ := he
+  · obtain ⟨-, hr, hspec, hQ, hvals, hd, -, hc, hl, hp⟩ := he
     obtain ⟨hs, hm, -⟩ := public_words x e hp
     have H := routed_wanted x w hlen bits hroute e _ _ leaf counter digest values walked routed
       hs hm hl hc hd hvals hspec hQ hr
@@ -636,7 +591,7 @@ theorem program_honest (x : Statement) (w : Signature) (hrel : Relation x w)
     obtain ⟨i, rfl⟩ := hit
     exact below_of_mem (below_itemValue ((hrouted _ (by omega)).mono
       (Counters.le_trans h₉ h₁₀))) v hv
-  · obtain ⟨hk, -, -, -, hr, hspec, hQ, hvals, -, -, -, hd, -, hc, hl, hp⟩ := he
+  · obtain ⟨hk, -, -, -, hr, hspec, hQ, hvals, hd, -, hc, hl, hp⟩ := he
     obtain ⟨hs, hm, hkey⟩ := public_words x e hp
     have H := routed_wanted x w hlen bits hroute e _ _ leaf counter digest values walked routed
       hs hm hl hc hd hvals hspec hQ hr

@@ -6,9 +6,9 @@ import Epoch.Proofs.Gadgets.Compression
 # What comes out of a switching network is what went in, in some order
 
 `route_spec`: whatever the switches' settings, the routed items are the network applied to
-the items with some settings (`Network.apply`), and so each is one of the items
-(`route_mem`). This holds of every network, and it is all the soundness of a circuit that
-routes tagged values needs: an item made twice would only be a value read twice.
+the items with some settings (`Network.apply`), and so they are the items in some order
+(`route_perm`), each one of the items (`exists_of_perm`). This holds of every network, and it
+is all the soundness of a circuit that routes tagged values needs.
 -/
 
 namespace Gadgets
@@ -17,25 +17,26 @@ open Arithmetization
 
 /-! ## Networks -/
 
-/-- **A network moves items, and makes none**: whatever the settings, each item it makes is
-one of its items. -/
-theorem Network.getElem_apply {α : Type} {n : Nat} :
-    ∀ (net : Network n) (bits : List Bool) (items : Vector α n) (t : Fin n),
-      ∃ u : Fin n, (Network.apply net bits items)[t] = items[u]
-  | [], _, _, t => ⟨t, rfl⟩
-  | (i, j) :: net, bits, items, t => by
+/-- **A network moves items, and makes none**: whatever the settings, the items it makes are
+its items in some order, since each switch exchanges two or leaves them. -/
+theorem Network.perm_apply {α : Type} {n : Nat} :
+    ∀ (net : Network n) (bits : List Bool) (items : Vector α n),
+      (Network.apply net bits items).toList.Perm items.toList
+  | [], _, _ => List.Perm.refl _
+  | (i, j) :: net, bits, items => by
     rw [Network.apply]
-    obtain ⟨u, hu⟩ := Network.getElem_apply net bits.tail
-      (if bits.headD false then (items.set i items[j]).set j items[i] else items) t
-    rw [hu]
+    refine (Network.perm_apply net bits.tail _).trans ?_
     split
-    · simp only [Fin.getElem_fin, Vector.getElem_set]
-      split
-      · exact ⟨i, rfl⟩
-      · split
-        · exact ⟨j, rfl⟩
-        · exact ⟨u, rfl⟩
-    · exact ⟨u, rfl⟩
+    · have : (items.set i items[j]).set j items[i] = items.swap i j := by
+        apply Vector.ext; intro k hk
+        simp only [Fin.getElem_fin, Vector.getElem_set, Vector.getElem_swap]
+        by_cases hi : k = i.val <;> by_cases hj : k = j.val <;>
+          simp [hi, hj, show i.val = k ↔ k = i.val from eq_comm,
+            show j.val = k ↔ k = j.val from eq_comm] <;>
+          exact fun h => by simp only [h]
+      rw [this, ← Vector.perm_iff_toList_perm]
+      exact Vector.swap_perm i.isLt j.isLt
+    · exact List.Perm.refl _
 
 /-! ## Routing -/
 
@@ -147,16 +148,27 @@ theorem route_spec {n k : Nat} (net : Network n) (items : Vector (Vector (Value 
     rw [Blake3.getElem_wordsOf, Blake3.getElem_wordsOf]
     exact wordOf_congr ((hown ⟨t, ht⟩ ⟨u, hu⟩).2)
 
-/-- **Routing makes no item**: each routed item is one of the items. -/
-theorem route_mem {n k : Nat} (net : Network n) (items : Vector (Vector (Value 32) k) n) :
-    Spec (route net items) fun out env => ∀ t : Fin n, ∃ u : Fin n,
-      wordsOf env out[t] = wordsOf env items[u] :=
-  (route_spec net items).mono fun out env ⟨bits, hout⟩ t => by
-    obtain ⟨u, hu⟩ := Network.getElem_apply net bits (itemWords env items) t
-    refine ⟨u, ?_⟩
-    show wordsOf env out[t.val] = wordsOf env items[u.val]
-    rw [← getElem_itemWords env out t.val t.isLt, ← getElem_itemWords env items u.val u.isLt]
-    simpa [hout] using hu
+/-- **Routing makes no item**: the routed items are the items in some order. -/
+theorem route_perm {n k : Nat} (net : Network n) (items : Vector (Vector (Value 32) k) n) :
+    Spec (route net items) fun out env =>
+      (itemWords env out).toList.Perm (itemWords env items).toList :=
+  (route_spec net items).mono fun out env ⟨bits, hout⟩ => by
+    rw [hout]
+    exact Network.perm_apply net bits _
+
+/-- Of items in some order, each is one of the items. -/
+theorem exists_of_perm {n k : Nat} (env : Env) {out items : Vector (Vector (Value 32) k) n}
+    (h : (itemWords env out).toList.Perm (itemWords env items).toList) (t : Fin n) :
+    ∃ u : Fin n, wordsOf env out[t] = wordsOf env items[u] := by
+  have hmem : wordsOf env out[t] ∈ (itemWords env items).toList := by
+    rw [← h.mem_iff, Fin.getElem_fin, ← getElem_itemWords env out t.val t.isLt,
+      Vector.mem_toList_iff]
+    exact Vector.getElem_mem _
+  obtain ⟨u, hu, heq⟩ := List.getElem_of_mem hmem
+  have hu' : u < n := by simpa using hu
+  refine ⟨⟨u, hu'⟩, ?_⟩
+  rw [← heq, Vector.getElem_toList]
+  exact getElem_itemWords env items u hu'
 
 /-! ## An honest prover can run them -/
 
