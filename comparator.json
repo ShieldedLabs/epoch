@@ -5,6 +5,7 @@
     "Examples.MerklePath.decodes",
     "Examples.ValueBalance.decodes",
     "Examples.Chains.decodes",
+    "TransactionWithoutSpendAuthority.decodes",
     "VK.check_decodes"
   ],
   "permitted_axioms": [

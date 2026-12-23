@@ -53,8 +53,14 @@ theorem assertZeroOrEqual_spec (value : Value 64) (x y : DigestValue) :
       wordOf env value = 0 ∨ wordsOf env x = wordsOf env y := by
   unfold assertZeroOrEqual
   refine Spec.seq (isNonZero_spec value) fun nz =>
-    Spec.seq (Spec.ofFnM fun i : Fin 8 => assertAndZero_spec _ _) fun _ =>
+    Spec.seq (Spec.ofFnM (φ := fun (i : Fin 8) _ env => wordOf env (nz.broadcast 32) &&&
+        wordOf env (x[i].xor y[i]) = 0) fun i => Spec.seq (own_spec x[i]) fun x' =>
+      (assertAndZero_spec _ _).mono fun _ env h hx => ?_) fun _ =>
       Spec.pure fun env hrows hnz => ?_
+  · rw [← h]
+    congr 1
+    refine toWord_congr fun k hk => ?_
+    rw [eval_xor, eval_xor, hx.2 k hk]
   by_cases h : wordOf env value = 0
   · exact .inl h
   refine .inr (Vector.ext fun i hi => ?_)
@@ -74,11 +80,14 @@ theorem assertZeroOrEqual_honest (value : Value 64) (x y : DigestValue) {c : Cou
   unfold assertZeroOrEqual
   refine Honest.seqSpec (isNonZero_honest value hv) (isNonZero_spec value) fun nz c₁ h₁ hnz =>
     Honest.seq (Honest.ofFnM (fun (_ : Unit) _ => True) (fun _ _ _ _ _ => trivial) c₁
-      fun i c₂ h₂ => assertAndZero_honest _ _ (by scope) (by scope) fun e he => ?_)
+      fun i c₂ h₂ => Honest.seqSpec (own_honest x[i] (by scope)) (own_spec x[i])
+        fun x' c₃ h₃ hx' => assertAndZero_honest _ _ (by scope) (below_xor hx'.1 (by scope))
+          fun e he => ?_)
       fun _ _ _ _ => Honest.pure trivial fun _ _ => trivial
   apply BitVec.eq_of_getLsbD_eq; intro k hk
+  obtain ⟨hown, -, he⟩ := he
   simp only [wordOf, BitVec.getLsbD_and, getLsbD_toWord, eval_broadcast, eval_xor, hk,
-    decide_true, Bool.true_and]
+    decide_true, Bool.true_and, hown.2 k hk]
   rcases h e he.2.2 with hz | hxy
   · have : nz.term.eval e 0 = false := by
       cases hb : nz.term.eval e 0 with
@@ -102,9 +111,19 @@ def InTree (ivk anchor : Digest) (a : ActionWitness) : Prop :=
 
 /-- The program's position bits are the bits of the position they hold. -/
 theorem testBit_position (spent : SpentWords) (new : NewWords) (l : Nat) (h : l < 32) :
-    (actionOf spent new).position.toNat.testBit l = (spent.2.2.2.2[l]).2.getLsbD 0 := by
+    (actionOf spent new).position.toNat.testBit l = ((Spent.path spent)[l]).2.getLsbD 0 := by
   rw [BitVec.testBit_toNat, actionOf, getLsbD_toWord]
   simp [h]
+
+/-- The words of a layer of the path a spent note's private inputs hold. -/
+theorem read_path {env : Env} {inputs : SpentInputs} {s : SpentWords}
+    (hs : Wires.read env inputs = s) (l : Nat) (hl : l < 32) :
+    (wordsOf env (Spent.path inputs)[l].1, wordOf env (Spent.path inputs)[l].2) =
+      (Spent.path s)[l] := by
+  have h : Wires.read env (Spent.path inputs) = Spent.path s := by rw [← hs]; rfl
+  rw [← h]
+  simp only [Wires.read, Vector.getElem_ofFn]
+  rfl
 
 /-- Values that hold the words `s` hold the parts of an Action's spent note: if the results of
 the program's hashes are the hashes, the commitment is the note's, and the root is that above it
@@ -125,14 +144,13 @@ theorem spent_of_read {env : Env} {d : Value 88} {value : Value 64} {rho rcm : D
         (actionOf s new).position.toNat (actionOf s new).siblings.toList := by
   have hd : wordOf env d = s.1 := congrArg (·.1) hs
   have hv : wordOf env value = s.2.1 := congrArg (·.2.1) hs
-  have hrho : wordsOf env rho = s.2.2.1 := congrArg (·.2.2.1) hs
-  have hrcm : wordsOf env rcm = s.2.2.2.1 := congrArg (·.2.2.2.1) hs
+  have hrho : wordsOf env rho = Spent.rho s := congrArg Spent.rho hs
+  have hrcm : wordsOf env rcm = Spent.rcm s := congrArg Spent.rcm hs
   have hpath : ∀ (l : Nat) (hl : l < 32),
-      (wordsOf env path[l].1, wordOf env path[l].2) = s.2.2.2.2[l] := fun l hl => by
-    have h : Wires.read env path = s.2.2.2.2 := congrArg (·.2.2.2.2) hs
-    rw [← h]
-    simp only [Wires.read, Vector.getElem_ofFn]
-    rfl
+      (wordsOf env path[l].1, wordOf env path[l].2) = (Spent.path s)[l] := fun l hl => by
+    have h := read_path hs l hl
+    simp only [Spent.path] at h ⊢
+    exact h
   have hspent : bytesOf env cm = spentCommitment (bytesOf env ivk) (actionOf s new) := by
     rw [hcm, hapk]
     simp only [bytesOf, hd, hv, hrho, hrcm, spentCommitment, actionOf]
@@ -201,10 +219,11 @@ structure ActionStep (ivk nk anchor : Digest) (flags : BitVec 64) (sums : BitVec
   sums : sums' = balanceNext sums (a.valueOld, a.valueNew)
 
 /-- `ActionStep`, of what the chip's inputs and results mean. -/
-def ActionMeans (i : Wires.Meaning ActionInputs) (o : Wires.Meaning ActionOutputs) : Prop :=
-  ActionStep (_root_.Blake3.digest i.1) (_root_.Blake3.digest i.2.1)
-    (_root_.Blake3.digest i.2.2.1) i.2.2.2.1 i.2.2.2.2 (actionOf o.1.1 o.1.2)
-    (_root_.Blake3.digest o.2.1.1) (_root_.Blake3.digest o.2.1.2) o.2.2
+def ActionMeans : Wires.Meaning ActionInputs → Wires.Meaning ActionOutputs → Prop
+  | (ivk, nk, anchor, flags, sums), ((spent, new), (nf, commitment), sums') =>
+    ActionStep (_root_.Blake3.digest ivk) (_root_.Blake3.digest nk) (_root_.Blake3.digest anchor)
+      flags sums (actionOf spent new) (_root_.Blake3.digest nf) (_root_.Blake3.digest commitment)
+      sums'
 
 /-- **The Action's program** shows `ActionStep` of its inputs and results. -/
 theorem action_spec (inputs : ActionInputs) :
@@ -257,8 +276,9 @@ theorem wordsOf_eq {e : Env} {v : DigestValue} {X : Vector (BitVec 32) 8}
 /-- The private inputs of the note spent, in the order the program takes them. -/
 theorem bits_spent (s : SpentWords) :
     Wires.bits (α := SpentInputs) s =
-      [fun i => s.1.getLsbD i] ++ ([fun i => s.2.1.getLsbD i] ++ (bitsOf s.2.2.1 ++
-        (bitsOf s.2.2.2.1 ++ pathInputs (s.2.2.2.2.map (·.1)) (s.2.2.2.2.map (·.2))))) := by
+      [fun i => s.1.getLsbD i] ++ ([fun i => s.2.1.getLsbD i] ++ (bitsOf (Spent.rho s) ++
+        (bitsOf (Spent.rcm s) ++
+          pathInputs ((Spent.path s).map (·.1)) ((Spent.path s).map (·.2))))) := by
   rw [← bits_digest, ← bits_digest, ← bits_path]
   rfl
 
@@ -266,10 +286,10 @@ theorem bits_spent (s : SpentWords) :
 theorem read_spent {e : Env} {d : Value 88} {value : Value 64} {rho rcm : DigestValue}
     {path : Vector (DigestValue × Value 1) 32} {s : SpentWords}
     (hd : wordOf e d = s.1) (hv : wordOf e value = s.2.1)
-    (hrho : ∀ (i : Nat) (h : i < 8), wordOf e rho[i] = s.2.2.1[i])
-    (hrcm : ∀ (i : Nat) (h : i < 8), wordOf e rcm[i] = s.2.2.2.1[i])
-    (hpath : ∀ l : Fin 32, wordsOf e path[l].1 = (s.2.2.2.2.map (·.1))[l] ∧
-      wordOf e path[l].2 = (s.2.2.2.2.map (·.2))[l]) :
+    (hrho : ∀ (i : Nat) (h : i < 8), wordOf e rho[i] = (Spent.rho s)[i])
+    (hrcm : ∀ (i : Nat) (h : i < 8), wordOf e rcm[i] = (Spent.rcm s)[i])
+    (hpath : ∀ l : Fin 32, wordsOf e path[l].1 = ((Spent.path s).map (·.1))[l] ∧
+      wordOf e path[l].2 = ((Spent.path s).map (·.2))[l]) :
     Wires.read e ((d, value, rho, rcm, path) : SpentInputs) = s :=
   Prod.ext hd (Prod.ext hv (Prod.ext (wordsOf_eq hrho) (Prod.ext (wordsOf_eq hrcm)
     (Vector.ext fun l hl => by
@@ -288,13 +308,13 @@ theorem spentNote_honest (s : SpentWords) (new : NewWords) (ivk anchor : DigestV
   unfold spentNote
   refine Honest.seq (privateInput_honest 88 s.1) fun d c₁ h₁ hd =>
     Honest.seq (privateInput_honest 64 s.2.1) fun value c₂ h₂ hv =>
-    Honest.seq (privateInputs_honest 8 32 s.2.2.1) fun rho c₃ h₃ hrho =>
-    Honest.seq (privateInputs_honest 8 32 s.2.2.2.1) fun rcm c₄ h₄ hrcm =>
+    Honest.seq (privateInputs_honest 8 32 (Spent.rho s)) fun rho c₃ h₃ hrho =>
+    Honest.seq (privateInputs_honest 8 32 (Spent.rcm s)) fun rcm c₄ h₄ hrcm =>
     Honest.seqSpec (ps₁ := []) (payingKey_honest ivk d (by scope) (by scope))
       (payingKey_spec ivk d) fun apk c₅ h₅ hapk =>
     Honest.seqSpec (ps₁ := []) (noteCommitment_honest apk value rho rcm (by scope) (by scope)
       (by scope) (by scope)) (noteCommitment_spec apk value rho rcm) fun cm c₆ h₆ hcm =>
-    Honest.seqSpec (notePath_honest (s.2.2.2.2.map (·.1)) (s.2.2.2.2.map (·.2)) cm hcm)
+    Honest.seqSpec (notePath_honest ((Spent.path s).map (·.1)) ((Spent.path s).map (·.2)) cm hcm)
       (notePath_spec 32 cm) (fun ⟨path, root⟩ c₇ h₇ hroot =>
     Honest.seq (assertZeroOrEqual_honest value root anchor (by scope) hroot.2 (by scope)
       fun e he => ?_) fun _ c₈ h₈ _ => Honest.pure ?_ fun e he => ?_)
@@ -339,9 +359,10 @@ theorem newNote_honest (n : NewWords) (rho : DigestValue) {c : Counters} {pre : 
 
 /-- What an honest prover needs of the chip's inputs to run it on Action `a`: its spent note is
 in the tree unless its value is zero, and its values are zero unless enabled. -/
-def ActionReady (a : ActionWitness) (i : Wires.Meaning ActionInputs) : Prop :=
-  InTree (_root_.Blake3.digest i.1) (_root_.Blake3.digest i.2.2.1) a ∧
-    Enabled i.2.2.2.1 a.valueOld a.valueNew
+def ActionReady (a : ActionWitness) : Wires.Meaning ActionInputs → Prop
+  | (ivk, _, anchor, flags, _) =>
+    InTree (_root_.Blake3.digest ivk) (_root_.Blake3.digest anchor) a ∧
+      Enabled flags a.valueOld a.valueNew
 
 /-- **An honest prover can run the Action's program** on any Action the chip's inputs are
 ready for, and it returns that Action's private inputs. -/

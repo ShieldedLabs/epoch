@@ -282,10 +282,10 @@ theorem callAction_spec (publics : Vector (Value 64) (publicWordCount N))
     (ivk nk : DigestValue) (sums : Value 128 × Value 128) :
     Spec (call actionChip (ivk, nk, splitWords
         (publicDigest publics 4 (by unfold publicWordCount; omega)), flagsWord publics, sums))
-      fun r env => ActionStep (bytesOf env ivk) (bytesOf env nk) (bytesOf env (splitWords
-          (publicDigest publics 4 (by unfold publicWordCount; omega))))
-        (wordOf env (flagsWord publics)) (sumsOf sums env) (heldAction env r.1)
-        (bytesOf env r.2.1.1) (bytesOf env r.2.1.2) (sumsOf r.2.2 env) :=
+      fun (inputs, (nf, cm), sums') env => ActionStep (bytesOf env ivk) (bytesOf env nk)
+        (bytesOf env (splitWords (publicDigest publics 4 (by unfold publicWordCount; omega))))
+        (wordOf env (flagsWord publics)) (sumsOf sums env) (heldAction env inputs)
+        (bytesOf env nf) (bytesOf env cm) (sumsOf sums' env) :=
   call_spec action_spec "action" _
 
 /-- **An honest prover can run a step** of the root on an Action whose relations hold. -/
@@ -303,7 +303,7 @@ theorem actionStep_honest (publics : Vector (Value 64) (publicWordCount N))
     (callAction_spec publics ivk nk sums) (fun ⟨inputs, ⟨nf, cm⟩, sums'⟩ c₁ h₁ hs =>
       Honest.seq (ps₁ := []) (assertPublicWords_honest nf _ fun e he j => ?_) fun _ c₂ h₂ _ =>
       Honest.seq (ps₁ := []) (assertPublicWords_honest cm _ fun e he j => ?_) fun _ c₃ h₃ _ =>
-      Honest.pure ⟨trivial, ?_⟩ fun e he => he.2.2.2.1) (List.append_nil _).symm
+      Honest.pure ⟨trivial, ?_⟩ fun e ⟨_, _, _, hholds, _⟩ => hholds) (List.append_nil _).symm
   · exact (below_prod _).mpr ⟨hivk, (below_prod _).mpr ⟨hnk, (below_prod _).mpr
       ⟨below_publicDigest hpub _ _, (below_prod _).mpr ⟨(below_value _).mpr (hpub 9 _), hsums⟩⟩⟩⟩
   · obtain ⟨hx, htree, -, -, henabled⟩ := hpre e he

@@ -7,8 +7,8 @@ import Epoch.Examples.ValueBalance
 /-!
 # Check: the exported verifying keys
 
-`lake exe check-vk [fields] CIRCUIT FILE`, where `CIRCUIT` is `merkle N`, `balance N` or
-`chains`, reads the bytes of `FILE` back and runs `VK.check` on them, whose theorem
+`lake exe check-vk [fields] CIRCUIT FILE`, where `CIRCUIT` is `merkle N`, `balance N`,
+`chains` or `transaction-without-spend-authority N`, reads the bytes of `FILE` back and runs `VK.check` on them, whose theorem
 (`VK.check_decodes`) then says the file is a system satisfied exactly as the circuit's is. With `EPOCH_EXPORT_FOR_PROVER` set, the file is an export made with it.
 
 With `fields`, it also changes the file one field at a time, each number up by one and down by
@@ -22,7 +22,7 @@ It takes only the exporter's bytes for the circuit, and compares them before `VK
 anything: a system has other encodings that the check accepts, and whose meaning the theorem
 covers as well, but one encoding is what a digest of the key names, and a file of another size
 is refused without being read. `balance N` is taken only for `0 < N < 2 ^ 63`, where its theorem
-is. The layout checked is the prover's, `forProver`, where `EPOCH_EXPORT_FOR_PROVER` is set, as
+is, and the transaction only for 2, 4, 8 and 16 Actions, which the specification allows. The layout checked is the prover's, `forProver`, where `EPOCH_EXPORT_FOR_PROVER` is set, as
 for `export-circuit`.
 
 `lake exe check-vk list FILE OUT` writes to `OUT` the constraints read from `FILE`, which
@@ -217,10 +217,13 @@ def main (args : List String) : IO UInt32 := do
     | ["balance", n, file] => n.toNat?.bind fun n =>
         if 0 < n && n < 2 ^ 63 then some (Examples.ValueBalance.circuit n, file) else none
     | ["chains", file] => some (Examples.Chains.circuit, file)
+    | ["transaction-without-spend-authority", n, file] => n.toNat?.bind fun n =>
+        if n ∈ Check.Transaction.allowed then
+          some (TransactionWithoutSpendAuthority.circuit n, file) else none
     | _ => none
   let some (circuit, file) := found | do
     IO.eprintln "usage: check-vk [fields] merkle N FILE | balance N FILE (0 < N < 2^63) | \
-      chains FILE\n  or: check-vk list FILE OUT"
+      chains FILE | transaction-without-spend-authority N FILE (N = 2, 4, 8, 16)\n  or: check-vk list FILE OUT"
     return 2
   let forProver := (← IO.getEnv "EPOCH_EXPORT_FOR_PROVER").isSome
   let start ← IO.monoMsNow

@@ -38,6 +38,27 @@ abbrev ActionInputs :=
 abbrev SpentInputs :=
   Value 88 × Value 64 × DigestValue × DigestValue × Vector (DigestValue × Value 1) 32
 
+namespace Spent
+
+/-! The parts of `SpentInputs` by name, and of the words they hold (`SpentWords`), which are a
+tuple of the same shape. -/
+
+variable {α β γ δ ε : Type}
+
+/-- `ρ^old`. -/
+abbrev rho : α × β × γ × δ × ε → γ
+  | (_, _, rho, _, _) => rho
+
+/-- `rcm^old`. -/
+abbrev rcm : α × β × γ × δ × ε → δ
+  | (_, _, _, rcm, _) => rcm
+
+/-- Each layer's sibling and position bit. -/
+abbrev path : α × β × γ × δ × ε → ε
+  | (_, _, _, _, path) => path
+
+end Spent
+
 /-- The private inputs of the note an Action makes: `apk^new`, `v^new` and `rcm^new`. -/
 abbrev NewInputs := DigestValue × Value 64 × DigestValue
 
@@ -54,10 +75,14 @@ def isNonZero (value : Value 64) : CircuitM (Value 1) := do
   let sum ← wrappingAdd (value.place 0 64 0 65) (Value.constant 65 (2 ^ 64 - 1))
   return sum.slice 64 1
 
-/-- Asserts that `value` is zero or `x` and `y` are the same. -/
+/-- Asserts that `value` is zero or `x` and `y` are the same. `x` may be a call's result: the
+reference's witness generator takes no store of a call's value combined with the program's own,
+so it is stored alone first. -/
 def assertZeroOrEqual (value : Value 64) (x y : DigestValue) : CircuitM Unit := do
   let nonZero ← isNonZero value
-  let _ ← Vector.ofFnM fun i : Fin 8 => assertAndZero (nonZero.broadcast 32) (x[i].xor y[i])
+  let _ ← Vector.ofFnM fun i : Fin 8 => do
+    let x ← own x[i]
+    assertAndZero (nonZero.broadcast 32) (x.xor y[i])
   return ()
 
 /-- The note an Action spends: its private inputs, and its commitment, derived from them and
@@ -187,11 +212,11 @@ abbrev NewWords := Vector (BitVec 32) 8 × BitVec 64 × Vector (BitVec 32) 8
 def actionOf (spent : SpentWords) (new : NewWords) : ActionWitness where
   diversifier := diversifierBytes spent.1
   valueOld := spent.2.1
-  rhoOld := _root_.Blake3.digest spent.2.2.1
-  rcmOld := _root_.Blake3.digest spent.2.2.2.1
+  rhoOld := _root_.Blake3.digest (Spent.rho spent)
+  rcmOld := _root_.Blake3.digest (Spent.rcm spent)
   position := toWord 32 fun l =>
-    if h : l < 32 then (spent.2.2.2.2[l]).2.getLsbD 0 else false
-  siblings := spent.2.2.2.2.map fun layer => _root_.Blake3.digest layer.1
+    if h : l < 32 then ((Spent.path spent)[l]).2.getLsbD 0 else false
+  siblings := (Spent.path spent).map fun layer => _root_.Blake3.digest layer.1
   apkNew := _root_.Blake3.digest new.1
   valueNew := new.2.1
   rcmNew := _root_.Blake3.digest new.2.2

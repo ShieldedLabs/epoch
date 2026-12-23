@@ -261,7 +261,7 @@ theorem below_toList {c : Counters} {d : DigestValue} (h : Wires.Below c d) :
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hv
   simpa using below_getElem h i (by simpa using hi)
 
-theorem below_append {c : Counters} {l₁ l₂ : List (Value 32)}
+theorem below_list_append {c : Counters} {l₁ l₂ : List (Value 32)}
     (h₁ : ∀ v ∈ l₁, v.term.Below c) (h₂ : ∀ v ∈ l₂, v.term.Below c) :
     ∀ v ∈ l₁ ++ l₂, v.term.Below c := fun v hv =>
   (List.mem_append.mp hv).elim (h₁ v) (h₂ v)
@@ -270,13 +270,13 @@ theorem incomingViewingKey_honest (ak nk : DigestValue) {c : Counters} {pre : En
     (hak : Wires.Below c ak) (hnk : Wires.Below c nk) :
     Honest (incomingViewingKey ak nk) c pre (fun r c' => Wires.Below c' r) fun _ _ => True :=
   keyedHash_honest _ _ _ (below_domainKeyValues c _)
-    (below_append (below_toList hak) (below_toList hnk))
+    (below_list_append (below_toList hak) (below_toList hnk))
 
 theorem payingKey_honest (ivk : DigestValue) (d : Value 88) {c : Counters} {pre : Env → Prop}
     (hivk : Wires.Below c ivk) (hd : d.term.Below c) :
     Honest (payingKey ivk d) c pre (fun r c' => Wires.Below c' r) fun _ _ => True :=
   keyedHash_honest _ _ _ (below_domainKeyValues c _)
-    (below_append (below_toList hivk) (by
+    (below_list_append (below_toList hivk) (by
       simp only [diversifierWords, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
         forall_eq]
       exact ⟨below_slice hd _ _, below_slice hd _ _, below_place hd _ _ _ _⟩))
@@ -287,7 +287,7 @@ theorem noteCommitment_honest (apk : DigestValue) (value : Value 64) (rho rcm : 
     Honest (noteCommitment apk value rho rcm) c pre (fun r c' => Wires.Below c' r)
       fun _ _ => True :=
   keyedHash_honest _ _ _ (below_domainKeyValues c _)
-    (below_append (below_append (below_append (below_toList hapk) (by
+    (below_list_append (below_list_append (below_list_append (below_toList hapk) (by
       simp only [List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp, forall_eq]
       exact ⟨below_slice hv _ _, below_slice hv _ _⟩)) (below_toList hrho)) (below_toList hrcm))
 

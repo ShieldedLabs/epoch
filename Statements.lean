@@ -1,6 +1,7 @@
 import Epoch.Examples.MerklePath
 import Epoch.Examples.ValueBalance
 import Epoch.Examples.Chains
+import Epoch.Circuits.TransactionWithoutSpendAuthority
 import Epoch.Check.VK
 
 /-!
@@ -59,6 +60,23 @@ theorem decodes (forProver : Bool) :
       Relation := sorry
 
 end Examples.Chains
+
+namespace TransactionWithoutSpendAuthority
+
+/-- **WARNING: this does not say that a spend is authorized.** `Relation` is the transaction's
+relation without the signature by `ak` over `sighash`: the system accepts any `sighash`, and the
+theorem neither checks nor assumes a signature. Whoever verifies a proof of this system must
+check the signature by other means.
+
+The transaction's system, for fewer than `2 ^ 63` Actions, as it is exported, takes `10 + 8 N`
+public words. Every witness in `Relation` with a statement is held, at fixed places, by a vector
+that satisfies it on the statement; and whatever satisfies it holds such a witness, at those
+places, for the public input's statement. -/
+theorem decodes (N : Nat) (hN : N < 2 ^ 63) (forProver : Bool) :
+    ((circuit N).exported forProver).Decodes encodePublic (witnessBitCount N) witnessBits
+      (Relation N) := sorry
+
+end TransactionWithoutSpendAuthority
 
 namespace VK
 

@@ -81,18 +81,16 @@ theorem Held.position (s : SpentInputs) (n : NewInputs) :
     Held 4 fun env =>
       littleEndian 4 (actionOf (Wires.read env s) (Wires.read env n)).position.toNat where
   length env := by simp
-  bit i hi := ⟨(s.2.2.2.2[i]'(by omega)).2.term, 0, fun env => by
-    have h : (Wires.read env s).2.2.2.2 = Wires.read env s.2.2.2.2 := rfl
-    rw [bitOf_littleEndian _ _ hi, testBit_position _ _ i (by omega), h]
-    simp [Wires.read, wordOf]⟩
+  bit i hi := ⟨((Spent.path s)[i]'(by omega)).2.term, 0, fun env => by
+    rw [bitOf_littleEndian _ _ hi, testBit_position _ _ i (by omega),
+      ← read_path (inputs := s) rfl i (by omega)]
+    simp [wordOf]⟩
 
 theorem siblings_actionOf (env : Env) (s : SpentInputs) (n : NewInputs) (l : Fin 32) :
     (actionOf (Wires.read env s) (Wires.read env n)).siblings[l] =
-      bytesOf env s.2.2.2.2[l].1 := by
-  have h : (Wires.read env s).2.2.2.2 = Wires.read env s.2.2.2.2 := rfl
-  simp only [actionOf, h, Fin.getElem_fin, Vector.getElem_map]
-  simp only [Wires.read, Vector.getElem_ofFn]
-  rfl
+      bytesOf env (Spent.path s)[l].1 := by
+  simp only [actionOf, Fin.getElem_fin, Vector.getElem_map]
+  rw [← read_path (inputs := s) rfl l.val l.isLt]
 
 /-- **An Action's private inputs are held.** -/
 theorem Held.action (s : SpentInputs) (n : NewInputs) :
@@ -103,8 +101,9 @@ theorem Held.action (s : SpentInputs) (n : NewInputs) :
       simp only [siblings_actionOf]
       exact Held.digest _
   exact ((((((((Held.diversifier s.1).append (Held.value s.2.1)).append
-    (Held.digest s.2.2.1)).append (Held.digest s.2.2.2.1)).append (Held.position s n)).append
-    siblings).append (Held.digest n.1)).append (Held.value n.2.1)).append (Held.digest n.2.2)
+    (Held.digest (Spent.rho s))).append (Held.digest (Spent.rcm s))).append
+    (Held.position s n)).append siblings).append (Held.digest n.1)).append
+    (Held.value n.2.1)).append (Held.digest n.2.2)
 
 /-- **Every bit of the witness an environment holds is a bit of a handle.** -/
 theorem witnessBits_extract (N i : Nat) (hi : i < witnessBitCount N) :

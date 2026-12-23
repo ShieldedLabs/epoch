@@ -1,4 +1,5 @@
 import Epoch.Check.Cases
+import Epoch.Check.Transaction
 import Epoch.Check.Witness
 import Epoch.Arithmetization.Exported
 import Epoch.Examples.ValueBalance
@@ -20,7 +21,9 @@ with an honest witness (`DIR/merkle.wit`), two files:
 
 The fields are those of the flat `IWK1` kernel format of ShieldedLabs/epoch-joinsplit, encoded as
 there, so that its kernels can be run on a circuit this builder emits. `export-circuit chains
-DIR` writes the chains example, and `balance DIR N` the value balance. `writeCircuit` writes any
+DIR` writes the chains example, `balance DIR N` the value balance, and
+`transaction-without-spend-authority DIR N` the transaction of `N` Actions, 2, 4, 8 or 16, which
+has no signature: it says so each time. `writeCircuit` writes any
 circuit; the circuits measured against the reference, which have no theorem, are outside
 the library (`Bench/Circuits.lean`, `lake exe export-bench`).
 
@@ -600,14 +603,32 @@ def runBalance (dir : System.FilePath) (n : Nat) : IO UInt32 :=
   writeCircuit dir "balance" (Examples.ValueBalance.circuit n) publics
     (olds.flatMap fun old => [old, 0])
 
-/-- `export-circuit merkle DIR N`, `export-circuit balance DIR N`, `export-circuit chains DIR`. -/
+/-- The name of the transaction's circuit, in commands and of its files: it says what is not
+checked, so that no one takes the files for the whole transaction's. -/
+def transactionName : String := "transaction-without-spend-authority"
+
+/-- Writes the transaction's circuit for `N` Actions, and a witness of it from a test vector,
+with a warning that it checks no signature. -/
+def runTransaction (dir : String) (N : Nat) : IO UInt32 := do
+  let some (x, w) := if N ∈ Check.Transaction.allowed then Check.Transaction.testCase N else none
+    | IO.eprintln s!"{N} Actions: the specification allows 2, 4, 8 or 16"; return 2
+  IO.eprintln "WARNING: this circuit checks NO SIGNATURE. A proof of it does not show that a \
+    spend is authorized."
+  let words := Vector.ofFn (TransactionWithoutSpendAuthority.encodePublic x)
+  writeCircuit dir transactionName (TransactionWithoutSpendAuthority.circuit N)
+    (words.toArray.map (·.toNat)) (Check.Transaction.inputNumbers w)
+
+/-- `export-circuit merkle DIR N`, `balance DIR N`, `chains DIR`, or
+`transaction-without-spend-authority DIR N`. -/
 def main (args : List String) : IO UInt32 :=
   match args with
   | ["merkle", dir, n] => Check.Export.runMerkle dir n.toNat!
   | ["balance", dir, n] => Check.Export.runBalance dir n.toNat!
   | ["chains", dir] => Check.Export.runChains dir
+  | ["transaction-without-spend-authority", dir, n] => Check.Export.runTransaction dir n.toNat!
   | _ => do
-    IO.eprintln "usage: export-circuit merkle DIR N | balance DIR N | chains DIR"
+    IO.eprintln "usage: export-circuit merkle DIR N | balance DIR N | chains DIR | \
+      transaction-without-spend-authority DIR N"
     return 2
 
 end Check.Export
