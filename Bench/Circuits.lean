@@ -150,8 +150,8 @@ end Mix
 
 The reference prover does not take a circuit of fewer than 4,096 copy checks, and the chains
 example has a few hundred. This is its program `count` times, each with public words of its
-own, so that the prover runs the example's chips: the tweaked hash with private inputs, the
-digit sum and the routing network. -/
+own, so that the prover runs the example's chips: the tweaked hash with private inputs and the
+routing network. -/
 
 /-- The chains example's program `count` times, the `i`th on public words `8 i` to `8 i + 7`. -/
 def signatures (count : Nat) (publics : Vector (Value 64) (8 * count)) : CircuitM Unit := do
