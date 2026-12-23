@@ -44,11 +44,15 @@ theorem assertZeroUnless_spec (enabled : Value 1) (v : Value 64) :
 /-- What a balance step's inputs mean. -/
 abbrev BalanceMeaning := BitVec 64 × BitVec 64 × BitVec 128 × BitVec 128 × BitVec 64
 
+/-- The spent value `old` is zero unless bit 0 of the word `flags` is set, and the new value `new`
+is zero unless bit 1 is. -/
+def Enabled (flags old new : BitVec 64) : Prop :=
+  (flags.extractLsb' 0 1 = 1 ∨ old = 0) ∧ (flags.extractLsb' 1 1 = 1 ∨ new = 0)
+
 /-- The word `flags` is zero above its two flags, the spent value `old` is zero unless bit 0 of
 it is set, and the new value `new` is zero unless bit 1 is. -/
 def Guarded (flags old new : BitVec 64) : Prop :=
-  flags.extractLsb' 2 62 = 0 ∧ (flags.extractLsb' 0 1 = 1 ∨ old = 0) ∧
-    (flags.extractLsb' 1 1 = 1 ∨ new = 0)
+  flags.extractLsb' 2 62 = 0 ∧ Enabled flags old new
 
 /-- A balance step's flags and values are `Guarded`. -/
 def BalanceGuards : BalanceMeaning → Prop
@@ -61,25 +65,36 @@ def BalanceStep : BalanceMeaning → BitVec 128 × BitVec 128 → Prop
     out = (sumOld + old.setWidth 128, sumNew + new.setWidth 128) ∧
       BalanceGuards (old, new, sumOld, sumNew, flags)
 
+/-- `assertFlags flags`: the word is zero above its two flags. -/
+theorem assertFlags_spec (flags : Value 64) :
+    Spec (assertFlags flags) fun _ env => (wordOf env flags).extractLsb' 2 62 = 0 :=
+  (assertAndZero_spec _ (flags.slice 2 62)).mono fun _ env h => by
+    have hones : BitVec.ofNat 62 (2 ^ 62 - 1) = BitVec.allOnes 62 := by decide
+    rwa [wordOf_constant, wordOf_slice env _ (by decide), hones, BitVec.allOnes_and] at h
+
+/-- `addValues`: each sum has its value added, and each value is zero unless its kind is
+enabled. -/
+theorem addValues_spec (old new : Value 64) (sumOld sumNew : Value 128) (flags : Value 64) :
+    Spec (addValues (old, new, sumOld, sumNew, flags)) fun out env =>
+      (wordOf env out.1, wordOf env out.2) =
+          (wordOf env sumOld + (wordOf env old).setWidth 128,
+            wordOf env sumNew + (wordOf env new).setWidth 128) ∧
+        Enabled (wordOf env flags) (wordOf env old) (wordOf env new) := by
+  refine Spec.seq (assertZeroUnless_spec (flags.slice 0 1) old) fun _ =>
+    Spec.seq (assertZeroUnless_spec (flags.slice 1 1) new) fun _ =>
+      Spec.seq (wrappingAdd_spec sumOld (widen old) (by decide)) fun sumOld' =>
+        Spec.seq (wrappingAdd_spec sumNew (widen new) (by decide)) fun sumNew' =>
+          Spec.pure fun env hnew hold hgo hgs => ?_
+  rw [wordOf_slice env _ (by decide)] at hgs hgo
+  exact ⟨Prod.ext (by rw [hold, wordOf_widen]) (by rw [hnew, wordOf_widen]), hgs, hgo⟩
+
 /-- The balance step's program shows `BalanceStep` of its inputs and result. -/
 theorem balanceStepOf_spec (inputs : BalanceInputs) :
     Spec (balanceStepOf inputs) fun out env =>
       BalanceStep (Wires.read env inputs) (Wires.read env out) := by
   obtain ⟨old, new, sumOld, sumNew, flags⟩ := inputs
-  refine Spec.seq (assertAndZero_spec _ (flags.slice 2 62)) fun _ =>
-    Spec.seq (assertZeroUnless_spec (flags.slice 0 1) old) fun _ =>
-      Spec.seq (assertZeroUnless_spec (flags.slice 1 1) new) fun _ =>
-        Spec.seq (wrappingAdd_spec sumOld (widen old) (by decide)) fun sumOld' =>
-          Spec.seq (wrappingAdd_spec sumNew (widen new) (by decide)) fun sumNew' =>
-            Spec.pure fun env hnew hold hgo hgs hflags => ?_
-  have hones : BitVec.ofNat 62 (2 ^ 62 - 1) = BitVec.allOnes 62 := by decide
-  rw [wordOf_constant, wordOf_slice env _ (by decide), hones, BitVec.allOnes_and] at hflags
-  rw [wordOf_slice env _ (by decide)] at hgs hgo
-  refine ⟨Prod.ext ?_ ?_, hflags, hgs, hgo⟩
-  · exact (by rw [hold, wordOf_widen] :
-      wordOf env sumOld' = wordOf env sumOld + (wordOf env old).setWidth 128)
-  · exact (by rw [hnew, wordOf_widen] :
-      wordOf env sumNew' = wordOf env sumNew + (wordOf env new).setWidth 128)
+  exact Spec.seq (assertFlags_spec flags) fun _ =>
+    (addValues_spec old new sumOld sumNew flags).mono fun _ _ h hflags => ⟨h.1, hflags, h.2⟩
 
 /-- **A balance step**: `BalanceStep` holds of the values it returns, the sums and flags it
 is given, and the sums it returns. -/
@@ -126,10 +141,9 @@ theorem balanceSteps_spec (n : Nat) (flags : Value 64) (init : Value 128 × Valu
 
 /-- What the sums a balance starts from mean. -/
 theorem wordOf_start (env : Env) (balance : Value 64) :
-    (wordOf env (Value.constant 128 (2 ^ 63)),
-      wordOf env (widen (balance.xor (Value.constant 64 (2 ^ 63))))) =
+    (wordOf env (startSums balance).1, wordOf env (startSums balance).2) =
       balanceStart (wordOf env balance) := by
-  rw [wordOf_constant, wordOf_widen, wordOf_xor, wordOf_constant]
+  rw [startSums, wordOf_constant, wordOf_widen, wordOf_xor, wordOf_constant]
   rfl
 
 /-- **The value balance, in 128 bits.** At every step the word of flags is zero above its two
@@ -169,6 +183,36 @@ theorem assertZeroUnless_honest (enabled : Value 1) (v : Value 64) {c : Counters
     simp [wordOf, eval_broadcast, eval_xor, eval_constant, hi, hbit]
   · simp [h]
 
+/-- `assertFlags flags`, of a word in scope that is zero above its two flags. -/
+theorem assertFlags_honest (flags : Value 64) {c : Counters} {pre : Env → Prop}
+    (hfl : flags.term.Below c) (h : ∀ e, pre e → (wordOf e flags).extractLsb' 2 62 = 0) :
+    Honest (assertFlags flags) c pre (fun _ _ => True) fun _ _ => True :=
+  assertAndZero_honest _ (flags.slice 2 62) (below_constant _ _ _) (below_slice hfl _ _)
+    fun e he => by
+      rw [wordOf_slice e _ (by decide), h e he]
+      exact BitVec.and_zero
+
+/-- `addValues`, of values in scope that are zero unless enabled. -/
+theorem addValues_honest (old new : Value 64) (sumOld sumNew : Value 128) (flags : Value 64)
+    {c : Counters} {pre : Env → Prop} (ho : old.term.Below c) (hn : new.term.Below c)
+    (hso : sumOld.term.Below c) (hsn : sumNew.term.Below c) (hfl : flags.term.Below c)
+    (hpre : ∀ e, pre e → Enabled (wordOf e flags) (wordOf e old) (wordOf e new)) :
+    Honest (addValues (old, new, sumOld, sumNew, flags)) c pre
+      (fun r c' => r.1.term.Below c' ∧ r.2.term.Below c') fun _ _ => True := by
+  refine Honest.seq (assertZeroUnless_honest (flags.slice 0 1) old (by scope) (by scope)
+      fun e he => ?_) fun _ c₁ h₁ _ =>
+    Honest.seq (assertZeroUnless_honest (flags.slice 1 1) new (by scope) (by scope)
+      fun e he => ?_) fun _ c₂ h₂ _ =>
+      Honest.seq (wrappingAdd_honest sumOld (widen old) (by decide) (by scope)
+        (by scope)) fun sumOld' c₃ h₃ hso' =>
+        Honest.seq (wrappingAdd_honest sumNew (widen new) (by decide)
+          (by scope) (by scope))
+          fun sumNew' c₄ h₄ hsn' => Honest.pure ⟨by scope, hsn'⟩ fun _ _ => trivial
+  · rw [wordOf_slice e _ (by decide)]
+    exact (hpre e he).1
+  · rw [wordOf_slice e _ (by decide)]
+    exact (hpre e he.2).2
+
 /-- **An honest prover can run the balance step's program**, on inputs in scope whose values
 are zero unless enabled. -/
 theorem balanceStepOf_honest (inputs : BalanceInputs) {c : Counters} {pre : Env → Prop}
@@ -179,25 +223,16 @@ theorem balanceStepOf_honest (inputs : BalanceInputs) {c : Counters} {pre : Env 
   simp only [below_prod, below_value] at hin
   obtain ⟨ho, hn, hso, hsn, hfl⟩ := hin
   have hguard : ∀ e, pre e → Guarded (wordOf e flags) (wordOf e old) (wordOf e new) := hpre
-  refine Honest.seq (assertAndZero_honest _ (flags.slice 2 62) (below_constant _ _ _)
-      (below_slice hfl _ _) fun e he => ?_) fun _ c₀ h₀ _ =>
-    Honest.seq (assertZeroUnless_honest (flags.slice 0 1) old (by scope) (by scope)
-      fun e he => ?_) fun _ c₁ h₁ _ =>
-      Honest.seq (assertZeroUnless_honest (flags.slice 1 1) new (by scope) (by scope)
-        fun e he => ?_) fun _ c₂ h₂ _ =>
-        Honest.seq (wrappingAdd_honest sumOld (widen old) (by decide) (by scope)
-          (by scope)) fun sumOld' c₃ h₃ hso' =>
-          Honest.seq (wrappingAdd_honest sumNew (widen new) (by decide)
-            (by scope) (by scope))
-            fun sumNew' c₄ h₄ hsn' => Honest.pure ?_ fun _ _ => trivial
-  · rw [wordOf_slice e _ (by decide), (hguard e he).1]
-    exact BitVec.and_zero
-  · rw [wordOf_slice e _ (by decide)]
-    exact (hguard e he.2).2.1
-  · rw [wordOf_slice e _ (by decide)]
-    exact (hguard e he.2.2).2.2
-  · simp only [below_prod, below_value]
-    exact ⟨by scope, hsn'⟩
+  exact Honest.seq (assertFlags_honest flags hfl fun e he => (hguard e he).1) fun _ c₀ h₀ _ =>
+    (addValues_honest old new sumOld sumNew flags (by scope) (by scope) (by scope) (by scope)
+      (by scope) fun e he => (hguard e he.2).2).mono (fun _ h => h)
+      (fun _ _ h => by simpa only [below_prod, below_value] using h) fun _ _ _ h => h
+
+/-- The sums a value balance starts from are in scope. -/
+theorem startSums_below {balance : Value 64} {c : Counters} (hb : balance.term.Below c) :
+    Wires.Below c (startSums balance) :=
+  (below_prod _).mpr ⟨(below_value _).mpr (below_constant _ _ _),
+    (below_value _).mpr (below_place (below_xor hb (below_constant _ _ _)) _ _ _ _)⟩
 
 /-- **A balance step**, holding any spent and new values that are zero unless enabled. -/
 theorem balanceStep_honest (flags : Value 64) (sums : Value 128 × Value 128)
@@ -258,9 +293,7 @@ theorem valueBalance_honest (n : Nat) (flags balance : Value 64)
       (fun (sums : Value 128 × Value 128) c' => Wires.Below c' sums)
       (fun (v : Value 64 × Value 64) c' => Wires.Below c' v) (fun _ _ _ hle h => h.mono hle)
       (fun i => [fun j => values[i].1.getLsbD j, fun j => values[i].2.getLsbD j])
-      (Value.constant 128 (2 ^ 63), widen (balance.xor (Value.constant 64 (2 ^ 63)))) c
-      ((below_prod _).mpr ⟨(below_value _).mpr (below_constant _ _ _),
-        (below_value _).mpr (below_place (below_xor hb (below_constant _ _ _)) _ _ _ _)⟩)
+      (startSums balance) c (startSums_below hb)
       fun i sums c₁ hle hs =>
         balanceStep_honest flags sums values[i].1 values[i].2
           (by scope) hs fun e he => hguard e he i)

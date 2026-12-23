@@ -26,6 +26,20 @@ and the word of flags: bit 0 is whether spends of non-zero value are enabled, an
 outputs are. -/
 abbrev BalanceInputs := Value 64 × Value 64 × Value 128 × Value 128 × Value 64
 
+/-- One step of a value balance whose word of flags is known to be zero above its two flags:
+each value is zero unless its kind is enabled, and each sum has its value added. -/
+def addValues : BalanceInputs → CircuitM (Value 128 × Value 128)
+  | (old, new, sumOld, sumNew, flags) => do
+    assertZeroUnless (flags.slice 0 1) old
+    assertZeroUnless (flags.slice 1 1) new
+    let sumOld ← wrappingAdd sumOld (widen old)
+    let sumNew ← wrappingAdd sumNew (widen new)
+    return (sumOld, sumNew)
+
+/-- Asserts that the word `flags` is zero above its two flags. -/
+def assertFlags (flags : Value 64) : CircuitM Unit :=
+  assertAndZero (Value.constant 62 (2 ^ 62 - 1)) (flags.slice 2 62)
+
 /-- One step of a value balance: the word of flags is zero above its two flags, each value is
 zero unless its kind is enabled, and each sum has its value added.
 
@@ -34,12 +48,8 @@ a row of the root chip, which is the only one of its kind, and a row here is one
 chip's that has many. -/
 def balanceStepOf : BalanceInputs → CircuitM (Value 128 × Value 128)
   | (old, new, sumOld, sumNew, flags) => do
-    assertAndZero (Value.constant 62 (2 ^ 62 - 1)) (flags.slice 2 62)
-    assertZeroUnless (flags.slice 0 1) old
-    assertZeroUnless (flags.slice 1 1) new
-    let sumOld ← wrappingAdd sumOld (widen old)
-    let sumNew ← wrappingAdd sumNew (widen new)
-    return (sumOld, sumNew)
+    assertFlags flags
+    addValues (old, new, sumOld, sumNew, flags)
 
 /-- The balance step as a chip. -/
 def balanceChip : Template BalanceInputs (Value 128 × Value 128) :=
@@ -53,6 +63,11 @@ def balanceStep (flags : Value 64) (sums : Value 128 × Value 128) :
     (old, new, sums.1, sums.2, flags)
   return ((inputs.1, inputs.2.1), out)
 
+/-- The sums a value balance starts from: `2 ^ 63` for the spent values, and for the new values
+the signed 64-bit `balance` with its top bit flipped, which is the balance plus `2 ^ 63`. -/
+def startSums (balance : Value 64) : Value 128 × Value 128 :=
+  (Value.constant 128 (2 ^ 63), widen (balance.xor (Value.constant 64 (2 ^ 63))))
+
 /-- Asserts that the spent values of `n` steps, less the new values, are the signed 64-bit
 `balance`, over the integers, for fewer than `2 ^ 63` steps. The sum of the spent values starts
 at `2 ^ 63` and that of the new values at the balance with its top bit flipped, which is the
@@ -61,7 +76,7 @@ balance plus `2 ^ 63`; they end equal. A value is zero unless its kind is enable
 def valueBalance (n : Nat) (flags balance : Value 64) :
     CircuitM (Vector (Value 64 × Value 64) n) := do
   let (values, sums) ← chainM (fun (_ : Fin n) sums => balanceStep flags sums)
-    (Value.constant 128 (2 ^ 63), widen (balance.xor (Value.constant 64 (2 ^ 63))))
+    (startSums balance)
   assertEqual sums.1 sums.2
   return values
 

@@ -48,3 +48,7 @@ root = "Main.Chains"
 [[lean_exe]]
 name = "export-bench"
 root = "Main.Bench"
+
+[[lean_exe]]
+name = "check-transaction-without-spend-authority"
+root = "Main.Transaction"
