@@ -2,6 +2,7 @@ import Epoch.Check.Cases
 import Epoch.Check.Witness
 import Epoch.Arithmetization.Exported
 import Epoch.Examples.ValueBalance
+import Epoch.Proofs.R1CS
 
 /-!
 # Export a compiled circuit
@@ -507,9 +508,21 @@ def witnessBytes (publics : Array Nat) (words : Array UInt64) (offset wordLog : 
 
 /-! ## Writing a circuit -/
 
-/-- Compiles `circuit`, computes its witness from `publics` and `privates`, and writes its
-verifying key as `DIR/NAME.vk`, what the prover needs beyond it as `DIR/NAME.pk`, the witness as
-`DIR/NAME.wit` and the private inputs as `DIR/NAME.priv`. Where
+/-- The base-2 logarithm of the number of copy checks, as their kernels take them: at least 7. -/
+def portLog (C : ChipSystem) : Nat := max 7 (ceilLog2 C.ioChecks.size)
+
+/-- What their prover cannot take of `C`, where the export is for it (`forProver`): a circuit
+with more copy checks than gates' rows, in powers of two. -/
+def packetErrors (C : ChipSystem) (forProver : Bool) : Array String :=
+  if forProver && C.gateLog < portLog C then
+    #[s!"2^{portLog C} copy checks and 2^{C.gateLog} packets: their prover takes no more \
+      checks than packets"]
+  else #[]
+
+/-- Compiles `circuit`, computes its witness from `publics` and `privates`, checks that it
+satisfies the compiled system, and writes its verifying key as `DIR/NAME.vk`, what the prover
+needs beyond it as `DIR/NAME.pk`, the witness as `DIR/NAME.wit` and the private inputs as
+`DIR/NAME.priv`. It writes nothing if the witness does not satisfy the system. Where
 `EPOCH_EXPORT_FOR_PROVER` is set, the export is as their prover takes it, and not only their
 witness generator and kernels: a witness domain of at least `2 ^ 21` words, and a public prefix
 of whole pairs of words (`exportPad`). -/
@@ -531,20 +544,25 @@ def writeCircuit (dir : System.FilePath) (name : String) (circuit : Circuit)
   -- The witness ends where the last region does: the system's own domain is padded to a power
   -- of two, which the offset would otherwise double. The layout is that of the system the
   -- export theorem is about (`Circuit.exported`, `exportedSystem_lifts`).
-  let words := words.extract 0 (wordsUsed C)
-  IO.println s!"witness: {words.size} words ({← since} ms)"
+  let used := words.extract 0 (wordsUsed C)
+  IO.println s!"witness: {used.size} words ({← since} ms)"
+  -- Nothing is written of a witness that does not satisfy the system, as `System.check`
+  -- decides.
+  let pub : R1CS.PublicInput C.publicWords := fun j => BitVec.ofNat 64 (publics.getD j.val 0)
+  let wordsBV := words.map (·.toBitVec)
+  let W : R1CS.Witness C.wordLog := fun i => wordsBV.getD i.val 0
+  if !C.toSystem.check pub W then
+    IO.eprintln "the witness does not satisfy the circuit on these public words"
+    return 1
+  IO.println s!"witness satisfies the system ({← since} ms)"
+  let words := used
   let publicWords := C.publicWords + exportPad C forProver
   let offset := exportOffset C forProver
   let wordLog := exportWordLog C forProver
   IO.println s!"words used={words.size} spare in domain={2 ^ wordLog - offset - words.size}"
-  let portLog := max 7 (ceilLog2 C.ioChecks.size)
-  let (key, runs) := verifyingKey C layouts publicWords offset wordLog portLog
+  let (key, runs) := verifyingKey C layouts publicWords offset wordLog (portLog C)
   let (prover, errors) := proverFile circuit C publicWords
-  -- Their prover takes no circuit with more copy checks than gates' rows, in powers of two.
-  let errors := if forProver && C.gateLog < portLog then
-      errors.push s!"2^{portLog} copy checks and 2^{C.gateLog} packets: their prover takes \
-        no more checks than packets"
-    else errors
+  let errors := errors ++ packetErrors C forProver
   for e in errors do IO.eprintln s!"the reference cannot take this: {e}"
   let (left, priv) := stream circuit.log (privates, .empty)
   if !left.isEmpty then IO.eprintln s!"{left.length} private inputs are left over"
@@ -555,7 +573,7 @@ def writeCircuit (dir : System.FilePath) (name : String) (circuit : Circuit)
   IO.FS.writeBinFile (dir / s!"{name}.priv") priv
   IO.FS.writeBinFile (dir / s!"{name}.wit") (witnessBytes publics words offset wordLog)
   IO.println s!"public_words={1 + publicWords} offset={offset} word_log={wordLog} \
-    packet_log={C.gateLog} port_log={portLog} ports={C.ioChecks.size} runs={runs} \
+    packet_log={C.gateLog} port_log={portLog C} ports={C.ioChecks.size} runs={runs} \
     key_bytes={key.size} prover_bytes={prover.size} ({← since} ms)"
   return 0
 
