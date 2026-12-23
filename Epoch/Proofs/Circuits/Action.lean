@@ -8,8 +8,7 @@ import Epoch.Proofs.Gadgets.KeyedHash
 `action_spec`: whatever satisfies the chip holds an Action, whose nullifier and new commitment
 are the chip's results, whose spent note is in the anchor's tree unless its value is zero, whose
 values are zero unless enabled, and which moves the sums by its values (`ActionStep`).
-`action_honest`: an honest prover can run the chip on any such Action. `actionStep_spec` and
-`actionStep_honest` say the same of the root's call of it.
+`action_honest`: an honest prover can run the chip on any such Action.
 -/
 
 namespace TransactionWithoutSpendAuthority
