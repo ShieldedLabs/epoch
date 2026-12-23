@@ -98,8 +98,8 @@ The signature scheme is specified in @SigSpec, version 0. The statement uses its
   columns: (auto, 1fr),
   header: ([Function], [Use]),
   [$KeyGen(sk) -> ak$], [Derives the spend validating key. $ak$ is 32 bytes.],
-  [$Sign(sk, m) -> sigma$], [Signs a sighash (@sec:signing). $sigma$ is 4,696 bytes. At most $2^20$ signatures per key.],
-  [$Verify(ak, m, sigma)$], [Checked inside the proof (@sec:st-auth). It takes 324 compressions.],
+  [$Sign(sk, m) -> sigma$], [Signs a sighash (@sec:signing). $sigma$ is 5,912 bytes. At most $2^20$ signatures per key.],
+  [$Verify(ak, m, sigma)$], [Checked inside the proof (@sec:st-auth). It takes 248 compressions.],
 )
 
 The sizes, the cap and the cost of $Verify$ are those of version 0 of @SigSpec.
@@ -157,7 +157,7 @@ A public input is known to validators. A private input is part of the witness. A
   table.cell(colspan: 4)[_Private inputs_],
   $ak$, [32 bytes], [Transaction], [The key that owns every spent note (@sec:keys)],
   $nk$, [32 bytes], [Transaction], [Nullifier deriving key of every spent note (@sec:keys)],
-  $sigma$, [4,696 bytes], [Transaction], [Signature by $ak$ (@sec:sig)],
+  $sigma$, [5,912 bytes], [Transaction], [Signature by $ak$ (@sec:sig)],
   $d$, [11 bytes], [Action], [Diversifier of the spent note's address],
   $v^old$, [64 bits], [Action], [Value of the spent note],
   [$rho^old$, $rcm^old$], [32 bytes each], [Action], [The other fields of the spent note (@sec:notes)],
@@ -249,7 +249,7 @@ This section adds no relation. It states how a prover fills Actions it does not 
 - A *dummy spend* has $v^old = 0$, any diversifier $d$, and $rho^old$ and $rcm^old$ that the prover MUST choose uniformly at random and keep secret. By @sec:st-merkle its commitment need not be in the tree, so its $pos$ and $sib$ are unconstrained. Every other relation applies: the spent note's paying key is derived from the transaction's $ivk$, and the dummy spend publishes a nullifier.
 - A *dummy output* has $v^new = 0$, any paying key, and $rcm^new$ chosen as for any note (@sec:notes). Its note-encryption data MUST be indistinguishable from that of any other output.
 - A transaction that spends no note still has a key and a signature. It MAY use the key generated from $sk = mono("0x00")^32$, so that no user key is needed. Its $sk$ is public, so its signatures protect nothing and the cap of @sec:sig does not apply to it. The resulting constants are
-  $ak = mono("3927cce7b902ab27abef75e86af8e6baf1d920c380c0258ddcf187a740915bf0")$ and
+  $ak = mono("3927cce7b902ab27abef75e86af8e6bafd5ed8fb6176011e8ecfc3d18f65d55b")$ and
   $nk = mono("1981d45df8dcb112b50b6cdaecf13c833224611d5de1e7df14243d9182d911fa")$, in hexadecimal. Anyone can spend a note whose paying key is derived from this key, so a wallet MUST NOT create such a note with non-zero value.
 
 = Signing <sec:signing>
@@ -372,8 +372,8 @@ Every call is a `keyed_hash` call of @BLAKE3 on a message of 1 to 1,024 bytes, w
   header: ([Call], [Key], [Message], [Bytes], [Blocks], [Calls], [Count]),
   table.cell(colspan: 7)[_Per transaction_],
   [$ivk$], [$K_mono("ivk")$], [$ak cat nk$], [64], [1], [1], [1],
-  [$Verify$], [Tweakable-hash keys], [@SigSpec[Appendix A]], [], [], [], [324],
-  [*Per transaction*], [], [], [], [], [], [*325*],
+  [$Verify$], [Tweakable-hash keys], [@SigSpec[Appendix A]], [], [], [], [248],
+  [*Per transaction*], [], [], [], [], [], [*249*],
   table.hline(stroke: 0.5pt),
   table.cell(colspan: 7)[_Per Action_],
   [$apk^old$], [$K_mono("apk")$], [$ivk cat d$], [43], [1], [1], [1],
@@ -384,7 +384,7 @@ Every call is a `keyed_hash` call of @BLAKE3 on a message of 1 to 1,024 bytes, w
   [*Per Action*], [], [], [], [], [], [*38*],
 )
 
-Evaluating the relations of a statement with $N$ Actions takes $38 N + 325$ compressions: 401 for $N = 2$, 477 for $N = 4$, 629 for $N = 8$ and 933 for $N = 16$.
+Evaluating the relations of a statement with $N$ Actions takes $38 N + 249$ compressions: 325 for $N = 2$, 401 for $N = 4$, 553 for $N = 8$ and 857 for $N = 16$.
 
 = Changes from Ironwood <app:changes>
 
@@ -395,7 +395,7 @@ This appendix is informative. It lists what the statement changes from Ironwood 
   breakable: true,
   header: ([Change], [In this statement], [Reason]),
   [Signature verified in the proof], [The signature and $ak$ are private inputs, and the proof contains $Verify$. $sans("rk")$ and `spendAuthSig` are removed.], [*Forced.* A hash-based key cannot be rerandomized. A signature published under a fixed key would link all spends of that key.],
-  [One signature per transaction], [All the notes a transaction spends belong to one key, and the signer signs the sighash once (@sec:st-auth). In Ironwood each Action is signed separately and may spend under a different key.], [*Choice.* A signature check costs more than eight times as much as an Action (@app:hashing). More than one key per transaction is not in version 0 (@sec:open).],
+  [One signature per transaction], [All the notes a transaction spends belong to one key, and the signer signs the sighash once (@sec:st-auth). In Ironwood each Action is signed separately and may spend under a different key.], [*Choice.* A signature check costs more than six times as much as an Action (@app:hashing). More than one key per transaction is not in version 0 (@sec:open).],
   [Balance in the proof], [The proof sums the values. $sans("cv")$ and `bindingSig` are removed.], [*Forced.* Hash commitments are not homomorphic.],
   [Sighash is a public input], [The proof takes the sighash as a public input.], [*Forced.* With the signature inside it, the proof is what binds the Actions to the transaction.],
   [Statement size depends on the transaction], [One statement covers $N$ Actions and one signature. Each $N$ is a distinct statement. Ironwood instantiates one fixed Action circuit per Action.], [*Forced.* The balance and the signature span Actions.],

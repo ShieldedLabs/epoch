@@ -46,17 +46,18 @@ This document specifies a stateless hash-based signature scheme in the style of 
   columns: (auto, 1fr),
   header: ([Function], [Properties]),
   [$KeyGen(sk) -> ak$], [Once per key. $sk$ is a 32-byte secret and $ak$ is 32 bytes.],
-  [$Sign(sk, m) -> sigma$], [Stateless: signatures share no state except a count of them (@sec:sign). $m$ is 32 bytes and $sigma$ is 4,696 bytes. At most $2^20$ signatures per key.],
-  [$Verify(ak, m, sigma)$], [Accepts or rejects, with the same 324 compressions for every signature (@sec:hashing).],
+  [$Sign(sk, m) -> sigma$], [Stateless: signatures share no state except a count of them (@sec:sign). $m$ is 32 bytes and $sigma$ is 5,912 bytes. At most $2^20$ signatures per key.],
+  [$Verify(ak, m, sigma)$], [Accepts or rejects, with the same 248 compressions for every signature (@sec:hashing).],
 )
 
 A few-time signature (FORS, forest of random subsets) signs the message. A two-layer tree of one-time signatures (WOTS, Winternitz one-time signatures) certifies the FORS key up to the public root.
 
-This scheme was chosen for the cost of $Verify$ inside a proof. It may change for other reasons, such as support in hardware wallets. Inside the proof the signature is a private witness, so its size is not minimized. The parameters keep the number of hash calls in $Verify$ low and the same for every signature, subject to the cap and a key generation of bounded cost (@sec:alternatives). Three features differ from SLH-DSA (@sec:fips):
+This scheme was chosen for the cost of $Verify$ inside a proof. It may change for other reasons, such as support in hardware wallets. Inside the proof the signature is a private witness, so its size is not minimized. The parameters keep the number of hash calls in $Verify$ low and the same for every signature, subject to the cap and a key generation of bounded cost (@sec:alternatives). Four features differ from SLH-DSA (@sec:fips):
 
 - *Target-sum one-time signatures* (WOTS+C @SPHINCSC). The signer searches for a counter that makes the message digits sum to a fixed $S$. There are no checksum chains, and $Verify$ walks exactly $ell(w - 1) - S$ chain steps per layer. A sum above the mean moves work from the verifier to the signer @KN25.
 - *A forced FORS tree* (FORS+C @SPHINCSC). The signer searches for a randomizer that makes the last FORS index zero. That tree is omitted.
 - *A cap of $2^20$ signatures per key, with two unequal layers.* The top tree is built once per key. A bottom tree is built per signature.
+- *Trees of four children.* A tree node hashes up to four 16-byte children, one BLAKE3 block.
 
 Version 0 fixes the parameters of @sec:params. Test vectors are to follow.
 
@@ -136,11 +137,11 @@ with $Hd("D")$ as in @sec:hash, and $rt$ is the root of the top tree, defined as
   $x_0 = trunc_16(Bk(skseed, P cat ad("WOTS_PRF", L, tau, lambda, i)))$.
 - *Chain.* $x_(j+1) = Th(P, ad("WOTS_CHAIN", L, tau, lambda, i, j), x_j)$ for $j = 0, 1, 2$. Write $x^((i))_j$ for position $j$ of chain $i$.
 - *One-time public key.* $opk_(L,tau,lambda) = Th(P, ad("WOTS_PK", L, tau, lambda), x^((0))_3 cat dots cat x^((63))_3)$.
-- *Tree.* In tree $(L, tau)$, the node at height 0 and index $lambda$ is $opk_(L,tau,lambda)$. The node at height $z + 1$ and index $u$ is $Th(P, ad("TREE", L, tau, 0, z + 1, u), "left" cat "right")$, where left and right are the nodes at height $z$ with indices $2u$ and $2u + 1$. The root is the node at height $h_L$.
+- *Tree.* In tree $(L, tau)$, the node at height 0 and index $lambda$ is $opk_(L,tau,lambda)$. For $z = 0, 2, dots$ with $z + 2 <= h_L$, the node at height $z + 2$ and index $u$ is $Th(P, ad("TREE", L, tau, 0, z + 2, u), v_0 cat v_1 cat v_2 cat v_3)$, where $v_c$ is the node at height $z$ with index $4u + c$. If $h_L$ is odd, the node at height $h_L$ and index 0 is $Th(P, ad("TREE", L, tau, 0, h_L, 0), v_0 cat v_1)$, where $v_c$ is the node at height $h_L - 1$ with index $c$. The root is the node at height $h_L$.
 - *FORS secret.* For bottom leaf $(tau, lambda)$, tree $i < 11$ and leaf $j$:
   $f_(i,j) = trunc_16(Bk(skseed, P cat ad("FORS_PRF", 0, tau, lambda, 0, i dot 2^12 + j)))$.
-- *FORS tree.* For bottom leaf $(tau, lambda)$ and tree $i < 11$, the node at height 0 and index $j$ is $Th(P, ad("FORS_TREE", 0, tau, lambda, 0, i dot 2^12 + j), f_(i,j))$. The node at height $z + 1$ and index $u$ is $Th(P, ad("FORS_TREE", 0, tau, lambda, z + 1, i dot 2^(11-z) + u), "left" cat "right")$, where left and right are the nodes of tree $i$ at height $z$ with indices $2u$ and $2u + 1$. The root $r_i$ is the node at height 12. The FORS public key of the bottom leaf is $Th(P, ad("FORS_ROOTS", 0, tau, lambda), r_0 cat dots cat r_10)$.
-- *Authentication path.* In any of these trees, the authentication path of the leaf with index $j$ lists, for each height $z$ below the root in increasing order, the sibling at height $z$: the node at height $z$ whose index is $floor(j \/ 2^z)$ with its lowest bit flipped.
+- *FORS tree.* For bottom leaf $(tau, lambda)$ and tree $i < 11$, the node at height 0 and index $j$ is $Th(P, ad("FORS_TREE", 0, tau, lambda, 0, i dot 2^12 + j), f_(i,j))$. For $z = 0, 2, dots, 10$, the node at height $z + 2$ and index $u$ is $Th(P, ad("FORS_TREE", 0, tau, lambda, z + 2, i dot 2^(10-z) + u), v_0 cat v_1 cat v_2 cat v_3)$, where $v_c$ is the node of tree $i$ at height $z$ with index $4u + c$. The root $r_i$ is the node at height 12. The FORS public key of the bottom leaf is $Th(P, ad("FORS_ROOTS", 0, tau, lambda), r_0 cat dots cat r_10)$.
+- *Authentication path.* In any of these trees, of height $h$, the authentication path of the leaf with index $j$ lists, for $z = 0, 2, dots$ with $z + 2 <= h$ in increasing order, three nodes at height $z$: the node whose index is $floor(j \/ 2^z)$ with its lowest bit flipped, then the nodes with indices $2v$ and $2v + 1$, where $v$ is $floor(j \/ 2^(z+1))$ with its lowest bit flipped. If $h$ is odd, it ends with the node at height $h - 1$ whose index is $floor(j \/ 2^(h-1))$ with its lowest bit flipped.
 - *Root.* $rt$ is the root of tree $(L, tau) = (1, 0)$.
 
 = Signature format <sec:format>
@@ -154,17 +155,17 @@ $ sigma = (R, (s_i, fpath_i)_(i=0)^10, (ctr_L, (y^((i))_L)_(i=0)^63, path_L)_(L=
   header: ([Part], [Bytes], [Meaning]),
   [$R$], [16], [Message randomizer],
   [$s_i$], [16 each], [Revealed FORS secret in tree $i$],
-  [$fpath_i$], [$12 dot 16$ each], [Its authentication path],
+  [$fpath_i$], [$18 dot 16$ each], [Its authentication path],
   [$ctr_L$], [4 each], [Counter of the one-time signature at layer $L$],
   [$y^((i))_L$], [16 each], [Value of chain $i$ at layer $L$],
-  [$path_0$, $path_1$], [$8 dot 16$, $13 dot 16$], [Authentication paths in the bottom and top tree],
+  [$path_0$, $path_1$], [$12 dot 16$, $19 dot 16$], [Authentication paths in the bottom and top tree],
 )
 
-The total is 4,696 bytes. As a byte string,
+The total is 5,912 bytes. As a byte string,
 $ sigma = & R cat s_0 cat fpath_0 cat dots cat s_10 cat fpath_10 \
   & cat LE_4(ctr_0) cat y^((0))_0 cat dots cat y^((63))_0 cat path_0 \
   & cat LE_4(ctr_1) cat y^((0))_1 cat dots cat y^((63))_1 cat path_1. $
-An authentication path is its siblings concatenated from height 0 upward (@sec:keygen).
+An authentication path is its nodes concatenated in the order of @sec:keygen.
 
 = Verification <sec:verify>
 
@@ -178,9 +179,9 @@ $ D_"msg" = Thw(P, ad("MSG"), R cat rt cat m). $
 
 *Step 2: FORS.* For each $i = 0, dots, 10$:
 - $g_(i,0) = Th(P, ad("FORS_TREE", 0, tau, lambda, 0, i dot 2^12 + j_i), s_i)$.
-- For $z = 0, dots, 11$, let $u = floor(j_i \/ 2^(z+1))$ and let $p$ be the sibling at height $z$ from $fpath_i$. Then
-  $g_(i,z+1) = Th(P, ad("FORS_TREE", 0, tau, lambda, z + 1, i dot 2^(11-z) + u), "pair")$,
-  where $"pair" = g_(i,z) cat p$ if bit $z$ of $j_i$ is 0, and $p cat g_(i,z)$ otherwise.
+- For $z = 0, 2, dots, 10$, let $u = floor(j_i \/ 2^(z+2))$ and let $p, p', p''$ be the next three nodes of $fpath_i$, all at height $z$. Then
+  $g_(i,z+2) = Th(P, ad("FORS_TREE", 0, tau, lambda, z + 2, i dot 2^(10-z) + u), "quad")$,
+  where $"pair" = g_(i,z) cat p$ if bit $z$ of $j_i$ is 0, and $p cat g_(i,z)$ otherwise, and $"quad" = "pair" cat p' cat p''$ if bit $z + 1$ of $j_i$ is 0, and $p' cat p'' cat "pair"$ otherwise.
 
 The FORS public key is
 $ M_0 = Th(P, ad("FORS_ROOTS", 0, tau, lambda), g_(0,12) cat dots cat g_(10,12)). $
@@ -192,9 +193,9 @@ The position is $(tau_0, lambda_0) = (tau, lambda)$ at layer 0 and $(tau_1, lamb
 - *Check:* $sum_(i=0)^63 a_i = S$.
 - Chains: for each $i$, set $x_(a_i) = y^((i))_L$ and compute $x_(j+1) = Th(P, ad("WOTS_CHAIN", L, tau_L, lambda_L, i, j), x_j)$ for $j = a_i, dots, 2$. Let $e_i = x_3$. A chain with $a_i = 3$ takes no step.
 - Leaf: $c_0 = Th(P, ad("WOTS_PK", L, tau_L, lambda_L), e_0 cat dots cat e_63)$.
-- Tree: for $z = 0, dots, h_L - 1$, let $u = floor(lambda_L \/ 2^(z+1))$ and let $p$ be the sibling at height $z$ from $path_L$. Then
-  $c_(z+1) = Th(P, ad("TREE", L, tau_L, 0, z + 1, u), "pair")$,
-  where $"pair" = c_z cat p$ if bit $z$ of $lambda_L$ is 0, and $p cat c_z$ otherwise.
+- Tree: for $z = 0, 2, dots$ with $z + 2 <= h_L$, let $u = floor(lambda_L \/ 2^(z+2))$ and let $p, p', p''$ be the next three nodes of $path_L$, all at height $z$. Then
+  $c_(z+2) = Th(P, ad("TREE", L, tau_L, 0, z + 2, u), "quad")$,
+  with pair and quad formed from $c_z$, $p$, $p'$, $p''$ and bits $z$ and $z + 1$ of $lambda_L$ as in Step 2. If $h_L$ is odd, let $p$ be the last node of $path_L$; then $c_(h_L) = Th(P, ad("TREE", L, tau_L, 0, h_L, 0), "pair")$, where $"pair" = c_(h_L - 1) cat p$ if bit $h_L - 1$ of $lambda_L$ is 0, and $p cat c_(h_L - 1)$ otherwise.
 - $M_(L+1) = c_(h_L)$.
 
 *Step 4.* *Check:* $M_2 = rt$.
@@ -224,7 +225,7 @@ $Sign(sk, m)$:
 
 The target is 128 bits against classical attacks, in the generic-attack convention of @KN25. Hash values are 16 bytes, so a generic quantum preimage search gives about 64 bits, which is NIST category 1, as for the 128-bit parameter sets of @FIPS205.
 
-*Assumptions.* The scheme is intended to be unforgeable under chosen-message attack for up to $q_s$ signatures per key under the assumptions of the SPHINCS+C security theorem @SPHINCSC: PRF security of the secret-value and randomizer derivations, interleaved target-subset resilience of the message digest, the multi-target properties (SM-TCR, SM-PRE, SM-DSPR, SM-UD) of $Th$, and target collision resistance with a counter (S-TCR(+C)) of the one-time signature digest. The paper sketches the multi-instance WOTS+C step for layers of equal height, and does not analyse target-subset resilience with a forced index separately; the accounting below bounds it directly. Two further assumptions are specific to this instantiation:
+*Assumptions.* The scheme is intended to be unforgeable under chosen-message attack for up to $q_s$ signatures per key under the assumptions of the SPHINCS+C security theorem @SPHINCSC: PRF security of the secret-value and randomizer derivations, interleaved target-subset resilience of the message digest, the multi-target properties (SM-TCR, SM-PRE, SM-DSPR, SM-UD) of $Th$, and target collision resistance with a counter (S-TCR(+C)) of the one-time signature digest. The paper sketches the multi-instance WOTS+C step for layers of equal height, and does not analyse target-subset resilience with a forced index separately; the accounting below bounds it directly. Its trees are binary; its argument for a tree, a target collision of $Th$ at the first node where a forged path leaves the honest one, applies to nodes of four children. Two further assumptions are specific to this instantiation:
 - The values $Hd("D")(sk)$ for $D$ in `sig.seed`, `sig.prf` and `sig.pkseed` are pseudorandom. Here $sk$ is the message under a public key, not the BLAKE3 key, so this is not the standard PRF assumption on keyed BLAKE3. An application that derives other values from $sk$ needs them to be jointly pseudorandom with its own derivations.
 - $Th$ and $Thw$ put public, related keys $P cat "adrs"$ into BLAKE3's key input. Their properties need the BLAKE3 compression function to behave as an ideal function of that input, which is outside the claims @BLAKE3 makes for its keyed mode.
 
@@ -247,15 +248,15 @@ This section is informative. All options reach 128 bits with the same one-time s
   columns: (auto, auto, auto, auto, auto, 1fr),
   align: (left, right, right, right, right, left),
   header: ([Option], [Cap], [Verify], [Sign], [Per key], [Structure]),
-  [Version 0], [$2^20$], [324], [325k], [2.2M], [Layers 8 + 13, top cached; FORS 11+1 of height 12],
-  [No cache], [$2^20$], [348], [557k], [140k], [Layers 9 + 9; FORS 13+1 of height 12],
-  [Lowest verify], [$2^16$], [289], [85k], [9.0M], [One cached tree of height 15; FORS 19+1 of height 9],
-  [Larger cap], [$2^24$], [353], [557k], [2.2M], [Layers 10 + 13, top cached; FORS 13+1 of height 12],
+  [Version 0], [$2^20$], [248], [296k], [2.2M], [Layers 8 + 13, top cached; FORS 11+1 of height 12],
+  [No cache], [$2^20$], [262], [524k], [140k], [Layers 9 + 9; FORS 13+1 of height 12],
+  [Lowest verify], [$2^16$], [206], [79k], [8.9M], [One cached tree of height 15; FORS 19+1 of height 9],
+  [Larger cap], [$2^24$], [264], [524k], [2.2M], [Layers 10 + 13, top cached; FORS 13+1 of height 12],
 )
 
 A lower digit sum moves work back to the verifier: $S = 124$ adds 14 compressions to $Verify$ and cuts the expected counter search from about 109k compressions to about 6k.
-Reaching 300 compressions in $Verify$ at a cap of $2^20$ without a long key generation takes about 4 million compressions per signature.
-For the structure without a cached top tree, a 192-bit security target costs about 1.7 times the compressions in $Verify$, and a 256-bit target about 2.5 times.
+Reaching 230 compressions in $Verify$ at a cap of $2^20$ without a long key generation takes about 4 million compressions per signature.
+For the structure without a cached top tree, a 192-bit security target costs about 2.3 times the compressions in $Verify$, and a 256-bit target about 3.3 times.
 
 = Relation to FIPS 205 <sec:fips>
 
@@ -268,6 +269,7 @@ This section is informative. The scheme follows the structure of SLH-DSA @FIPS20
   [WOTS+, with checksum chains], [WOTS+C @SPHINCSC: the signer searches for a counter that fixes the digit sum at $S$, and there are no checksum chains],
   [FORS with $k$ trees], [FORS+C @SPHINCSC: the signer searches for a randomizer that makes the last index zero, and that tree is omitted],
   [A hypertree of several layers of equal height], [Two layers, of heights 8 and 13, with the top tree built once per key and cacheable],
+  [Binary trees], [Trees of four children (@sec:keygen)],
   [Up to $2^64$ signatures per key], [A cap of $2^20$ (@sec:security)],
   [$sans("H")_"msg"$, a separate keyed hash], [One tweakable-hash call (`MSG`). The randomizer comes from $skprf$, with a counter searched for FORS+C],
   [A context string in the signed message], [None. The application separates messages: in @TxStatement a spending key signs only sighashes],
@@ -290,13 +292,14 @@ This appendix is informative. It lists every hash call in $Verify$. Every call i
   header: ([Call], [Type], [Message], [Bytes], [Blocks], [Calls], [Count]),
   [Message digest], [`MSG`], [$R cat rt cat m$], [64], [1], [1], [1],
   [FORS leaf], [`FORS_TREE`], [$s_i$], [16], [1], [11], [11],
-  [FORS node], [`FORS_TREE`], [pair], [32], [1], [132], [132],
+  [FORS node], [`FORS_TREE`], [quad], [64], [1], [66], [66],
   [FORS public key], [`FORS_ROOTS`], [11 roots], [176], [3], [1], [3],
   [One-time digest], [`WOTS_DIGEST`], [$M_L cat LE_4(ctr_L)$], [20], [1], [2], [2],
   [Chain step], [`WOTS_CHAIN`], [$x_j$], [16], [1], [122], [122],
   [One-time public key], [`WOTS_PK`], [64 chain ends], [1,024], [16], [2], [32],
-  [Tree node], [`TREE`], [pair], [32], [1], [21], [21],
-  [*Total*], [], [], [], [], [], [*324*],
+  [Tree node], [`TREE`], [quad], [64], [1], [10], [10],
+  [Top tree root], [`TREE`], [pair], [32], [1], [1], [1],
+  [*Total*], [], [], [], [], [], [*248*],
 )
 
 #bibliography("refs.yml", title: [References], style: "ieee")
