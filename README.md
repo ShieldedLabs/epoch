@@ -20,8 +20,6 @@ A circuit builder in Lean, and the transaction's circuit **without spend authori
 machine-checked proofs of what the exported circuit accepts. It checks no signature, so a proof
 of it does not authorize a spend:
 
-- [docs/circuit-builder/design.md](docs/circuit-builder/design.md): what it is for, and what it
-  does not yet do.
 - [Epoch/TRUST.md](Epoch/TRUST.md): what the proofs establish, what they rely on, and the
   conventions for extending them.
 - [Statements.lean](Statements.lean): the top-level theorems, which with `Epoch/Spec` are what
