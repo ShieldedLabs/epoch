@@ -74,14 +74,16 @@ def Tables.colsOf (T : Tables) (env : Env) (f c : Nat) : Bool :=
 /-- **The witness of columns**: each word of each frame's invocation holds the frame's columns. -/
 def Circuit.witness (circuit : Circuit) (C : ChipSystem) (cols : Nat → Nat → Bool) :
     Witness C.wordLog :=
-  fun g => pack64 fun lane => (List.range circuit.frameChips.length).any fun f =>
-    match C.regions[circuit.tables.region.getD f 0]? with
+  let T := circuit.tables
+  let n := circuit.frameChips.length
+  fun g => pack64 fun lane => (List.range n).any fun f =>
+    match C.regions[T.region.getD f 0]? with
     | some reg =>
-      decide (reg.wordBase + circuit.tables.invocation.getD f 0 * reg.chip.numWords ≤ g.val ∧
-          g.val < reg.wordBase + circuit.tables.invocation.getD f 0 * reg.chip.numWords +
+      decide (reg.wordBase + T.invocation.getD f 0 * reg.chip.numWords ≤ g.val ∧
+          g.val < reg.wordBase + T.invocation.getD f 0 * reg.chip.numWords +
             reg.chip.numWords) &&
         cols f (64 * (g.val - (reg.wordBase +
-          circuit.tables.invocation.getD f 0 * reg.chip.numWords)) + lane.val)
+          T.invocation.getD f 0 * reg.chip.numWords)) + lane.val)
     | none => false
 
 /-! ## The witness of private inputs -/
