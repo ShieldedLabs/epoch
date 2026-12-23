@@ -1,7 +1,8 @@
 name: Lean
 
-# Checks affordable on every PR run in `check`. Slower checks that re-check what `check` already
-# checked, more independently, run in `trust`: after a merge to main, or by hand.
+# Checks affordable on every PR run in `check`. `statements` checks the top-level statements on a
+# fresh checkout, with the proofs built only in a sandbox. Slower checks that re-check what
+# `statements` checked, more independently, run in `trust`: after a merge to main, or by hand.
 on:
   pull_request:
   push:
@@ -10,6 +11,11 @@ on:
 
 permissions:
   contents: read
+
+# Each `run` is `bash -eo pipefail`: it stops at the first command that fails, also within a pipe.
+defaults:
+  run:
+    shell: bash
 
 # A new push to a pull request cancels its older runs. Runs on main always finish.
 concurrency:
@@ -38,11 +44,20 @@ jobs:
       - name: Check that the build changed no tracked file
         run: git diff --exit-code --stat
 
+      # Each module, checked alone, in at most a minute and 4,000 MB. This catches a proof that
+      # evaluates a circuit or unrolls repeated structure, which the heartbeat limit, being per
+      # declaration, may let through. The slowest takes about 10 s on a laptop.
+      - name: Check each module's time and memory
+        run: |
+          git ls-files -- 'Epoch/*.lean' 'Bench/*.lean' | xargs -P "$(nproc)" -I {} \
+            sh -c 'out=$(timeout 60 lake env lean -M 4000 "$1" 2>&1) && exit 0
+              echo "$1: over 60 s, out of memory, or failed"; echo "$out"; exit 1' sh {}
+
       # `Statements.lean`, the statements `lake comparator` checks, `Surface.lean`, the check
       # of what they read, the executables' entry points in `Main`, and the circuits measured
       # against the reference prover in `Bench`, which have no theorem, are the Lean files
       # outside the library.
-      - name: Check all modules are in the Epoch library
+      - name: Check every Lean file is built
         run: |
           stray=$(git ls-files -- '*.lean' ':!Epoch/**' ':!Main/**' ':!Bench/**' ':!Statements.lean' ':!Surface.lean')
           if [ -n "$stray" ]; then
@@ -56,10 +71,11 @@ jobs:
             grep -q "^root = \"$root\"$" lakefile.toml || { echo "$f is not built"; exit 1; }
           done
 
-      # The constructs AGENTS.md forbids, and projections chained three deep.
+      # The constructs AGENTS.md forbids, a linter turned off, and projections chained three
+      # deep.
       - name: Check for forbidden constructs
         run: |
-          bad=$(grep -rnE '\b(sorry|sorryAx|native_decide|bv_decide|unsafe|opaque|axiom|csimp|implemented_by|extern|ofReduceBool|skipKernelTC)\b|\+native|@\[export|\bpartial +def\b|maxHeartbeats|maxRecDepth|\.[12]\.[12]\.[12]' \
+          bad=$(grep -rnE '\b(sorry|sorryAx|admit|native_decide|bv_decide|unsafe|opaque|axiom|csimp|implemented_by|extern|ofReduceBool|skipKernelTC)\b|\+native|@\[export|\bpartial +def\b|maxHeartbeats|maxRecDepth|linter\.(missingDocs|all) false|\.[0-9]+\.[0-9]+\.[0-9]+' \
             --include='*.lean' Epoch Main Bench || true)
           bad="$bad$(grep -nE 'maxHeartbeats|maxRecDepth|moreLeanArgs|weakLeanArgs' lakefile.toml Statements.lean Surface.lean || true)"
           # Commands that run code while a file builds, against accidents: such code could
@@ -80,6 +96,7 @@ jobs:
           lake exe check-merkle-path 32
           lake exe check-merkle-path 5
           lake exe check-merkle-path 1
+          lake exe check-merkle-path 0
 
       # Compiled code: the same for carries, guards and narrow public values.
       - name: Check the value balance's witness generator
@@ -99,6 +116,9 @@ jobs:
           lake exe export-circuit merkle "$RUNNER_TEMP/merkle" 5
           lake exe export-circuit chains "$RUNNER_TEMP/chains"
           lake exe export-circuit balance "$RUNNER_TEMP/balance" 16
+          # The least sizes: a Merkle path with no level, and one value balanced.
+          lake exe export-circuit merkle "$RUNNER_TEMP/merkle0" 0
+          lake exe export-circuit balance "$RUNNER_TEMP/balance1" 1
           # No theorem is about these. They are here for what the three above do not have:
           # chips that call chips, and values a caller takes from its calls; a message of
           # several blocks, whose hash must be the specification's; and a routing network of
@@ -107,14 +127,14 @@ jobs:
           lake exe export-bench blocks "$RUNNER_TEMP/blocks" 3
           lake exe export-bench benes "$RUNNER_TEMP/benes" 4
           # Their loader reads one file. To be deleted with `Epoch/Check/Pack.lean`.
-          for circuit in merkle/merkle balance/balance chains/chains nested/nested \
-              blocks/blocks benes/benes; do
+          for circuit in merkle/merkle merkle0/merkle balance/balance balance1/balance \
+              chains/chains nested/nested blocks/blocks benes/benes; do
             lake exe pack-iwk1 "$RUNNER_TEMP/$circuit"
           done
           cd tools/reference-witness
           cargo build --release --locked
-          for circuit in merkle/merkle balance/balance chains/chains nested/nested \
-              blocks/blocks benes/benes; do
+          for circuit in merkle/merkle merkle0/merkle balance/balance balance1/balance \
+              chains/chains nested/nested blocks/blocks benes/benes; do
             target/release/reference-witness "$RUNNER_TEMP/$circuit"
           done
 
@@ -125,7 +145,9 @@ jobs:
       - name: Check that the exported files are their circuits' verifying keys
         run: |
           lake exe check-vk fields merkle 5 "$RUNNER_TEMP/merkle/merkle.vk"
+          lake exe check-vk fields merkle 0 "$RUNNER_TEMP/merkle0/merkle.vk"
           lake exe check-vk fields balance 16 "$RUNNER_TEMP/balance/balance.vk"
+          lake exe check-vk fields balance 1 "$RUNNER_TEMP/balance1/balance.vk"
           lake exe check-vk fields chains "$RUNNER_TEMP/chains/chains.vk"
           # The Merkle path at the tree's depth.
           lake exe export-circuit merkle "$RUNNER_TEMP/merkle32" 32
@@ -133,16 +155,21 @@ jobs:
 
       # The exported Merkle path, proved and verified by that prover, which also rejects the
       # proof on a wrong public word. The depth is enough to give the circuit the 4,096 checks
-      # below which their loader does not pack copies (187 is the least). The key is checked to be the circuit's
-      # and to have the digest committed (`merkle.key`). Their verifier is pinned to the digest
-      # of the packed file, committed too (`merkle.packed.key`), and refuses another circuit's.
+      # below which their loader does not pack copies (187 is the least). The key is checked to
+      # be the circuit's and to have the digest committed (`merkle.key`). Their verifier is pinned
+      # to the digest of the packed file, committed too (`merkle.packed.key`), and refuses another
+      # circuit's.
       - name: Prove and verify the exported Merkle path
         run: |
           export EPOCH_EXPORT_FOR_PROVER=1
           lake exe export-circuit merkle "$RUNNER_TEMP/prove" 200
           lake exe export-circuit merkle "$RUNNER_TEMP/other" 199
-          # With the layout made for the prover, whose copies are packed in runs.
-          lake exe check-vk fields merkle 200 "$RUNNER_TEMP/prove/merkle.vk"
+          # With the layout made for the prover, whose copies are packed in runs. Changing each
+          # field of the key proved takes minutes, so the fields are changed in the key at depth
+          # 4, whose sampled copy checks include runs; at an odd depth they would not.
+          lake exe check-vk merkle 200 "$RUNNER_TEMP/prove/merkle.vk"
+          lake exe export-circuit merkle "$RUNNER_TEMP/prove4" 4
+          lake exe check-vk fields merkle 4 "$RUNNER_TEMP/prove4/merkle.vk"
           lake exe export-bench signatures "$RUNNER_TEMP/signatures" 20
           # To be deleted with `Epoch/Check/Pack.lean`.
           lake exe pack-iwk1 "$RUNNER_TEMP/prove/merkle" "$RUNNER_TEMP/other/merkle"
@@ -161,22 +188,35 @@ jobs:
             "$(cat signatures.key)" "$(cat signatures.packed.key)" "$RUNNER_TEMP/other/merkle" 2
 
       # The constraints that prover's loader holds for each packed file, in the form its verifier
-      # evaluates, are those Lean reads from the verifying key. Only the last is large enough to have the packed
-      # copies its verifier uses.
+      # evaluates, are those Lean reads from the verifying key. Only the last two are large enough
+      # to have the packed copies its verifier uses. Then a listing with one bit flipped must be
+      # refused, for the reason expected: the check is seen to fail.
       - name: Check that the reference reads the constraints Lean reads
         run: |
-          for circuit in merkle/merkle balance/balance chains/chains nested/nested \
-              blocks/blocks benes/benes prove/merkle signatures/signatures; do
+          for circuit in merkle/merkle merkle0/merkle balance/balance balance1/balance \
+              chains/chains nested/nested blocks/blocks benes/benes prove/merkle \
+              signatures/signatures; do
             stem="$RUNNER_TEMP/$circuit"
             lake exe check-vk list "$stem.vk" "$stem.list"
             tools/reference-witness/target/release/reference-constraints "$stem.iwk" "$stem.list"
           done
+          stem="$RUNNER_TEMP/signatures/signatures"
+          python3 -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[len(b) // 2] ^= 1; open(sys.argv[2], "wb").write(b)' \
+            "$stem.list" "$stem.flipped"
+          if out=$(tools/reference-witness/target/release/reference-constraints "$stem.iwk" "$stem.flipped" 2>&1); then
+            echo "$out"
+            echo "a listing with a bit flipped was accepted"
+            exit 1
+          fi
+          echo "$out"
+          grep -q "differ from Lean" <<< "$out"
 
-      # The exported systems are those whose digests are committed. The theorems are about the
-      # system the compiler's definition gives and the export is that definition run as compiled
-      # code, so a system's bytes are named by their digest: one who holds an exported system
-      # can check it is the one this commit writes. A change to the compiler, a gadget or a
-      # circuit that changes a system changes a digest here, to be reviewed as that.
+      # The exported systems, and what the prover needs beyond them, are those whose digests are
+      # committed. The theorems are about the system the compiler's definition gives and the
+      # export is that definition run as compiled code, so a system's bytes are named by their
+      # digest: one who holds an exported system can check it is the one this commit writes. A
+      # change to the compiler, a gadget or a circuit that changes a system changes a digest
+      # here, to be reviewed as that.
       - name: Check the exported systems' digests
         run: cd "$RUNNER_TEMP" && sha256sum -c "$GITHUB_WORKSPACE/tools/exports.sha256"
 
@@ -210,7 +250,6 @@ jobs:
       # that nothing they import can change how it is read.
       - name: Check what the statements read
         run: |
-          set -o pipefail
           lake build Statements
           lake env lean Surface.lean | tee surface.txt
 
@@ -226,7 +265,7 @@ jobs:
       - name: List the statement files this PR changes
         if: github.event_name == 'pull_request'
         run: |
-          files="comparator.json Statements.pinned Surface.lean $(sed -n 's/^audit: \(.*\.lean\) (.*/\1/p' surface.txt)"
+          files="comparator.json Statements.pinned Surface.lean lakefile.toml lean-toolchain tools/check-surface-rejects.sh .github/workflows/lean.yml $(sed -n 's/^audit: \(.*\.lean\) (.*/\1/p' surface.txt)"
           changed=$(git diff --name-only HEAD^1 HEAD -- $files || true)
           if [ -n "$changed" ]; then
             {
@@ -253,7 +292,9 @@ jobs:
 
       - name: Record the digests of the statement files
         id: pin
-        run: echo "digest=$(cat Statements.lean Statements.pinned comparator.json Surface.lean lakefile.toml lean-toolchain | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+        run: |
+          digest=$(cat Statements.lean Statements.pinned comparator.json Surface.lean lakefile.toml lean-toolchain | sha256sum | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       # leanprover/lean-action v1.7.1: only installs the toolchain.
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
