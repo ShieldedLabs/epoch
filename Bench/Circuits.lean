@@ -90,11 +90,14 @@ open Gadgets Gadgets.Blake3
 
 /-- A Merkle path of depth `depth` as one chip, as the reference has it: the swaps' rows are
 the chip's, once for every path, and each hash is a call of the compression chip. The leaf is
-the chip's input, and the siblings and bits are private inputs in its frame. -/
-def pathChip (depth : Nat) : Template (Vector (Value 32) 8) (Vector (Value 32) 8) :=
+the chip's input, and the siblings and bits are private inputs in its frame. It returns the
+root and the path, each layer's sibling and position bit, so that a caller can read the
+private inputs back. -/
+def pathChip (depth : Nat) : Template (Vector (Value 32) 8)
+    (Vector (Value 32) 8 × Vector (Vector (Value 32) 8 × Value 1) depth) :=
   Template.of s!"merkle path {depth}" fun leaf => do
-    let (_, root) ← notePath depth leaf
-    return root
+    let (path, root) ← notePath depth leaf
+    return (root, path)
 
 /-- `compressions` compressions of one private block in a chain, then `paths` Merkle paths of
 depth `depth` from private leaves, then, if `actions` is not zero, the value balance of that
@@ -110,7 +113,8 @@ def program (compressions paths depth actions : Nat) {n : Nat}
       (cv, block, Value.constant 64 0, Value.constant 32 64, Value.constant 32 0)) cv
   let roots ← (List.range paths).mapM fun _ => do
     let leaf ← privateInputs 8 32
-    call (pathChip depth) leaf
+    let (root, _) ← call (pathChip depth) leaf
+    return root
   if actions ≠ 0 then
     let _ ← Examples.ValueBalance.program actions
       #v[word (4 * (paths + 1)), word (4 * (paths + 1) + 1)]
