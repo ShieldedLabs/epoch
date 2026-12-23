@@ -14,7 +14,11 @@ not show that a spend is authorized (`Epoch/TRUST.md`).
   reference's loader holds are those Lean reads from the verifying key.
 - `reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS [UNREAD]]]`: the reference proves
   and verifies the circuit, and rejects wrong public words, a changed proof and another circuit.
-  Given the public words that no constraint reads, it also tries to prove false statements.
+  Given the public words that no constraint reads, it also tries to prove false statements, a
+  proof for each public word. CI does not: a proof takes about a minute on its x86 machines,
+  where the reference has no fast code, and a fraction of a second on ARM. Run it by hand when
+  the reference's revision, its patch, its loader or the packed format changes. For `N` Actions,
+  `UNREAD` is `0,1,2,3,` and then `10 + 8 N`: the words of `sighash`, and the padding.
   `reference-prove/setup.sh` fetches the reference and patches a copy to take a circuit other
   than its own (`Epoch/TRUST.md`, step 4, says what the patch changes).
   `reference-prove digests DIR/NAME` prints the two digests of a circuit whose digests are not

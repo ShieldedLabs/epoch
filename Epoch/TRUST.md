@@ -147,12 +147,14 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    exported witness program, its satisfaction check accepts that witness and rejects mutations
    of it (`tools/reference-witness`), and its prover and verifier prove and verify the exported
    transaction at each size and reject the proof with a public word changed
-   (`tools/reference-prove`). For each public word changed, it also makes a proof of the false
-   statement from the same private inputs, which must be refused but for the words no
-   constraint reads: the four of `sighash`, and the padding after the public words. That the
-   verifier rejects a proof with a bit of `sighash` flipped shows that a proof is bound to its
-   public words, and not that `sighash` was signed: a prover can make a proof for the other
-   `sighash` as well, and CI makes one, which verifies. This is a test of the exporter and of
+   (`tools/reference-prove`). The transcript alone refuses that proof, whatever the
+   constraints are. So there is a further check, **run by hand and not in CI** (`UNREAD`,
+   `tools/README.md`): for each public word changed, a proof is made of the false statement
+   from the same private inputs, and must be refused but for the words no constraint reads,
+   the four of `sighash` and the padding after the public words. That the verifier rejects a
+   proof with a bit of `sighash` flipped shows that a proof is bound to its public words, and
+   not that `sighash` was signed: a prover can make a proof for the other `sighash` as well,
+   and the check run by hand makes one, which verifies. This is a test of the exporter and of
    the compiled compiler against an independent reader, not part of the proof: satisfiability
    is proved in steps 2 and 3. Also in CI, `lake exe check-transaction-without-spend-authority`
    runs at each size the specification allows: it compiles the circuit, generates witnesses for the
@@ -170,10 +172,10 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
 4. **Bytes to verifier (outside this repository).** The prover and verifier are
    `epoch-joinsplit`'s. That they read the bytes as the system of step 2, and that an accepted
    proof means some vector with the verifier's prefix satisfies it, is theirs to establish;
-   here step 3's runs test it on examples: a proof made for a statement with one public word
-   changed is refused, but for `sighash` and the padding (`tools/reference-prove`). Their
-   loader takes one file, in which the constraints and the prover's data are interleaved, so
-   there is a hop more: `lake exe pack-iwk1`
+   here it is tested on examples. CI's runs show that honest proofs verify and that the loaded
+   constraints are Lean's; that a proof made for a false statement is refused is tested only by
+   the check run by hand (step 3). Their loader takes one file, in which the constraints and
+   the prover's data are interleaved, so there is a hop more: `lake exe pack-iwk1`
    (`Epoch/Check/Pack.lean`) copies the bytes of the two files into one. It is not proved, and is
    to be deleted when their loader reads the two. Three things would make this link as strong
    as the others:
