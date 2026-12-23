@@ -237,10 +237,11 @@ jobs:
             --root Epoch --modules-from Epoch
 
       # Re-checks every module's compiled output with a fresh kernel, catching
-      # declarations that skipped kernel checking during the build. It takes
-      # seconds today; move it to a weekly scheduled job once it slows PRs.
+      # declarations that skipped kernel checking during the build, one process a module (see
+      # the script). It takes about a minute today; move it to a weekly scheduled job once it
+      # slows PRs.
       - name: Re-check with leanchecker
-        run: lake env leanchecker
+        run: tools/leanchecker.sh
 
       # Fails unless the theorems `Statements.lean` states are exactly those `comparator.json`
       # lists; every definition a statement reads is in a file to be audited, or is a named

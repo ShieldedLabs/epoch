@@ -216,7 +216,7 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
 ## What is trusted
 
 - Lean's kernel, for steps 2 and 3. leanchecker re-checks every module with a fresh kernel, on
-  every PR (the workflow's `check` job).
+  every PR (the workflow's `check` job), one process a module (`tools/leanchecker.sh`).
 - Lean's compiler and runtime, for the specification's test vectors, which are `#guard`s run
   by compiled evaluation, and for step 3: the theorems are about the systems Lean's definitions
   give, and that a file is one of them is a compiled run of `VK.check`.
