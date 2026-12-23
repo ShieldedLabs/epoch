@@ -7,8 +7,8 @@ The specification hashes bytes, and a chunk by recursion on its blocks. A circui
 and a chunk as a fold over the block indices, each block one compression from the chaining value
 before it. This file proves the two agree: a message of at most one chunk is that fold
 (`hashWords_eq_foldl`), and the keyed hash of bytes that are whole words is `hashWords` of the
-words (`keyedHash_flatMap`). Bytes and words convert both ways (`wordsOfBytes_flatMap`,
-`flatMap_wordsOfBytes`, and for 32 bytes `digest_keyWords` and `keyWords_digest`).
+words (`keyedHash_flatMap`). The words of words' bytes are the words (`wordsOfBytes_flatMap`),
+and 32 bytes and eight words convert both ways (`digest_keyWords` and `keyWords_digest`).
 -/
 
 namespace Blake3
@@ -26,6 +26,7 @@ def chunkStep (mode root : Word) (counter : BitVec 64) (words : List Word) (len 
     (mode ||| (if first && i == 0 then CHUNK_START else 0) |||
       (if i + 1 = blockCount len then CHUNK_END ||| root else 0))
 
+/-- With enough fuel, a chunk's blocks are the fold of `chunkStep` over the block indices. -/
 theorem chunkBlocks_eq_foldl (mode root : Word) (counter : BitVec 64) :
     ∀ (fuel : Nat) (cv : Vector Word 8) (words : List Word) (len : Nat) (first : Bool),
       blockCount len ≤ fuel →
@@ -77,6 +78,7 @@ theorem hashWords_eq_foldl (key : Vector Word 8) (mode : Word) (words : List Wor
 
 /-! ## Bytes and words -/
 
+/-- The word of a word's four bytes is the word. -/
 theorem wordOfBytes_bytesOfWord (w : Word) :
     wordOfBytes (w.extractLsb' 0 8) (w.extractLsb' 8 8) (w.extractLsb' 16 8) (w.extractLsb' 24 8)
       = w := by
@@ -90,6 +92,7 @@ theorem wordOfBytes_bytesOfWord (w : Word) :
   · simp [h₁, h₂, h₃, show 16 + (i - 8 - 8) = i by omega]
   simp [h₁, h₂, h₃, show i - 8 - 8 - 8 < 8 by omega, show 24 + (i - 8 - 8 - 8) = i by omega]
 
+/-- The bytes of the word of four bytes are the bytes. -/
 theorem bytesOfWord_wordOfBytes (b₀ b₁ b₂ b₃ : Byte) :
     bytesOfWord (wordOfBytes b₀ b₁ b₂ b₃) = [b₀, b₁, b₂, b₃] := by
   simp only [bytesOfWord, wordOfBytes, List.cons.injEq, and_true]
@@ -108,16 +111,7 @@ theorem wordsOfBytes_flatMap (ws : List Word) :
     simp only [List.flatMap_cons, bytesOfWord, List.cons_append, List.nil_append]
     rw [wordsOfBytes, ih, wordOfBytes_bytesOfWord]
 
-/-- The bytes of the words of bytes that are whole words are the bytes. -/
-theorem flatMap_wordsOfBytes : ∀ (bs : List Byte), bs.length % 4 = 0 →
-    (wordsOfBytes bs).flatMap bytesOfWord = bs
-  | [], _ => rfl
-  | [_], h | [_, _], h | [_, _, _], h => by simp at h
-  | b₀ :: b₁ :: b₂ :: b₃ :: rest, h => by
-    rw [wordsOfBytes, List.flatMap_cons, bytesOfWord_wordOfBytes,
-      flatMap_wordsOfBytes rest (by simp at h; omega)]
-    rfl
-
+/-- Words have four bytes each. -/
 theorem length_flatMap_bytesOfWord (ws : List Word) :
     (ws.flatMap bytesOfWord).length = 4 * ws.length := by
   induction ws with
@@ -189,59 +183,5 @@ theorem keyedHash_flatMap (key : Vector Byte 32) (ws : List Word) :
     keyedHash key (ws.flatMap bytesOfWord) =
       digest (hashWords (keyWords key) KEYED_HASH ws (4 * ws.length)) := by
   rw [keyedHash, wordsOfBytes_flatMap, length_flatMap_bytesOfWord]
-
-/-! ## Messages of any length -/
-
-/-- The first `k` bytes of a word, 1 to 3 of them, whose bits from `8 k` are zero, are the
-word's. -/
-theorem wordsOfBytes_take_bytesOfWord (w : Word) {k : Nat} (h₀ : 0 < k) (h₄ : k < 4)
-    (hz : ∀ i, 8 * k ≤ i → i < 32 → w.getLsbD i = false) :
-    wordsOfBytes ((bytesOfWord w).take k) = [w] := by
-  have zero : ∀ j, (0 : Byte).getLsbD j = false := fun j => by simp
-  obtain rfl | rfl | rfl : k = 1 ∨ k = 2 ∨ k = 3 := by omega
-  all_goals
-    simp only [bytesOfWord, List.take, wordsOfBytes, List.cons.injEq, and_true]
-    apply BitVec.eq_of_getLsbD_eq; intro i hi
-    simp only [wordOfBytes, BitVec.getLsbD_append, BitVec.getLsbD_extractLsb', zero]
-    repeat' split
-    all_goals first
-      | (simp only [decide_true, Bool.true_and]; congr 1; omega)
-      | (symm; exact hz i (by omega) hi)
-      | (simp; omega)
-      | (simp only [show i - 8 < 8 from by omega, decide_true, Bool.true_and]; congr 1; omega)
-      | (simp only [show i - 8 - 8 < 8 from by omega, decide_true, Bool.true_and]; congr 1; omega)
-
-/-- The bytes of a list of words, all but the first `len` of them zero, have the words as their
-little-endian words: `ws` holds `len` bytes, one word per 4 bytes, and the unused bytes of a
-partial last word are zero. -/
-theorem wordsOfBytes_take_flatMap : ∀ (ws : List Word) (len : Nat),
-    ws.length = (len + 3) / 4 →
-    (len % 4 ≠ 0 → ∀ i, 8 * (len % 4) ≤ i → i < 32 → (ws.getD (len / 4) 0).getLsbD i = false) →
-    wordsOfBytes ((ws.flatMap bytesOfWord).take len) = ws
-  | [], len, _, _ => by simp [wordsOfBytes]
-  | w :: rest, len, hlen, hz => by
-    by_cases h4 : len < 4
-    · have hrest : rest = [] := by
-        apply List.eq_nil_of_length_eq_zero; simp at hlen; omega
-      subst hrest
-      have hpos : 0 < len := by simp at hlen; omega
-      have hw := hz (by omega)
-      simp only [List.getD_eq_getElem?_getD, show len / 4 = 0 by omega] at hw
-      simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil]
-      exact wordsOfBytes_take_bytesOfWord w hpos h4 fun i h₁ h₂ => by
-        simpa [show len % 4 = len by omega] using hw i (by omega) h₂
-    · have hb : bytesOfWord w = [w.extractLsb' 0 8, w.extractLsb' 8 8, w.extractLsb' 16 8,
-          w.extractLsb' 24 8] := rfl
-      rw [List.flatMap_cons, hb, show len = (len - 4) + 4 by omega]
-      simp only [List.cons_append, List.take_succ_cons, List.nil_append]
-      rw [wordsOfBytes, wordOfBytes_bytesOfWord]
-      congr 1
-      refine wordsOfBytes_take_flatMap rest (len - 4) (by simp at hlen; omega) fun hm i h₁ h₂ => ?_
-      have := hz (by omega) i (by omega) h₂
-      rwa [show len / 4 = (len - 4) / 4 + 1 by omega, List.getD_cons_succ] at this
-
-theorem length_take_flatMap_bytesOfWord (ws : List Word) {len : Nat}
-    (hlen : ws.length = (len + 3) / 4) : ((ws.flatMap bytesOfWord).take len).length = len := by
-  rw [List.length_take, length_flatMap_bytesOfWord]; omega
 
 end Blake3

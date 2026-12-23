@@ -14,16 +14,20 @@ namespace Arithmetization
 
 /-! ## XOR of a list of bits -/
 
+/-- The XOR of no bits is false. -/
 @[simp] theorem xorList_nil : xorList [] = false := rfl
+/-- The XOR of a bit and a list is the bit XOR the list's. -/
 @[simp] theorem xorList_cons (b : Bool) (bs : List Bool) : xorList (b :: bs) = (b ^^ xorList bs) :=
   rfl
 
+/-- The XOR of two lists joined is the XOR of theirs. -/
 @[simp] theorem xorList_append (l₁ l₂ : List Bool) :
     xorList (l₁ ++ l₂) = (xorList l₁ ^^ xorList l₂) := by
   induction l₁ with
   | nil => simp
   | cons b bs ih => simp [ih]
 
+/-- The XOR of a list does not depend on its order. -/
 theorem xorList_perm {l₁ l₂ : List Bool} (h : l₁.Perm l₂) : xorList l₁ = xorList l₂ := by
   induction h with
   | nil => rfl
@@ -50,12 +54,15 @@ theorem xorList_range (n d row : Nat) (g : Nat → Bool) :
 
 /-! ## Placements -/
 
+/-- No placements hold no bit. -/
 @[simp] theorem termsAt_nil {S : Type} (val : S → Bits) (row : Nat) :
     termsAt val ([] : List (Placement S)) row = false := rfl
 
+/-- Placements hold the first's bit XOR the rest's. -/
 @[simp] theorem termsAt_cons {S : Type} (val : S → Bits) (p : Placement S) (ps) (row : Nat) :
     termsAt val (p :: ps) row = (p.bitAt val row ^^ termsAt val ps row) := rfl
 
+/-- Two lists of placements joined hold the XOR of their bits. -/
 @[simp] theorem termsAt_append {S : Type} (val : S → Bits) (ps qs : List (Placement S))
     (row : Nat) : termsAt val (ps ++ qs) row = (termsAt val ps row ^^ termsAt val qs row) := by
   simp [termsAt]
@@ -72,6 +79,7 @@ theorem termsAt_map {S T : Type} (val : T → Bits) (f : S → T) (terms : List 
       termsAt (fun s => val (f s)) terms row := by
   simp [termsAt, Placement.bitAt, Function.comp_def]
 
+/-- Reading a linear combination's sources through `f` is reading the sources `f` gives. -/
 theorem Linear.eval_map {S T : Type} (val : T → Bits) (f : S → T) (e : Linear S) :
     (e.map f).eval val = e.eval fun s => val (f s) := by
   funext row; simp [Linear.eval, Linear.map, termsAt_map]
@@ -86,6 +94,7 @@ theorem termsAt_congr {S : Type} {val val' : S → Bits} {terms : List (Placemen
 
 /-! ## Words -/
 
+/-- The word of bits read `n` places on, cyclically, is the word rotated right by `n`. -/
 theorem toWord_rotateRight {w n : Nat} (hn : n < w) (f : Bits) :
     toWord w (fun i => f ((i + n) % w)) = (toWord w f).rotateRight n :=
   BitVec.eq_of_getLsbD_eq fun i hi => by
@@ -99,26 +108,31 @@ theorem toWord_rotateRight {w n : Nat} (hn : n < w) (f : Bits) :
       simp only [h, ↓reduceIte, getLsbD_toWord, hi, hmod, show i - (w - n) < w from by omega,
         decide_true, Bool.true_and]
 
+/-- The word of the AND of bits is the AND of their words. -/
 theorem toWord_and (w : Nat) (f g : Bits) :
     toWord w (fun i => f i && g i) = toWord w f &&& toWord w g :=
   BitVec.eq_of_getLsbD_eq fun i hi => by simp [hi]
 
 /-! ## Constants and variables -/
 
+/-- A constant holds its bits, below its width. -/
 theorem eval_constant (env : Env) (w n row : Nat) :
     (Value.constant w n).term.eval env row = (decide (row < w) && n.testBit row) := by
   simp [Linear.eval, Value.constant, Nat.testBit_mod_two_pow]
 
+/-- A constant's word is the number, cut to the width. -/
 theorem wordOf_constant (env : Env) (w n : Nat) :
     wordOf env (Value.constant w n) = BitVec.ofNat w n := by
   apply BitVec.eq_of_getLsbD_eq; intro i hi
   rw [BitVec.getLsbD_ofNat]
   simp [wordOf, eval_constant, hi]
 
+/-- A whole variable holds the variable's bits, below its width. -/
 theorem Value.eval_whole (env : Env) (w : Nat) (v : Var) {row : Nat} (h : row < w) :
     (Value.whole w v).term.eval env row = env v row := by
   simp [Linear.eval, Value.whole, Linear.whole, bitAt_whole, h]
 
+/-- A whole variable's word is the word of the variable's bits. -/
 theorem wordOf_whole (env : Env) (w : Nat) (v : Var) :
     wordOf env (Value.whole w v) = toWord w (env v) :=
   toWord_congr fun _ hi => Value.eval_whole env w v hi
@@ -211,6 +225,7 @@ theorem eval_xor (env : Env) {w : Nat} (a b : Value w) (row : Nat) :
   cases termsAt env a.term.terms row <;> cases termsAt env b.term.terms row <;>
     cases a.term.constant.testBit row <;> cases b.term.constant.testBit row <;> rfl
 
+/-- The word of a XOR of values is the XOR of their words. -/
 theorem wordOf_xor (env : Env) {w : Nat} (a b : Value w) :
     wordOf env (a.xor b) = wordOf env a ^^^ wordOf env b := by
   apply BitVec.eq_of_getLsbD_eq; intro i hi
@@ -315,6 +330,7 @@ theorem eval_rotateRight (env : Env) {w : Nat} (v : Value w) {n i : Nat} (hn : n
     rw [decide_eq_false h₁, decide_eq_true h₂, e, Nat.zero_add]
     simp
 
+/-- The word of a value rotated right is its word rotated right. -/
 theorem wordOf_rotateRight (env : Env) {w : Nat} (v : Value w) {n : Nat} (hn : n < w) :
     wordOf env (v.rotateRight n) = (wordOf env v).rotateRight n := by
   rw [wordOf, wordOf, ← toWord_rotateRight hn]
@@ -327,6 +343,7 @@ frame `k`, holds what the value holds in the chip's environment. -/
 theorem eval_shift (env : Env) (k : Nat) (t : Term) : (t.shift k).eval env = t.eval (env.shift k) :=
   Linear.eval_map env (Var.shift k) t
 
+/-- A value seen through a call has the word it has in the chip's environment. -/
 theorem wordOf_shift (env : Env) (k : Nat) {w : Nat} (v : Value w) :
     wordOf env (v.shift k) = wordOf (env.shift k) v := by
   simp only [wordOf, Value.shift, eval_shift]
@@ -344,14 +361,15 @@ theorem eval_own (env : Env) {t : Term} (h : t.IsOwn = true) : t.eval env.own = 
     | zero => rfl
     | succ frame => rw [hs] at this; cases this
 
+/-- A constant reads only its own frame. -/
 @[simp] theorem isOwn_constant (w n : Nat) : (Value.constant w n).term.IsOwn = true := rfl
 
-@[simp] theorem isOwn_whole (w id : Nat) : (Value.whole w (.vec 0 id)).term.IsOwn = true := rfl
-
+/-- A XOR reads only its own frame exactly when both its values do. -/
 @[simp] theorem isOwn_xor {w : Nat} (a b : Value w) :
     (a.xor b).term.IsOwn = (a.term.IsOwn && b.term.IsOwn) := by
   simp [Value.xor, Term.IsOwn, List.all_append]
 
+/-- A slice of a value that reads only its own frame reads only its own frame. -/
 theorem isOwn_slice {w : Nat} {v : Value w} (h : v.term.IsOwn = true) (low width : Nat) :
     (v.slice low width).term.IsOwn = true := by
   simp only [Value.slice, Term.IsOwn, List.all_eq_true, List.mem_filterMap] at h ⊢
@@ -362,20 +380,19 @@ theorem isOwn_slice {w : Nat} {v : Value w} (h : v.term.IsOwn = true) (low width
   · cases hq; exact this
   · cases hq
 
+/-- A value raised, of one that reads only its own frame, reads only its own frame. -/
 theorem isOwn_raise {w : Nat} {v : Value w} (h : v.term.IsOwn = true) (offset w' : Nat) :
     (v.raise offset w').term.IsOwn = true := by
   simp only [Value.raise, Term.IsOwn, List.all_eq_true, List.mem_map] at h ⊢
   rintro q ⟨p, hp, rfl⟩
   exact h p hp
 
+/-- A value placed, of one that reads only its own frame, reads only its own frame. -/
 theorem isOwn_place {w : Nat} {v : Value w} (h : v.term.IsOwn = true) (low width offset w' : Nat) :
     (v.place low width offset w').term.IsOwn = true :=
   isOwn_raise (isOwn_slice h low width) offset w'
 
-theorem isOwn_rotateRight {w : Nat} {v : Value w} (h : v.term.IsOwn = true) (n : Nat) :
-    (v.rotateRight n).term.IsOwn = true := by
-  rw [Value.rotateRight, isOwn_xor, isOwn_place h, isOwn_place h]; rfl
-
+/-- A broadcast of a bit that reads only its own frame reads only its own frame. -/
 theorem isOwn_broadcast {bit : Value 1} (h : bit.term.IsOwn = true) (w : Nat) :
     (bit.broadcast w).term.IsOwn = true := by
   simp only [Value.broadcast, Term.IsOwn, List.all_eq_true, List.mem_flatMap] at h ⊢
