@@ -358,6 +358,7 @@ theorem Circuit.complete (pub : PublicInput (circuit.system h).publicWords) (env
   generalize circuit.witness (circuit.system h) (circuit.tables.colsOf env) = W at henv ⊢
   obtain ⟨hrows, hcopies, hframes⟩ :=
     (holdsAll_iff env 0 circuit.log).mp (by simpa using hlog)
+  replace hcopies : ∀ c ∈ circuit.copies, c.Holds env := (joinCopies_holds env _).mpr hcopies
   -- Each frame's rows hold.
   have hframe : ∀ (f : Nat) (hf : f < circuit.frameChips.length),
       Entry.RowsHold (env.shift f).own circuit.frameChips[f].body := by

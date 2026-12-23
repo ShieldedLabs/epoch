@@ -142,6 +142,23 @@ def Entry.copiesAll (base : Nat) : List Entry → List Copy
   | e :: es => e.copies base ++ Entry.copiesAll base es
 end
 
+/-- Copy constraints `c` and `d`, of one frame, as one: `c` on the low `c.width` bits, and `d`
+above them. It holds exactly when both do (`Copy.holds_join`). -/
+def Copy.join (c d : Copy) : Copy :=
+  let width := c.width + d.width
+  ⟨c.base, (((⟨c.term, rfl⟩ : Value c.term.width).place 0 c.width 0 width).xor
+    ((⟨d.term, rfl⟩ : Value d.term.width).place 0 d.width c.width width)).term, width⟩
+
+/-- `copies`, with each copy constraint joined to the one after it when both are of one frame and
+together fit one check, in the order given. Two copies of 32 bits side by side are one check of
+64, not two half-empty ones. -/
+def joinCopies : List Copy → List Copy
+  | [] => []
+  | c :: rest =>
+    match joinCopies rest with
+    | d :: ds => if c.base = d.base ∧ c.width + d.width ≤ 64 then c.join d :: ds else c :: d :: ds
+    | [] => [c]
+
 /-! ## One chip -/
 
 /-- A row's affine form over a chip's columns: the columns XORed, and a constant bit. -/
@@ -507,8 +524,8 @@ def Circuit.frameChips (circuit : Circuit) : List ChipBody :=
 /-- The circuit's tables. -/
 def Circuit.tables (circuit : Circuit) : Tables := Tables.of circuit.frameChips
 
-/-- The circuit's copy constraints. -/
-def Circuit.copies (circuit : Circuit) : List Copy := Entry.copiesAll 0 circuit.log
+/-- The circuit's copy constraints: its log's, joined where two fit one check. -/
+def Circuit.copies (circuit : Circuit) : List Copy := joinCopies (Entry.copiesAll 0 circuit.log)
 
 /-- The spans `placeSpans` places the regions of tables `T` by, each chip's of log2 size `key`:
 its `wordLog` in the witness, its `gateLog` in the gates. -/

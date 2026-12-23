@@ -276,7 +276,7 @@ theorem Circuit.sound (pub : PublicInput (circuit.system h).publicWords)
   obtain ⟨hgates, hchecks⟩ := ((circuit.system h).satisfies_iff pub W).mp hsat
   have := (holdsAll_iff (circuit.env (circuit.system h) W) 0 circuit.log).mpr
     ⟨circuit.frame_rows h W hgates (f := 0) (by simp [Circuit.frameChips]),
-      fun c hc => circuit.copy_holds h pub W hchecks hc,
+      (joinCopies_holds _ _).mp fun c hc => circuit.copy_holds h pub W hchecks hc,
       fun fc hfc => by
         obtain ⟨hf, e⟩ := circuit.frameChips_of_mem hfc
         rw [← e]

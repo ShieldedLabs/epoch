@@ -152,10 +152,10 @@ def actionStep {N : Nat} (publics : Vector (Value 64) (publicWordCount N))
   return (inputs, sums)
 
 /-- The number of assertions `0 = 0` added to the circuit of `N` Actions. The reference prover
-refuses a circuit of fewer than 4,096 copy checks. An Action is 829 of them, and the rest of
+refuses a circuit of fewer than 4,096 copy checks. An Action is 697 of them, and the rest of
 the circuit 26, which this does not count: it pads the circuits of 2 and 4 Actions to 4,122, and
 adds nothing to those of 8 and 16. -/
-def paddingCount (N : Nat) : Nat := 4096 - 829 * N
+def paddingCount (N : Nat) : Nat := 4096 - 697 * N
 
 /-- `count` assertions that zero is zero, a copy check each: they constrain nothing. -/
 def pad (count : Nat) : CircuitM Unit := do

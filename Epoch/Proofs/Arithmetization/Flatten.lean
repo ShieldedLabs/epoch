@@ -236,6 +236,41 @@ theorem holdsAll_iff (env : Env) (base : Nat) : ∀ es : List Entry,
         fun c hc => h₂ c (.inr hc), fun fc hfc => h₃ fc (.inr hfc)⟩
 end
 
+/-! ## Joined copy constraints -/
+
+/-- A joined copy constraint holds exactly when both of its halves do. -/
+theorem Copy.holds_join (env : Env) {c d : Copy} (h : c.base = d.base) :
+    (c.join d).Holds env ↔ c.Holds env ∧ d.Holds env := by
+  simp only [Copy.Holds, Copy.join, eval_xor, eval_place, ← h]
+  constructor
+  · intro hj
+    refine ⟨fun i hi => ?_, fun i hi => ?_⟩
+    · have := hj i (by omega)
+      simpa [hi, show ¬ (c.width ≤ i) by omega] using this
+    · have := hj (c.width + i) (by omega)
+      simpa [show ¬ (c.width + i < c.width) by omega, hi] using this
+  · rintro ⟨hc, hd⟩ i hi
+    by_cases hlt : i < c.width
+    · simp [hlt, hc i hlt, show ¬ (c.width ≤ i) by omega]
+    · have := hd (i - c.width) (by omega)
+      simp [hlt, show c.width ≤ i by omega, show i < c.width + d.width by omega, this]
+
+/-- Joining copy constraints changes nothing of what they say. -/
+theorem joinCopies_holds (env : Env) : ∀ cs : List Copy,
+    (∀ c ∈ joinCopies cs, c.Holds env) ↔ ∀ c ∈ cs, c.Holds env
+  | [] => by simp [joinCopies]
+  | c :: rest => by
+    have ih := joinCopies_holds env rest
+    simp only [joinCopies, List.forall_mem_cons] at ih ⊢
+    rw [← ih]
+    split
+    · next d ds e =>
+      rw [e, List.forall_mem_cons]
+      split
+      · next hcd => rw [List.forall_mem_cons, Copy.holds_join env hcd.1, and_assoc]
+      · simp only [List.forall_mem_cons]
+    · next e => simp [e]
+
 /-! ## Frames are numbered in order -/
 
 mutual
