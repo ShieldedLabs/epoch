@@ -10,7 +10,8 @@ the log:
 - **Frames.** The program is frame 0, and each call has the frame the log gives it; the frames in
   the order the log reaches them are 0, 1, 2, … (`Entry.framesAll`, for a framed log).
 - **Copy constraints.** Each stored value, assertion and call input is a term that must be zero,
-  read in the frame of the program that wrote it (`Entry.copiesAll`).
+  read in the frame of the program that wrote it (`Entry.copiesAll`). Two that follow one
+  another, of one frame, and together fit 64 bits are joined into one (`joinCopies`).
 - **Chips.** Each distinct chip among the frames is one region, and a frame is the next
   invocation of its chip's region.
 - **Layout.** A chip's committed vectors are columns: its inputs, then each vector in the order

@@ -353,9 +353,10 @@ Of the export, which no theorem is about:
   (`joinCopies`). And its generator can fill many frames of a chip at once, for which the
   exporter does not write the steps. Neither is ruled out by the files' format.
 - **The reference prover takes no circuit with more copy checks than packets**, in powers of
-  two, nor one of fewer than 4,096 checks. The exporter refuses the first when it writes for
-  the prover. The transaction's root checks empty places
-  to reach that at 2 and 4 Actions (`pad`).
+  two, nor one of fewer than 4,096 checks: below that it packs no copies, and its prover refuses
+  ("missing packed copies", `src/composition/recovery.rs`). The exporter refuses the first when
+  it writes for the prover. The transaction's root checks empty places to reach the second at 2
+  and 4 Actions (`pad`).
 - **The exporter's time grows faster than the circuit**, as the compiler's does: seconds at the
   transaction's size, and not made to scale past it. Code written inline, not as chip calls,
   grows faster still, in time and memory. Use chips.
