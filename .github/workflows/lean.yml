@@ -279,9 +279,12 @@ jobs:
       - name: Check the top-level statements
         run: lake comparator
 
-      # See `check`.
+      # See `check`. The proofs could write to `.lake` while they built in the sandbox, for
+      # instance a compiled `Statements` that Lake would keep, so it is removed first: what
+      # the statements import is built again, and no proof, since none is imported.
       - name: Check what the statements read
         run: |
+          rm -rf .lake
           lake build Statements
           lake env lean Surface.lean
 
