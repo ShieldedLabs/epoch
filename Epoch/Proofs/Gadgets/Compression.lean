@@ -151,8 +151,7 @@ theorem applyRounds_spec (n : Nat) : ∀ st m : Vector (Value 32) 16,
     rw [applyRounds]
     refine Spec.seq (applyRound_spec st m) fun st' =>
       Spec.mono (ih st' _) fun r env e₂ e₁ => ?_
-    rw [e₂, e₁, wordsOf_permute]
-    rfl
+    rw [e₂, e₁, wordsOf_permute, _root_.Blake3.rounds]
 
 /-! ## The whole compression -/
 
