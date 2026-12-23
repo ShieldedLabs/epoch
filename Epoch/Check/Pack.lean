@@ -9,8 +9,8 @@ copying their bytes in the order it expects.
 
 Nothing may import this but `Main/Pack.lean`. When the loader reads the two files, delete both,
 `pack-iwk1` in `lakefile.toml`, the digests of packed files in
-`tools/reference-prove/transaction-without-spend-authority.keys`, and the lines of the workflow
-and of `tools` that name them.
+`tools/reference-prove/transaction-without-spend-authority.keys` and `signatures.packed.key`, and
+the lines of the workflow and of `tools` that name them.
 
 No theorem is about a packed file. That it has the constraints of the verifying key is tested:
 `tools/reference-witness` compares what the reference loads from it with what Lean reads from the

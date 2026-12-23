@@ -1,6 +1,6 @@
 name = "epoch"
 version = "0.1.0"
-defaultTargets = ["Epoch"]
+defaultTargets = ["Epoch", "Bench"]
 
 [[lean_lib]]
 name = "Epoch"
@@ -11,6 +11,12 @@ leanOptions = { linter.missingDocs = true }
 # default target: it states each theorem with `sorry`.
 [[lean_lib]]
 name = "Statements"
+
+# Circuits measured against the reference prover, which have no theorem: outside the library.
+[[lean_lib]]
+name = "Bench"
+globs = ["Bench.+"]
+leanOptions = { linter.missingDocs = true }
 
 # Each executable's entry point is a file of `Main`, outside the `Epoch` library, so that the
 # library's modules can all be imported together, as the axiom audit does.
@@ -26,6 +32,14 @@ root = "Main.Pack"
 [[lean_exe]]
 name = "check-vk"
 root = "Main.VK"
+
+[[lean_exe]]
+name = "check-chains"
+root = "Main.Chains"
+
+[[lean_exe]]
+name = "export-bench"
+root = "Main.Bench"
 
 [[lean_exe]]
 name = "check-transaction-without-spend-authority"

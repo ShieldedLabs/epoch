@@ -1,10 +1,11 @@
 import Epoch.Check.VK
 import Epoch.Check.Export
+import Epoch.Examples.Chains
 
 /-!
 # Check: the exported verifying keys
 
-`lake exe check-vk [fields] CIRCUIT FILE`, where `CIRCUIT` is
+`lake exe check-vk [fields] CIRCUIT FILE`, where `CIRCUIT` is `chains` or
 `transaction-without-spend-authority N`, reads the bytes of `FILE` back and runs `VK.check` on
 them. `VK.check_alike` then says the file is a system satisfied exactly as the circuit's is. With
 `EPOCH_EXPORT_FOR_PROVER` set, the file is an export made with it.
@@ -215,12 +216,13 @@ def main (args : List String) : IO UInt32 := do
     | "fields" :: rest => (true, rest)
     | _ => (false, args)
   let found : Option (Circuit × String) := match args with
+    | ["chains", file] => some (Examples.Chains.circuit, file)
     | ["transaction-without-spend-authority", n, file] => n.toNat?.bind fun n =>
         if n ∈ Check.Transaction.allowed then
           some (TransactionWithoutSpendAuthority.circuit n, file) else none
     | _ => none
   let some (circuit, file) := found | do
-    IO.eprintln "usage: check-vk [fields] \
+    IO.eprintln "usage: check-vk [fields] chains FILE | \
       transaction-without-spend-authority N FILE (N = 2, 4, 8, 16)\n  or: check-vk list FILE OUT"
     return 2
   let forProver := (← IO.getEnv "EPOCH_EXPORT_FOR_PROVER").isSome

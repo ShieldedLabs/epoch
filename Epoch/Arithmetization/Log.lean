@@ -290,6 +290,8 @@ class Wires (α : Type) where
   ofVectors : (frame first : Nat) → α
   /-- The values as a caller sees them, for a chip called at frame `k`. -/
   shift : Nat → α → α
+  /-- Constants that mean `m`. -/
+  constant : Meaning → α
   /-- `m` as private inputs: the bits of each of its words, in order. -/
   bits : Meaning → List Bits
 
@@ -300,6 +302,7 @@ instance (w : Nat) : Wires (Value w) where
   terms v := [v.term]
   ofVectors frame first := Value.whole w (.vec frame first)
   shift := Value.shift
+  constant m := Value.constant w m.toNat
   bits m := [fun i => m.getLsbD i]
 
 instance : Wires Unit where
@@ -309,6 +312,7 @@ instance : Wires Unit where
   terms _ := []
   ofVectors _ _ := ()
   shift _ _ := ()
+  constant _ := ()
   bits _ := []
 
 instance {α β : Type} [Wires α] [Wires β] : Wires (α × β) where
@@ -319,6 +323,7 @@ instance {α β : Type} [Wires α] [Wires β] : Wires (α × β) where
   ofVectors frame first :=
     (Wires.ofVectors frame first, Wires.ofVectors frame (first + (Wires.widths α).length))
   shift k p := (Wires.shift k p.1, Wires.shift k p.2)
+  constant m := (Wires.constant m.1, Wires.constant m.2)
   bits m := Wires.bits (α := α) m.1 ++ Wires.bits (α := β) m.2
 
 instance {α : Type} [Wires α] (n : Nat) : Wires (Vector α n) where
@@ -329,6 +334,7 @@ instance {α : Type} [Wires α] (n : Nat) : Wires (Vector α n) where
   ofVectors frame first :=
     Vector.ofFn fun i : Fin n => Wires.ofVectors frame (first + i.val * (Wires.widths α).length)
   shift k v := v.map (Wires.shift k)
+  constant m := Vector.ofFn fun i : Fin n => Wires.constant m[i]
   bits m := (List.ofFn fun i : Fin n => Wires.bits (α := α) m[i]).flatten
 
 /-- A chip: a program run once on its inputs, its own committed vectors `0` onward. -/

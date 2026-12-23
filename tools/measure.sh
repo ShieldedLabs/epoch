@@ -1,12 +1,15 @@
 #!/bin/sh
-# Exports a circuit laid out for the reference prover, and has that prover prove and verify it:
-# the time printed is the best of REPS, on this machine. For development and review; CI asserts
-# no time.
+# Exports a circuit laid out for the reference prover, and has that
+# prover prove and verify it: the time printed is the best of REPS, on this machine. For
+# development and review; CI asserts no time.
 #
 #   tools/measure.sh WORKERS REPS KIND ARGS...
 #
-# KIND and ARGS are those of `lake exe export-circuit`, without its directory:
+# KIND and ARGS are those of `lake exe export-circuit` for the transaction, and of
+# `lake exe export-bench` (`Bench/Circuits.lean`) for any other, without the directory:
 #   tools/measure.sh 6 9 transaction-without-spend-authority 16
+#   tools/measure.sh 1 9 signatures 20
+#   tools/measure.sh 1 9 nested 30
 # The reference refuses a circuit of fewer than 4,096 copy checks, and one that does not fit
 # its domain of 2^21 words. Run tools/reference-prove/setup.sh once first.
 set -eu
@@ -16,7 +19,9 @@ shift 3
 out=$(mktemp -d)
 export EPOCH_EXPORT_FOR_PROVER=1
 transaction=transaction-without-spend-authority
-lake exe export-circuit "$kind" "$out/circuit" "$@" | tail -1
+exporter=export-bench
+[ "$kind" = "$transaction" ] && exporter=export-circuit
+lake exe "$exporter" "$kind" "$out/circuit" "$@" | tail -1
 # Another circuit their prover takes, which must be refused under this one's digest.
 other=2
 [ "$kind" = "$transaction" ] && [ "$1" = 2 ] && other=4

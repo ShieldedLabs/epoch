@@ -49,21 +49,22 @@ jobs:
       # declaration, may let through. The slowest takes about 10 s on a laptop.
       - name: Check each module's time and memory
         run: |
-          git ls-files -- 'Epoch/*.lean' | xargs -P "$(nproc)" -I {} \
+          git ls-files -- 'Epoch/*.lean' 'Bench/*.lean' | xargs -P "$(nproc)" -I {} \
             sh -c 'out=$(timeout 60 lake env lean -M 4000 "$1" 2>&1) && exit 0
               echo "$1: over 60 s, out of memory, or failed"; echo "$out"; exit 1' sh {}
 
       # `Statements.lean`, the statements `lake comparator` checks, `Surface.lean`, the check
-      # of what they read, and the executables' entry points in `Main` are the Lean files outside
-      # the library.
+      # of what they read, the executables' entry points in `Main`, and the circuits measured
+      # against the reference prover in `Bench`, which have no theorem, are the Lean files
+      # outside the library.
       - name: Check every Lean file is built
         run: |
-          stray=$(git ls-files -- '*.lean' ':!Epoch/**' ':!Main/**' ':!Statements.lean' ':!Surface.lean')
+          stray=$(git ls-files -- '*.lean' ':!Epoch/**' ':!Main/**' ':!Bench/**' ':!Statements.lean' ':!Surface.lean')
           if [ -n "$stray" ]; then
             echo "Lean files outside the Epoch library: $stray"
             exit 1
           fi
-          # The library builds every file under `Epoch`. A file of `Main` is built
+          # The libraries build every file under `Epoch` and `Bench`. A file of `Main` is built
           # only as an executable's root, and a file that is not built is not checked.
           for f in $(git ls-files -- 'Main/*.lean'); do
             root="Main.$(basename "$f" .lean)"
@@ -75,22 +76,26 @@ jobs:
       - name: Check for forbidden constructs
         run: |
           bad=$(grep -rnE '\b(sorry|sorryAx|admit|native_decide|bv_decide|unsafe|opaque|axiom|csimp|implemented_by|extern|ofReduceBool|skipKernelTC)\b|\+native|@\[export|\bpartial +def\b|maxHeartbeats|maxRecDepth|linter\.(missingDocs|all) false|\.[0-9]+\.[0-9]+\.[0-9]+' \
-            --include='*.lean' Epoch Main || true)
+            --include='*.lean' Epoch Main Bench || true)
           bad="$bad$(grep -nE 'maxHeartbeats|maxRecDepth|moreLeanArgs|weakLeanArgs' lakefile.toml Statements.lean Surface.lean || true)"
           # Commands that run code while a file builds, against accidents: such code could
           # rewrite the statements or the pinned file before they are checked. The list is not
           # complete, and is not what the statements rest on: `statements` is. `Surface.lean`
           # runs its checks so, and is outside these directories.
           bad="$bad$(grep -rnE '(^|[^[:alnum:]_])(#eval!?|run_cmd|run_elab|run_meta|run_tac|by_elab|initialize|builtin_initialize|elab|elab_rules|simproc|dsimproc)([^[:alnum:]_!]|$)|@\[[^]]*\b(init|builtin_init|command_elab|term_elab|tactic|env_extension)\b' \
-            --include='*.lean' Epoch Main || true)"
+            --include='*.lean' Epoch Main Bench || true)"
           if [ -n "$bad" ]; then
             echo "$bad"
             exit 1
           fi
 
-      # Compiled code: the witness generator's witness satisfies the compiled transaction WITHOUT
-      # SPEND AUTHORITY on an independent implementation's vectors, and not on a statement or
-      # witness changed, at each number of Actions the specification allows. One case is
+      # Compiled code: the witness generator's witness satisfies the compiled chains, and wrong
+      # public or private inputs' does not.
+      - name: Check the chains' witness generator
+        run: lake exe check-chains
+
+      # Compiled code: the same for the transaction WITHOUT SPEND AUTHORITY, on an independent
+      # implementation's vectors, at each number of Actions the specification allows. One case is
       # that any `sighash` is accepted: nothing in the circuit checks a signature of it.
       - name: Check the witness generator of the transaction without spend authority
         run: |
@@ -99,13 +104,35 @@ jobs:
           done
 
       # The export, checked against the prover it is written for (ShieldedLabs/epoch-joinsplit,
-      # at a pinned revision). A check of correctness: no time is asserted.
-      #
-      # `lake exe check-vk` reads the exported key back from disk: `VK.check_decodes` says what
-      # follows when `VK.check` is true of a file; that it is true of these, and so that the
-      # theorem is of something, is this step. With `fields`, it must also refuse the file with
-      # each field changed.
-      #
+      # at a pinned revision): its witness generator computes the Lean witness from each
+      # exported witness program, its check accepts that witness and rejects mutations of it.
+      # A check of correctness: no time is asserted.
+      - name: Check the export against the reference's witness generator
+        run: |
+          lake exe export-circuit chains "$RUNNER_TEMP/chains"
+          # No theorem is about these. They are here for what the chains do not have: chips that
+          # call chips that call chips, and a routing network of n log n switches, whose settings
+          # must make the order wanted.
+          lake exe export-bench nested "$RUNNER_TEMP/nested" 2
+          lake exe export-bench benes "$RUNNER_TEMP/benes" 4
+          # Their loader reads one file. To be deleted with `Epoch/Check/Pack.lean`.
+          for circuit in chains/chains nested/nested benes/benes; do
+            lake exe pack-iwk1 "$RUNNER_TEMP/$circuit"
+          done
+          cd tools/reference-witness
+          cargo build --release --locked
+          for circuit in chains/chains nested/nested benes/benes; do
+            target/release/reference-witness "$RUNNER_TEMP/$circuit"
+          done
+
+      # Compiled code: the exported file of a circuit with a theorem, read back from disk, is
+      # that circuit's verifying key; the transaction's are checked below. `VK.check_decodes` says what follows when `VK.check` is
+      # true of a file; that it is true of this, and so that the theorem is of something, is
+      # this step. With `fields`, it must also refuse the file with each field changed.
+      - name: Check that the chains' exported file is their verifying key
+        run: |
+          lake exe check-vk fields chains "$RUNNER_TEMP/chains/chains.vk"
+
       # The transaction WITHOUT SPEND AUTHORITY, at each size: the exported key is the circuit's,
       # the reference's generator computes the Lean witness and rejects mutations of it, and its
       # prover proves it and its verifier rejects each public word with a bit flipped. That a
@@ -126,7 +153,6 @@ jobs:
           export EPOCH_EXPORT_FOR_PROVER=1
           for n in 2 4 8 16; do
             lake exe export-circuit "$name" "$RUNNER_TEMP/tx$n" "$n"
-            # Their loader reads one file. To be deleted with `Epoch/Check/Pack.lean`.
             lake exe pack-iwk1 "$RUNNER_TEMP/tx$n/$name"
           done
           lake exe check-vk fields "$name" 2 "$RUNNER_TEMP/tx2/$name.vk"
@@ -139,18 +165,32 @@ jobs:
               "$key" "$packed" "$RUNNER_TEMP/tx$other/$name" 2
           done < "tools/reference-prove/$name.keys"
 
+      # The same for twenty of the chains' signatures, which no theorem is about: a circuit with
+      # private chip inputs, a routing network and copies narrower than a word, which the
+      # transaction does not have.
+      - name: Prove and verify twenty of the chains' signatures
+        run: |
+          export EPOCH_EXPORT_FOR_PROVER=1
+          lake exe export-bench signatures "$RUNNER_TEMP/signatures" 20
+          lake exe pack-iwk1 "$RUNNER_TEMP/signatures/signatures"
+          cd tools/reference-prove
+          target/release/reference-prove "$RUNNER_TEMP/signatures/signatures" \
+            "$(cat signatures.key)" "$(cat signatures.packed.key)" \
+            "$RUNNER_TEMP/tx2/transaction-without-spend-authority" 2
+
       # The constraints that prover's loader holds for each packed file, in the form its verifier
-      # evaluates, are those Lean reads from the verifying key, with the packed copies it uses. Then
-      # a listing with one bit flipped must be refused, for the reason expected: the check is seen
-      # to fail.
+      # evaluates, are those Lean reads from the verifying key. Only those made for the prover
+      # are large enough to have the packed copies its verifier uses. Then a listing with one bit flipped must be
+      # refused, for the reason expected: the check is seen to fail.
       - name: Check that the reference reads the constraints Lean reads
         run: |
-          for n in 2 4 8 16; do
-            stem="$RUNNER_TEMP/tx$n/transaction-without-spend-authority"
+          for circuit in chains/chains nested/nested benes/benes \
+              signatures/signatures tx{2,4,8,16}/transaction-without-spend-authority; do
+            stem="$RUNNER_TEMP/$circuit"
             lake exe check-vk list "$stem.vk" "$stem.list"
             tools/reference-witness/target/release/reference-constraints "$stem.iwk" "$stem.list"
           done
-          stem="$RUNNER_TEMP/tx2/transaction-without-spend-authority"
+          stem="$RUNNER_TEMP/signatures/signatures"
           python3 -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[len(b) // 2] ^= 1; open(sys.argv[2], "wb").write(b)' \
             "$stem.list" "$stem.flipped"
           if out=$(tools/reference-witness/target/release/reference-constraints "$stem.iwk" "$stem.flipped" 2>&1); then
