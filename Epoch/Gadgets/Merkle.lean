@@ -1,7 +1,6 @@
-import Epoch.Gadgets.Compression
+import Epoch.Gadgets.KeyedHash
 import Epoch.Gadgets.Swap
 import Epoch.Arithmetization.Encoding
-import Epoch.Spec.Transaction.Tree
 
 /-!
 # Merkle nodes and paths in circuits
@@ -16,31 +15,16 @@ namespace Gadgets.Blake3
 
 open Arithmetization
 
-/-- The flags of the one block of a keyed hash of at most 64 bytes. -/
-def nodeFlags : Nat :=
-  (_root_.Blake3.KEYED_HASH ||| _root_.Blake3.CHUNK_START |||
-    (_root_.Blake3.CHUNK_END ||| _root_.Blake3.ROOT)).toNat
-
-/-- The block of two digests: the words of `x`, then those of `y`. -/
-def halves {α : Type} (x y : Vector α 8) : Vector α 16 :=
-  Vector.ofFn fun j : Fin 16 => if h : j.val < 8 then x[j.val] else y[j.val - 8]
-
 /-- The inputs of a Merkle node: the key, the child, the sibling and the position bit. -/
 abbrev NodeInputs := Vector (Value 32) 8 × Vector (Value 32) 8 × Vector (Value 32) 8 × Value 1
 
 /-- One Merkle node: the keyed hash of the child and the sibling, with the child first if the
-bit is 0 and second if it is 1. The swap's rows are in this frame, and the hash is a call of
-the compression chip. -/
+bit is 0 and second if it is 1. The swap's rows are in this frame, and the hash, of one block,
+is a call of the compression chip. -/
 def node (inputs : NodeInputs) : CircuitM (Vector (Value 32) 8) := do
   let (key, child, sibling, bit) := inputs
   let (left, right) ← swap bit child sibling
-  call compression (key, halves left right, Value.constant 64 0, Value.constant 32 64,
-    Value.constant 32 nodeFlags)
-
-/-- The key of domain `name`, as constant words. -/
-def domainKeyValues (name : String) : Vector (Value 32) 8 :=
-  (_root_.Blake3.keyWords (_root_.Transaction.domainKey name)).map fun word =>
-    Value.constant 32 word.toNat
+  keyedHash key (left.toList ++ right.toList) 64
 
 /-- The keys of the tree's heights `0` to `n - 1`, as constants. -/
 def nodeKeys (n : Nat) : Vector (Vector (Value 32) 8) n :=

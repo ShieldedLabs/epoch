@@ -2,6 +2,7 @@ import Epoch.Check.Transaction
 import Epoch.Check.Witness
 import Epoch.Arithmetization.Exported
 import Epoch.Proofs.R1CS
+import Epoch.Spec.VK
 
 /-!
 # Export a compiled circuit
@@ -20,10 +21,11 @@ an honest witness (`DIR/NAME.wit`, `NAME` being the circuit's), two files:
 
 The fields are those of the flat `IWK1` kernel format of ShieldedLabs/epoch-joinsplit, encoded as
 there, so that its kernels can be run on a circuit this builder emits. `writeCircuit`
-writes any circuit.
+writes any circuit it does not refuse.
 
 `tools/reference-witness` runs their witness generator on what is written and compares its
-witness with ours, and `tools/reference-prove` proves and verifies it with their prover. How a chip system maps to their kernel:
+witness with ours, and `tools/reference-prove` proves and verifies it with their prover. How a chip system
+maps to their kernel:
 - Words. Their word 0 holds the constant one at bit 0 and their public words follow it. Our
   witness follows from word `offset`, a multiple of our largest invocation, so every region keeps
   its alignment.
@@ -372,7 +374,8 @@ def addEntry (T : Tables) (ends returned : Array Nat) (returns : Array Return) (
       siteOf := p.siteOf.insert frame p.sites.size,
       slots := if taken == 0 then p.slots else p.slots + 1, errors,
       steps := putU32 (putU8 p.steps 9) p.calls.size, count := p.count + 1 }
-  | _ => return p
+  | .row a b c _ => if own [a, b, c] then return p else return fail "a row reads another frame"
+  | .assertZero _ | .align .. => return p
 
 /-- The first `w` bits of `v`, in whole bytes. -/
 def bitBytes (w v : Nat) : ByteArray :=
@@ -509,6 +512,19 @@ def witnessBytes (publics : Array Nat) (words : Array UInt64) (offset wordLog : 
 /-- The base-2 logarithm of the number of copy checks, as their kernels take them: at least 7. -/
 def portLog (C : ChipSystem) : Nat := max 7 (ceilLog2 C.ioChecks.size)
 
+/-- The verifying key of the circuit whose system is `C` and whose chips are laid out as `layouts`,
+where `Circuit.exported` puts it, and its number of runs. -/
+def keyOf (C : ChipSystem) (layouts : Array ChipLayout) (forProver : Bool) : ByteArray × Nat :=
+  verifyingKey C layouts (C.publicWords + exportPad C forProver) (exportOffset C forProver)
+    (exportWordLog C forProver) (portLog C)
+
+/-- Whether `key` is one `VK.readSystem` refuses, so that `check-vk` would. The word of padding can
+make the root's frame longer than its region, and overlap the next. -/
+def keyErrors (key : ByteArray) : Array String :=
+  if (VK.readSystem key).isSome then #[]
+  else #["the key is not one `VK.readSystem` reads: the root's frame, with the word of padding, may \
+    overlap another region"]
+
 /-- What their prover cannot take of `C`, where the export is for it (`forProver`): a circuit
 with more copy checks than gates' rows, in powers of two. -/
 def packetErrors (C : ChipSystem) (forProver : Bool) : Array String :=
@@ -538,7 +554,9 @@ def writeCircuit (dir : System.FilePath) (name : String) (circuit : Circuit)
     IO.println s!"region {reg.chip.name}: invocations={reg.invocations} columns={l.usedColumns} \
       rows={l.rows.size} words={reg.chip.numWords} gates={reg.chip.numGates} ports={reg.chip.numIO}"
   let some words := Check.Witness.words circuit C publics privates
-    | IO.eprintln "the private inputs are not those the circuit takes"; return 1
+    | IO.eprintln "the private inputs are not those the circuit takes, or a call's argument \
+        reads the called chip's inputs"
+      return 1
   -- The witness ends where the last region does: the system's own domain is padded to a power
   -- of two, which the offset would otherwise double. The layout is that of the system the
   -- export theorem is about (`Circuit.exported`, `exportedSystem_lifts`).
@@ -558,9 +576,9 @@ def writeCircuit (dir : System.FilePath) (name : String) (circuit : Circuit)
   let offset := exportOffset C forProver
   let wordLog := exportWordLog C forProver
   IO.println s!"words used={words.size} spare in domain={2 ^ wordLog - offset - words.size}"
-  let (key, runs) := verifyingKey C layouts publicWords offset wordLog (portLog C)
+  let (key, runs) := keyOf C layouts forProver
   let (prover, errors) := proverFile circuit C publicWords
-  let errors := errors ++ packetErrors C forProver
+  let errors := errors ++ packetErrors C forProver ++ keyErrors key
   for e in errors do IO.eprintln s!"the reference cannot take this: {e}"
   let (left, priv) := stream circuit.log (privates, .empty)
   if !left.isEmpty then IO.eprintln s!"{left.length} private inputs are left over"
@@ -593,8 +611,14 @@ def runTransaction (dir : String) (N : Nat) : IO UInt32 := do
 /-- `export-circuit transaction-without-spend-authority DIR N`. -/
 def main (args : List String) : IO UInt32 :=
   match args with
-  | ["transaction-without-spend-authority", dir, n] => Check.Export.runTransaction dir n.toNat!
-  | _ => do
+  | ["transaction-without-spend-authority", dir, n] =>
+    match n.toNat? with
+    | some N => Check.Export.runTransaction dir N
+    | none => usage
+  | _ => usage
+where
+  /-- Says how the command is used. -/
+  usage : IO UInt32 := do
     IO.eprintln "usage: export-circuit transaction-without-spend-authority DIR N"
     return 2
 

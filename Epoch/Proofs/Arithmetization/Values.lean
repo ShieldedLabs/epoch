@@ -313,6 +313,13 @@ theorem eval_place (env : Env) {w : Nat} (v : Value w) (low width offset w' row 
     · simp [h, h', show ¬ row < offset + width by omega]
   · simp [h]
 
+/-- A value placed at the bottom of a wider one is the value, zero above. -/
+theorem wordOf_place_low (env : Env) {w w' : Nat} (v : Value w) :
+    wordOf env (v.place 0 w 0 w') = (wordOf env v).setWidth w' := by
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  simp only [wordOf, getLsbD_toWord, eval_place, BitVec.getLsbD_setWidth, hi, decide_true,
+    Bool.true_and, Nat.zero_le, true_and, Nat.zero_add, Nat.sub_zero]
+
 /-- A rotation holds bit `(i + n) % w` of its value at bit `i`. -/
 theorem eval_rotateRight (env : Env) {w : Nat} (v : Value w) {n i : Nat} (hn : n ≤ w)
     (hi : i < w) : (v.rotateRight n).term.eval env i = v.term.eval env ((i + n) % w) := by

@@ -11,11 +11,14 @@ Each specification is a [Typst](https://typst.app) document; build it with `typs
 - [Hash-based shielded transaction statement](specs/statements/transaction/main.typ): the
   statement proved by a post-quantum shielded transaction, with BLAKE3 as its only primitive.
 - [Hash-based spend authorization signature](specs/signature/main.typ): the stateless
-  signature scheme that the transaction statement verifies inside its proof.
+  signature scheme that the transaction statement verifies inside its proof. The circuit below
+  does not verify it yet.
 
 ## Lean
 
-A circuit builder in Lean, with machine-checked proofs of what the exported circuits accept:
+A circuit builder in Lean, and the transaction's circuit **without spend authority**, with
+machine-checked proofs of what the exported circuit accepts. It checks no signature, so a proof
+of it does not authorize a spend:
 
 - [docs/circuit-builder/design.md](docs/circuit-builder/design.md): what it is for, and what it
   does not yet do.

@@ -1,6 +1,5 @@
 import Epoch.Gadgets.Compression
 import Epoch.Proofs.Arithmetization.Honest
-import Epoch.Proofs.Spec.Blake3
 
 /-!
 # The compression gadget is BLAKE3's compression

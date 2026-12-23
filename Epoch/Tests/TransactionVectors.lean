@@ -5,9 +5,11 @@ import Epoch.Spec.TransactionWithoutSpendAuthority
 
 The transaction's relation without spend authority, and how its public input and witness are
 written, against an independent implementation of the statement's primitives in Rust, on two
-statements: one of 2 Actions and one of 4. Each input is the BLAKE3 hash of an ASCII label (for
-vector `twoActions`, `ak` is `BLAKE3("twoActions ak")` and the diversifier of Action `i` the
-first 11 bytes of `BLAKE3("twoActions d i")`), so any implementation can recompute them; the
+statements: one of 2 Actions and one of 4. The keys, the sighash and the notes' parts are BLAKE3
+hashes of ASCII labels: `NAME ak`, `NAME nk` and `NAME sighash` for the vector `NAME`, and for
+Action `i`, `NAME X i` with `X` one of `d` (the first 11 bytes), `rho`, `rcm old`, `apk new` and
+`rcm new`. The siblings of the first spend of `twoActions` are the empty nodes, and those of a
+dummy spend are arbitrary. So any implementation can recompute the rest from what is here: the
 anchor, nullifiers, new commitments and public input string were computed from them by the Rust
 implementation. It wrote the flags in 4 bytes; the 4 zero bytes that make them 8, as the
 specification now has them, were added to its strings by hand.
@@ -390,6 +392,10 @@ def fourActionsBytes : List Byte := hexBytes (String.join [
 -- A value balance one too large.
 #guard !decide (Relation 4
   { fourActionsPublic with valueBalance := fourActionsPublic.valueBalance + 1 } fourActionsWitness)
+-- Values that balance modulo `2 ^ 64` and not over the integers: `2 ^ 64 - 1` is not `-1`.
+#guard !decide (ValueBalanceHolds { twoActionsPublic with valueBalance := 0xffffffffffffffff }
+  { twoActionsWitness with
+    actions := twoActionsWitness.actions.map ({ · with valueNew := 0 }) })
 -- Another anchor.
 #guard !decide (Relation 4
   { fourActionsPublic with anchor := twoActionsPublic.anchor } fourActionsWitness)

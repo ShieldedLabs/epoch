@@ -24,8 +24,8 @@ namespace TransactionWithoutSpendAuthority
 
 /-- **WARNING: this does not say that a spend is authorized.** `Relation` is the transaction's
 relation without the signature by `ak` over `sighash`: the system accepts any `sighash`, and the
-theorem neither checks nor assumes a signature. Whoever verifies a proof of this system must
-check the signature by other means.
+theorem neither checks nor assumes a signature. A signature on `sighash` checked separately is
+not enough either: `ak` is private, so nothing says that signature's key is the `ak` here.
 
 The transaction's system, for fewer than `2 ^ 63` Actions, as it is exported, takes `10 + 8 N`
 public words. Every witness in `Relation` with a statement is held, at fixed places, by a vector

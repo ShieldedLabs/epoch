@@ -1,6 +1,6 @@
 import Epoch.Circuits.TransactionWithoutSpendAuthority
 import Epoch.Proofs.Gadgets.Balance
-import Epoch.Proofs.Gadgets.KeyedHash
+import Epoch.Proofs.Gadgets.Merkle
 
 /-!
 # An Action's chip checks an Action
@@ -32,11 +32,7 @@ theorem isNonZero_spec (value : Value 64) :
     Spec (isNonZero value) fun r env => r.term.eval env 0 = true ↔ wordOf env value ≠ 0 := by
   unfold isNonZero
   refine Spec.seq (wrappingAdd_spec _ _ (by decide)) fun sum => Spec.pure fun env h => ?_
-  have hv : wordOf env (value.place 0 64 0 65) = (wordOf env value).setWidth 65 := by
-    apply BitVec.eq_of_getLsbD_eq; intro i hi
-    simp only [wordOf, getLsbD_toWord, eval_place, BitVec.getLsbD_setWidth, hi, decide_true,
-      Bool.true_and, Nat.zero_le, true_and, Nat.zero_add, Nat.sub_zero]
-  rw [wordOf_constant, hv] at h
+  rw [wordOf_constant, wordOf_place_low] at h
   rw [← carry_iff, ← h]
   simp [wordOf, eval_slice]
 

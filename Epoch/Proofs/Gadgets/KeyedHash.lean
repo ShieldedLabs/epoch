@@ -1,5 +1,6 @@
 import Epoch.Gadgets.KeyedHash
-import Epoch.Proofs.Gadgets.Merkle
+import Epoch.Proofs.Gadgets.Compression
+import Epoch.Proofs.Spec.Blake3
 import Epoch.Spec.Transaction.Hashes
 
 /-!
@@ -120,6 +121,13 @@ theorem messageWords_append (env : Env) (l₁ l₂ : List (Value 32)) :
     messageWords env (l₁ ++ l₂) = messageWords env l₁ ++ messageWords env l₂ :=
   List.map_append
 
+/-- A domain key's words are its key words. -/
+theorem wordsOf_domainKeyValues (env : Env) (name : String) :
+    wordsOf env (domainKeyValues name) =
+      _root_.Blake3.keyWords (_root_.Transaction.domainKey name) := by
+  apply Vector.ext; intro i hi
+  simp [wordsOf, domainKeyValues, wordOf_constant]
+
 /-- A domain's key, in bytes. -/
 theorem bytesOf_domainKeyValues (env : Env) (name : String) :
     bytesOf env (domainKeyValues name) = _root_.Transaction.domainKey name := by
@@ -192,16 +200,25 @@ theorem wordsOfBytes_diversifier (env : Env) (d : Value 88) :
 
 /-! ## The statement's hashes -/
 
+/-- The hash of the message `bytes`, whose words are those the values hold, under a domain's
+key. -/
+theorem domainHash_spec (name : String) (message : List (Value 32)) (length : Nat)
+    (h : length ≤ 1024) (bytes : Env → List _root_.Blake3.Byte)
+    (hlength : ∀ env, (bytes env).length = length)
+    (hwords : ∀ env, _root_.Blake3.wordsOfBytes (bytes env) = messageWords env message) :
+    Spec (keyedHash (domainKeyValues name) message length) fun out env => bytesOf env out =
+      _root_.Transaction.domainHash name (bytes env) :=
+  (keyedHash_bytes _ message length h bytes hlength hwords).mono fun out env hr => by
+    rw [_root_.Transaction.domainHash, ← bytesOf_domainKeyValues env name]
+    exact hr
+
 /-- **`ivk`.** -/
 theorem incomingViewingKey_spec (ak nk : DigestValue) :
     Spec (incomingViewingKey ak nk) fun out env => bytesOf env out =
       _root_.Transaction.incomingViewingKey (bytesOf env ak) (bytesOf env nk) := by
-  refine (keyedHash_bytes _ _ 64 (by decide)
+  refine domainHash_spec _ _ 64 (by decide)
     (fun env => (bytesOf env ak).toList ++ (bytesOf env nk).toList) (fun env => by simp)
-    fun env => ?_).mono fun out env h => by
-      rw [show _root_.Blake3.digest (wordsOf env (domainKeyValues "ivk")) = _ from
-        bytesOf_domainKeyValues env "ivk"] at h
-      exact h
+    fun env => ?_
   rw [_root_.Blake3.toList_digest, _root_.Blake3.toList_digest, ← List.flatMap_append,
     _root_.Blake3.wordsOfBytes_flatMap, messageWords_append, messageWords_toList,
     messageWords_toList]
@@ -210,12 +227,9 @@ theorem incomingViewingKey_spec (ak nk : DigestValue) :
 theorem payingKey_spec (ivk : DigestValue) (d : Value 88) :
     Spec (payingKey ivk d) fun out env => bytesOf env out =
       _root_.Transaction.payingKey (bytesOf env ivk) (diversifierBytes (wordOf env d)) := by
-  refine (keyedHash_bytes _ _ 43 (by decide)
+  refine domainHash_spec _ _ 43 (by decide)
     (fun env => (bytesOf env ivk).toList ++ (diversifierBytes (wordOf env d)).toList)
-    (fun env => by simp) fun env => ?_).mono fun out env h => by
-      rw [show _root_.Blake3.digest (wordsOf env (domainKeyValues "apk")) = _ from
-        bytesOf_domainKeyValues env "apk"] at h
-      exact h
+    (fun env => by simp) fun env => ?_
   rw [_root_.Blake3.toList_digest, wordsOfBytes_flatMap_append, wordsOfBytes_diversifier,
     messageWords_append, messageWords_toList]
 
@@ -224,14 +238,11 @@ theorem noteCommitment_spec (apk : DigestValue) (value : Value 64) (rho rcm : Di
     Spec (noteCommitment apk value rho rcm) fun out env => bytesOf env out =
       _root_.Transaction.noteCommitment (bytesOf env apk) (wordOf env value) (bytesOf env rho)
         (bytesOf env rcm) := by
-  refine (keyedHash_bytes _ _ 104 (by decide)
+  refine domainHash_spec _ _ 104 (by decide)
     (fun env => (bytesOf env apk).toList ++
       _root_.Transaction.littleEndian 8 (wordOf env value).toNat ++ (bytesOf env rho).toList ++
       (bytesOf env rcm).toList)
-    (fun env => by simp [_root_.Transaction.littleEndian]) fun env => ?_).mono fun out env h => by
-      rw [show _root_.Blake3.digest (wordsOf env (domainKeyValues "cm")) = _ from
-        bytesOf_domainKeyValues env "cm"] at h
-      exact h
+    (fun env => by simp [_root_.Transaction.littleEndian]) fun env => ?_
   rw [littleEndian_eight, _root_.Blake3.toList_digest, _root_.Blake3.toList_digest,
     _root_.Blake3.toList_digest, ← List.flatMap_append, ← List.flatMap_append,
     ← List.flatMap_append, _root_.Blake3.wordsOfBytes_flatMap]

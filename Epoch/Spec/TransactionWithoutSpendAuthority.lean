@@ -7,8 +7,9 @@ import Epoch.Spec.Transaction.Hashes
 **The relation here does not check that anyone authorized the spends.** It leaves out the
 specification's section on spend authority: the signature by `ak` on the sighash. So the witness
 has no signature, `sighash` is a public input that nothing constrains, and whoever knows the
-viewing key `(ak, nk)` and the notes can meet the relation. It must not be used alone to authorize
-a spend.
+viewing key `(ak, nk)` and the notes can meet the relation. It must not be used to authorize a
+spend, alone or beside a signature checked separately: `ak` is private, so nothing links that
+signature's key to the `ak` here.
 
 It is the rest of the statement of `specs/statements/transaction`, on bytes, for `N` Actions: its
 public input, its private witness, how each is written, and the relations of every other section.

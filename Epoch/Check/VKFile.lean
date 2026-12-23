@@ -5,8 +5,9 @@ import Epoch.Check.Export
 # Check: the exported verifying keys
 
 `lake exe check-vk [fields] CIRCUIT FILE`, where `CIRCUIT` is
-`transaction-without-spend-authority N`, reads the bytes of `FILE` back and runs `VK.check` on them, whose theorem
-(`VK.check_decodes`) then says the file is a system satisfied exactly as the circuit's is. With `EPOCH_EXPORT_FOR_PROVER` set, the file is an export made with it.
+`transaction-without-spend-authority N`, reads the bytes of `FILE` back and runs `VK.check` on
+them. `VK.check_alike` then says the file is a system satisfied exactly as the circuit's is. With
+`EPOCH_EXPORT_FOR_PROVER` set, the file is an export made with it.
 
 With `fields`, it also changes the file one field at a time, each number up by one and down by
 one, and requires the check to refuse the file. Of a long list it changes the first, middle and
@@ -18,9 +19,9 @@ rows are all empty.
 It takes only the exporter's bytes for the circuit, and compares them before `VK.check` reads
 anything: a system has other encodings that the check accepts, and whose meaning the theorem
 covers as well, but one encoding is what a digest of the key names, and a file of another size
-is refused without being read. The transaction is taken only for 2, 4, 8 and
-16 Actions, which the specification allows. The layout checked is the prover's, `forProver`, where `EPOCH_EXPORT_FOR_PROVER` is set, as
-for `export-circuit`.
+is refused without being read. The transaction is taken only for 2, 4, 8 and 16
+Actions, which the specification allows. The layout checked is the prover's, `forProver`, where
+`EPOCH_EXPORT_FOR_PROVER` is set, as for `export-circuit`.
 
 `lake exe check-vk list FILE OUT` writes to `OUT` the constraints read from `FILE`, which
 `tools/reference-witness` compares with those the reference verifier's loader holds.
@@ -80,6 +81,14 @@ def noteChip (chip : Nat) : Walk Bool := do
     pins := pins + (← noteList (of s!"side {side}, pin"))
   return pins == 0
 
+/-- Whether the copy check at the reader's place has a run. -/
+def hasRuns : Walk Bool := do
+  let at' ← (get : Reader Nat)
+  skip 8; skip (4 * (← u32))
+  let runs ← (u32 : Reader Nat)
+  set at'
+  return runs != 0
+
 /-- Reads copy check `i`, noting its fields. -/
 def noteCheck (i : Nat) : Walk Unit := do
   let of (field : String) := s!"copy check {i}: {field}"
@@ -108,8 +117,12 @@ def noteFile : Walk Unit := do
       let stride := s!"chip {chip}: log2 of the stride"
       modify (·.map fun f => if f.name == stride then { f with free := true } else f)
   let checks ← note "copy checks"
+  -- The first that has a run is noted too: those sampled may be checks of nothing.
+  let mut run := false
   for i in [0:checks] do
-    if sampled i checks then noteCheck i
+    let first ← if run then pure false else hasRuns
+    run := run || first
+    if first || sampled i checks then noteCheck i
     else skip 8; skip (4 * (← u32)); skip (8 * (← u32))
 
 /-- `bytes` with the field changed by `change`, if its number stays in range. -/
@@ -166,10 +179,7 @@ def bitsRead {wordLog : Nat} (check : VK.Check wordLog) : Array Nat := Id.run do
   for run in check.runs do
     for i in [0:run.length] do
       all := all.push ((run.lane + i) * 2 ^ 38 + run.word.val * 64 + run.source + i)
-  let mut out := #[]
-  for n in all.qsort (· < ·) do
-    out := if out.back? == some n then out.pop else out.push n
-  return out
+  return Check.Export.cancelPairs all
 
 /-- The constraints of a file, as bytes: its sizes, then each region with its chip's rows, then
 each copy check's constant and the bits it reads. Numbers are of 4 bytes, and a check's of 8. -/
@@ -196,12 +206,7 @@ def list (file out : String) : IO UInt32 := do
 
 /-- The bytes the exporter writes as the verifying key of `circuit`, as `writeCircuit` does. -/
 def canonical (circuit : Circuit) (forProver : Bool) : Option ByteArray := do
-  let C ← circuit.compile
-  let portLog := max 7 (ceilLog2 C.ioChecks.size)
-  let (key, _) := Check.Export.verifyingKey C circuit.tables.layouts
-    (C.publicWords + exportPad C forProver) (exportOffset C forProver) (exportWordLog C forProver)
-    portLog
-  return key
+  return (Check.Export.keyOf (← circuit.compile) circuit.tables.layouts forProver).1
 
 /-- Runs the check. -/
 def main (args : List String) : IO UInt32 := do

@@ -7,7 +7,8 @@ import Std.Data.HashMap
 The honest witness of a log, computed in the order the log was written: each committed vector
 from its source, each stored value from what it stores, each call's inputs from its arguments.
 This is a compiled program for the export tool; it is not what completeness is proved of
-(`Entry.fillAll`), which the check programs run and compare it with (`agreedWords`).
+(`Entry.fillAll`), which the tests and the check programs' small cases run and compare it with
+(`agreedWords`).
 -/
 
 namespace Check.Witness

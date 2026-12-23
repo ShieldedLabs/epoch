@@ -7,9 +7,8 @@ import Epoch.Arithmetization.Log
 prover's builder writes it (`epoch-joinsplit`, `lean/Circuit/Builder.lean`, `swap`): the left
 result is committed, pinned by rows `bit ∧ (x ⊕ y) = left ⊕ x`, and the right result is
 `x ⊕ y ⊕ left`. Values that the rows cannot read, such as a called chip's results, are first
-stored (`own`). Inside a chip whose inputs they are, as in a network's chip, nothing is
-stored. A stored operand of 64 bits or more starts a word, as the reference's builder places a
-called chip's results.
+stored (`own`). Inside a chip whose inputs they are, nothing is stored. A stored operand of 64
+bits or more starts a word, as the reference's builder places a called chip's results.
 -/
 
 namespace Gadgets

@@ -26,6 +26,8 @@ says but the signature by `ak` over `sighash`, which is neither checked nor assu
    proved checker confirms a key's bytes are the circuit the theorems are about. A packer, to
    be deleted, joins the two into the one file the reference loads today; that the loaded file
    has the key's constraints is tested, not proved (`Epoch/TRUST.md`, step 4).
+7. **One change to the specification:** the public input's flags take 8 bytes and not 4, so that
+   it is whole 64-bit words (`specs/statements/transaction`).
 
 ## What it does not seek to do
 

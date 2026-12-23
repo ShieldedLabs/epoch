@@ -115,10 +115,15 @@ jobs:
       # at 2 Actions only, for its time.
       - name: Prove and verify the exported transaction without spend authority
         run: |
-          export EPOCH_EXPORT_FOR_PROVER=1
           (cd tools/reference-witness && cargo build --release --locked)
           (cd tools/reference-prove && ./setup.sh && cargo build --release --locked)
           name=transaction-without-spend-authority
+          # The layout written without the variable, for their kernels and not their prover.
+          lake exe export-circuit "$name" "$RUNNER_TEMP/kernel" 2
+          lake exe pack-iwk1 "$RUNNER_TEMP/kernel/$name"
+          lake exe check-vk "$name" 2 "$RUNNER_TEMP/kernel/$name.vk"
+          tools/reference-witness/target/release/reference-witness "$RUNNER_TEMP/kernel/$name"
+          export EPOCH_EXPORT_FOR_PROVER=1
           for n in 2 4 8 16; do
             lake exe export-circuit "$name" "$RUNNER_TEMP/tx$n" "$n"
             # Their loader reads one file. To be deleted with `Epoch/Check/Pack.lean`.

@@ -11,9 +11,10 @@ for that many Actions, 2, 4, 8 or 16, generates witnesses with the exporter's ge
 public input of a statement (`encodePublic`), and checks, as `System.check` decides, which
 satisfy the compiled system. The statements are the test vectors of an independent
 implementation, for 8 and 16 Actions the one of 2 repeated, and each of the other cases changes
-one thing of them; 8 and 16 Actions run fewer of the cases. For 2 and 4 Actions it also checks, on the vector, that the generator
-completeness is proved of (`Entry.fillAll`), on the private inputs the theorem names
-(`privateInputs`), computes the same witness: its time grows as the square of the Actions.
+one thing of them; 8 and 16 Actions run fewer of the cases. For 2 and 4
+Actions it also checks, on the vector, that the generator completeness is proved of
+(`Entry.fillAll`), on the private inputs the theorem names (`privateInputs`), computes the same
+witness: its time grows as the square of the Actions.
 
 One case is there to be seen: the system is satisfied on **any sighash**, since nothing checks a
 signature of it.
@@ -26,6 +27,9 @@ namespace Check.Transaction
 
 open Arithmetization TransactionWithoutSpendAuthority
 open R1CS (ChipSystem PublicInput)
+
+/-- The case in which only the sighash changes, and which must be accepted. -/
+def anySighash : String := "ANY SIGHASH: SPEND AUTHORITY IS NOT CHECKED"
 
 /-- The numbers of Actions the specification allows. -/
 def allowed : List Nat := [2, 4, 8, 16]
@@ -88,8 +92,8 @@ def changeLast {N : Nat} (w : Witness N) (f : ActionWitness → ActionWitness) :
 def flip (d : Transaction.Digest) : Transaction.Digest := d.set 5 (d[5] ^^^ 8)
 
 /-- What is checked: a label, a statement, a witness, the bits set above the flags, and whether
-the system should be satisfied. In both vectors the last Action's spent value is zero in the one
-of 2 Actions, and not in the one of 4. -/
+the system should be satisfied. The last Action's spent value is zero in the vector of 2 Actions,
+and not in the one of 4. -/
 def cases {N : Nat} (x : Statement N) (w : Witness N) :
     List (String × Statement N × Witness N × Nat × Bool) :=
   let onLast (f : Transaction.Digest → Transaction.Digest) (v : Vector Transaction.Digest N) :=
@@ -98,7 +102,7 @@ def cases {N : Nat} (x : Statement N) (w : Witness N) :
   let spends := (w.actions.toList.getLast?.map (·.valueOld != 0)).getD false
   let outputs := w.actions.toList.any (·.valueNew != 0)
   [("the vector", x, w, 0, true),
-    ("ANY SIGHASH: SPEND AUTHORITY IS NOT CHECKED", { x with sighash := flip x.sighash }, w, 0,
+    (anySighash, { x with sighash := flip x.sighash }, w, 0,
       true),
     ("another anchor", { x with anchor := flip x.anchor }, w, 0, false),
     ("a wrong balance", { x with valueBalance := x.valueBalance + 1 }, w, 0, false),
@@ -114,6 +118,16 @@ def cases {N : Nat} (x : Statement N) (w : Witness N) :
     ("another diversifier", x,
       changeLast w fun a =>
         { a with diversifier := a.diversifier.set 10 (a.diversifier[10] ^^^ 1) }, 0, false),
+    ("another spent value", x,
+      changeLast w fun a => { a with valueOld := a.valueOld ^^^ 1 }, 0, false),
+    ("another `rho`", x, changeLast w fun a => { a with rhoOld := flip a.rhoOld }, 0, false),
+    ("another `rcm` of the spent note", x,
+      changeLast w fun a => { a with rcmOld := flip a.rcmOld }, 0, false),
+    ("another recipient", x, changeLast w fun a => { a with apkNew := flip a.apkNew }, 0, false),
+    ("another new value", x,
+      changeLast w fun a => { a with valueNew := a.valueNew ^^^ 1 }, 0, false),
+    ("another `rcm` of the new note", x,
+      changeLast w fun a => { a with rcmNew := flip a.rcmNew }, 0, false),
     (s!"another position, of a value that is {if spends then "not " else ""}zero", x,
       changeLast w fun a => { a with position := a.position ^^^ 2 }, 0, !spends),
     (s!"another sibling, of a value that is {if spends then "not " else ""}zero", x,
@@ -137,8 +151,9 @@ def main (args : List String) : IO UInt32 := do
     return 1
   let mut ok := true
   -- Each case decides every row of the system, bit by bit, so the large circuits run fewer: those
-  -- that reach the last Action, or the balance of them all.
-  let few := ["the vector", "a wrong balance", "another nullifier", "another new commitment"]
+  -- that reach the last Action, or the balance of them all, and the one that must be seen.
+  let few := ["the vector", anySighash, "a wrong balance", "another nullifier",
+    "another new commitment"]
   let chosen := (cases x w).filter fun c => N ≤ 4 || few.contains c.1
   let runs := chosen.zipIdx.map fun ((label, x', w', above, expected), i) =>
     (label, expected, above == 0 && decide (Relation N x' w'),

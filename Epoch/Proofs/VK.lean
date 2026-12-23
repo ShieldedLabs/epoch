@@ -5,11 +5,11 @@ import Epoch.Proofs.Arithmetization.Exported
 /-!
 # A verifying key that passes its check is its circuit's
 
-`VK.check_decodes`: bytes `VK.check` accepts are a system that is satisfied by the vectors
-that satisfy the system the circuit is exported as, and no others, so it decodes if that one
-does. The steps: forms with the same references, up to order and equal pairs, have the same
+`check_alike`: bytes `VK.check` accepts are a system that is satisfied by the vectors that
+satisfy the system the circuit is exported as, and no others; so it decodes if that one does
+(`check_decodes`). The steps: forms with the same references, up to order and equal pairs, have the same
 value (`sameForm_eval`), so two systems that `same` accepts hold of the same vectors
-(`same_decodes`); and checks of nothing change nothing (`padCopies_decodes`).
+(`same_alike`); and checks of nothing change nothing (`padCopies_alike`).
 -/
 
 namespace VK
@@ -91,12 +91,14 @@ theorem sameSide_eval {p w g : Nat} {x y : OperandVector p (2 ^ w) g} (h : sameS
   simp only [r.isLt, dite_true] at this
   exact sameOperand_eval this pub W
 
-/-- Systems that `same` accepts are satisfied alike, so one decodes if the other does. -/
-theorem same_decodes {Stmt SemWit : Type} {publicWords : Nat} {S T : System}
-    {encodePublic : Stmt → PublicInput publicWords} {bits : Nat} {toBits : SemWit → Nat → Bool}
-    {Spec : Stmt → SemWit → Prop} (h : same S T = true)
-    (decodes : T.Decodes encodePublic bits toBits Spec) :
-    S.Decodes encodePublic bits toBits Spec := by
+/-- `S` and `T` are over the same public words and witness, and the same ones satisfy both. -/
+def Alike (S T : System) : Prop :=
+  ∃ (pubs : S.publicWords = T.publicWords) (words : S.wordLog = T.wordLog),
+    ∀ (pub : PublicInput S.publicWords) (W : Witness S.wordLog),
+      S.Satisfies pub W ↔ T.Satisfies (pubs ▸ pub) (words ▸ W)
+
+/-- Systems that `same` accepts are satisfied alike. -/
+theorem same_alike {S T : System} (h : same S T = true) : Alike S T := by
   obtain ⟨shape, a, b, c, copy⟩ := S
   obtain ⟨shape', a', b', c', copy'⟩ := T
   unfold same at h
@@ -105,39 +107,61 @@ theorem same_decodes {Stmt SemWit : Type} {publicWords : Nat} {S T : System}
     cases shapes
     simp only [Bool.and_eq_true] at h
     obtain ⟨⟨⟨ha, hb⟩, hc⟩, hcopy⟩ := h
-    have alike : ∀ (pub : PublicInput shape.publicWords) (W : Witness shape.wordLog),
-        System.Satisfies ⟨shape, a, b, c, copy⟩ pub W ↔
-          System.Satisfies ⟨shape, a', b', c', copy'⟩ pub W := fun pub W => by
-      unfold System.Satisfies System.GatesHold System.CopiesHold
-      simp only [sameSide_eval ha, sameSide_eval hb, sameSide_eval hc, sameSide_eval hcopy]
-    obtain ⟨pad, words, apart, distinct, reads, bound, complete, sound⟩ := decodes
-    refine ⟨pad, words, apart, distinct, reads, bound, fun stmt w spec v hv => ?_,
-      fun v W unit sat => sound v W unit ((alike _ W).mp sat)⟩
-    obtain ⟨W, sat, held⟩ := complete stmt w spec v hv
-    exact ⟨W, (alike _ W).mpr sat, held⟩
+    refine ⟨rfl, rfl, fun pub W => ?_⟩
+    unfold System.Satisfies System.GatesHold System.CopiesHold
+    simp only [sameSide_eval ha, sameSide_eval hb, sameSide_eval hc, sameSide_eval hcopy]
   · cases h
 
 /-- Checks of nothing change nothing. -/
-theorem padCopies_decodes {Stmt SemWit : Type} {publicWords : Nat} {S : System}
-    {encodePublic : Stmt → PublicInput publicWords} {bits : Nat} {toBits : SemWit → Nat → Bool}
-    {Spec : Stmt → SemWit → Prop} {copyLog : Nat} (more : S.copyLog ≤ copyLog)
-    (decodes : S.Decodes encodePublic bits toBits Spec) :
-    (padCopies S copyLog).Decodes encodePublic bits toBits Spec := by
+theorem padCopies_alike {S : System} {copyLog : Nat} (more : S.copyLog ≤ copyLog) :
+    Alike (padCopies S copyLog) S := by
   have most : S.numCopies ≤ 2 ^ copyLog := Nat.pow_le_pow_right (by omega) more
-  have alike : ∀ (pub : PublicInput S.publicWords) (W : Witness S.wordLog),
-      (padCopies S copyLog).Satisfies pub W ↔ S.Satisfies pub W := fun pub W =>
-    and_congr Iff.rfl ⟨fun holds p => by
+  exact ⟨rfl, rfl, fun pub W => and_congr Iff.rfl ⟨fun holds p => by
       have := holds ⟨p.val, Nat.lt_of_lt_of_le p.isLt most⟩
       simpa [padCopies] using this, fun holds p => by
       by_cases own : p.val < S.numCopies
       · simpa [padCopies, own] using holds ⟨p.val, own⟩
       · simp only [padCopies, own, dite_false]
-        exact evalOperand_zero _ _⟩
+        exact evalOperand_zero _ _⟩⟩
+
+/-- A system alike one that is alike a third is alike the third. -/
+theorem Alike.trans {S T U : System} : Alike S T → Alike T U → Alike S U := by
+  obtain ⟨⟨_, _, _, _⟩, _, _, _, _⟩ := S
+  obtain ⟨⟨_, _, _, _⟩, _, _, _, _⟩ := T
+  obtain ⟨⟨_, _, _, _⟩, _, _, _, _⟩ := U
+  rintro ⟨h₁, h₂, h⟩ ⟨h₃, h₄, h'⟩
+  dsimp only at h₁ h₂ h₃ h₄
+  subst h₁ h₂ h₃ h₄
+  exact ⟨rfl, rfl, fun pub W => (h pub W).trans (h' pub W)⟩
+
+/-- Systems satisfied alike decode alike. -/
+theorem Alike.decodes {Stmt SemWit : Type} {publicWords : Nat} {S T : System}
+    {encodePublic : Stmt → PublicInput publicWords} {bits : Nat} {toBits : SemWit → Nat → Bool}
+    {Spec : Stmt → SemWit → Prop} (h : Alike S T)
+    (decodes : T.Decodes encodePublic bits toBits Spec) :
+    S.Decodes encodePublic bits toBits Spec := by
+  obtain ⟨⟨_, _, _, _⟩, _, _, _, _⟩ := S
+  obtain ⟨⟨_, _, _, _⟩, _, _, _, _⟩ := T
+  obtain ⟨h₁, h₂, alike⟩ := h
+  dsimp only at h₁ h₂
+  subst h₁ h₂
   obtain ⟨pad, words, apart, distinct, reads, bound, complete, sound⟩ := decodes
   refine ⟨pad, words, apart, distinct, reads, bound, fun stmt w spec v hv => ?_,
     fun v W unit sat => sound v W unit ((alike _ W).mp sat)⟩
   obtain ⟨W, sat, held⟩ := complete stmt w spec v hv
   exact ⟨W, (alike _ W).mpr sat, held⟩
+
+/-- **Bytes that pass the check are a system that the public words and witnesses satisfying the
+exported one satisfy, and no others.** -/
+theorem check_alike (circuit : Circuit) (forProver : Bool) (bytes : ByteArray)
+    (h : check circuit forProver bytes = true) :
+    ∃ S, readSystem bytes = some S ∧ Alike S (circuit.exported forProver) := by
+  unfold check at h
+  split at h
+  · rename_i S read
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨S, read, (same_alike h.right).trans (padCopies_alike h.left)⟩
+  · cases h
 
 /-- **Bytes that pass the check as the key of a circuit whose witnesses hold a witness of
 `Spec` are such a circuit:** whatever satisfies the system `readSystem` reads of them holds, at
@@ -147,12 +171,8 @@ theorem check_decodes {Stmt SemWit : Type} {publicWords : Nat} (circuit : Circui
     (bits : Nat) (toBits : SemWit → Nat → Bool) (Spec : Stmt → SemWit → Prop)
     (h : check circuit forProver bytes = true)
     (decodes : (circuit.exported forProver).Decodes encodePublic bits toBits Spec) :
-    ∃ S, readSystem bytes = some S ∧ S.Decodes encodePublic bits toBits Spec := by
-  unfold check at h
-  split at h
-  · rename_i S read
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    exact ⟨S, read, same_decodes h.right (padCopies_decodes h.left decodes)⟩
-  · cases h
+    ∃ S, readSystem bytes = some S ∧ S.Decodes encodePublic bits toBits Spec :=
+  have ⟨S, read, alike⟩ := check_alike circuit forProver bytes h
+  ⟨S, read, alike.decodes decodes⟩
 
 end VK

@@ -115,6 +115,15 @@ def eachBit (what : String) : Array String :=
   let y ← own y
   let _ ← commit 32 (.mux (y.slice 0 1).term x.term x.term)) == #[]
 
+-- A row that reads a call's frame, where it would read zero and constrain nothing.
+#guard errorsOf (tiny fun x => do
+  let y ← call andSelf x
+  pushRow y y y) == #["circuit: a row reads another frame"]
+
+-- A call's private input, in the called chip's columns (`callWhere`).
+#guard errorsOf (tiny fun _ => do
+  let _ ← callWhere andSelf id) == #[]
+
 -- Two calls of one chip that return different values, and two that return the same.
 #guard errorsOf (tiny fun x => do
   let y ← call pair x
@@ -140,5 +149,18 @@ def wide : Circuit := Circuit.of 200 fun pub => call sink pub
   some #["2^9 copy checks and 2^1 packets: their prover takes no more checks than packets"]
 #guard (wide.compile.map fun C => packetErrors C false) == some #[]
 #guard errorsOf wide == #[]
+
+/-- A circuit of `n` public words and nothing else of its own, passed to a chip of the same size. -/
+def bare (n : Nat) : Circuit := Circuit.of n fun pub =>
+  call (Template.of "drain" fun _ => pure () : Template (Vector (Value 64) n) Unit) pub
+
+/-- What is wrong with the key of `circuit`, written for the prover or for its kernels. -/
+def keyErrorsOf (circuit : Circuit) (forProver : Bool) : Option (Array String) :=
+  circuit.compile.map fun C => keyErrors (keyOf C circuit.tables.layouts forProver).1
+
+-- The root's frame is full, so that a word of padding takes it over the next region.
+#guard (keyErrorsOf (bare 4) true).map (·.size) == some 1
+#guard keyErrorsOf (bare 4) false == some #[]
+#guard keyErrorsOf (bare 3) true == some #[]
 
 end Check.Export.Tests

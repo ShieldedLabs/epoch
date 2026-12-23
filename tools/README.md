@@ -4,6 +4,9 @@ These tools run `ShieldedLabs/epoch-joinsplit`, at a pinned revision, on what th
 exports. CI runs the first three; the fourth is for repeating a measurement by hand. They can
 be deleted without touching the Lean code.
 
+**The one circuit exported checks no signature.** That the reference proves and verifies it does
+not show that a spend is authorized (`Epoch/TRUST.md`).
+
 - `reference-witness [--padded] DIR/NAME [REPS]`: the reference's witness generator computes the
   Lean witness from the exported witness program, and its satisfaction check rejects mutations
   of it. The times it prints are medians of `REPS` runs, and nothing is asserted of them.

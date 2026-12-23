@@ -244,9 +244,9 @@ abbrev ChipSystem.Satisfies (C : ChipSystem) (pub : PublicInput C.publicWords) (
 /-! ## 2. Specification Reduction Boundary
 
 A proof system for `S : System` extracts an `Option (Witness S.wordLog)` and proves it
-satisfies `S` on the public input. Circuit proofs independently establish `Reduction.Sound`
--- that every satisfying R1CS witness decodes to a semantic witness meeting the application
-`Spec`.
+satisfies `S` on the public input. `Reduction.Sound` says that every satisfying R1CS witness
+decodes to a semantic witness meeting the application `Spec`. The circuits compiled here are
+proved of `System.Decodes` instead, and use none of this section.
 -/
 
 /-- Bridge between an application specification over `(Stmt, SemWit)` and an R1CS `System`. -/

@@ -1,5 +1,5 @@
 import Epoch.Gadgets.Merkle
-import Epoch.Proofs.Gadgets.Compression
+import Epoch.Proofs.Gadgets.KeyedHash
 import Epoch.Proofs.Gadgets.Swap
 
 /-!
@@ -7,53 +7,18 @@ import Epoch.Proofs.Gadgets.Swap
 
 `node_spec`: a node's words are the keyed hash of its children's, in the order its bit says.
 `notePath_spec`: a path's root's bytes are the transaction statement's Merkle root above the
-leaf's bytes, with the siblings and bits the path's calls hold.
+leaf's bytes, with the siblings and bits the path returns.
 -/
 
 namespace Gadgets.Blake3
 
 open Arithmetization
 
-/-! ## Blocks of two digests -/
-
-theorem getD_halves (x y : Vector (BitVec 32) 8) {j : Nat} (hj : j < 16) :
-    (x.toList ++ y.toList).getD j 0 = if h : j < 8 then x[j] else y[j - 8]'(by omega) := by
-  rw [List.getD_eq_getElem?_getD]
-  split
-  · rename_i h; rw [List.getElem?_append_left (by simpa using h)]; simp [h]
-  · rename_i h
-    rw [List.getElem?_append_right (by simp; omega)]
-    simp [show j - 8 < 8 from by omega]
-
-/-- The block of two digests is the block of their words. -/
-theorem halves_eq_block (x y : Vector (BitVec 32) 8) :
-    halves x y = _root_.Blake3.block (x.toList ++ y.toList) := by
-  simp only [halves]
-  apply Vector.ext; intro j hj
-  simp only [_root_.Blake3.block, Vector.getElem_ofFn, getD_halves x y hj]
-
 /-! ## Merkle nodes -/
 
 /-- The node above `left` and `right` under `key`: the keyed hash of the 64 bytes. -/
 def keyedNode (key left right : Vector (BitVec 32) 8) : Vector (BitVec 32) 8 :=
   _root_.Blake3.hashWords key _root_.Blake3.KEYED_HASH (left.toList ++ right.toList) 64
-
-/-- A node is one compression. -/
-theorem keyedNode_eq (key left right : Vector (BitVec 32) 8) :
-    keyedNode key left right =
-      _root_.Blake3.chainingValue key (_root_.Blake3.block (left.toList ++ right.toList)) 0 64#32
-        (BitVec.ofNat 32 nodeFlags) := by
-  rw [keyedNode, _root_.Blake3.hashWords_eq_foldl _ _ _ _ (by decide)]
-  simp [_root_.Blake3.blockCount, _root_.Blake3.chunkStep, nodeFlags]
-
-theorem wordsOf_halves (env : Env) (x y : Vector (Value 32) 8) :
-    wordsOf env (halves x y) = halves (wordsOf env x) (wordsOf env y) := by
-  refine Vector.ext fun j hj => ?_
-  rw [getElem_wordsOf]
-  simp only [halves, Vector.getElem_ofFn]
-  by_cases h : j < 8
-  · simp only [h, ↓reduceDIte]; rfl
-  · simp only [h, ↓reduceDIte]; rfl
 
 /-- What a Merkle node means: the node above the child and the sibling under the key, in the
 order the bit says. -/
@@ -67,17 +32,7 @@ theorem node_spec (inputs : NodeInputs) :
   obtain ⟨key, child, sibling, bit⟩ := inputs
   unfold node
   refine Spec.seq (swap_spec bit child sibling) fun swapped =>
-    (compression_spec _).mono fun r env h hswap => ?_
-  have hbit : (wordOf env bit).getLsbD 0 = bit.term.eval env 0 := by simp
-  show wordsOf env r = if (wordOf env bit).getLsbD 0 then
-      keyedNode (wordsOf env key) (wordsOf env sibling) (wordsOf env child)
-    else keyedNode (wordsOf env key) (wordsOf env child) (wordsOf env sibling)
-  rw [show wordsOf env r = _ from h, hbit]
-  simp only [compressWords, Wires.read]
-  show _root_.Blake3.chainingValue (wordsOf env key) (wordsOf env (halves swapped.1 swapped.2))
-      (wordOf env (Value.constant 64 0)) (wordOf env (Value.constant 32 64))
-      (wordOf env (Value.constant 32 nodeFlags)) = _
-  rw [wordsOf_halves, halves_eq_block, wordOf_constant, wordOf_constant, wordOf_constant]
+    (keyedHash_spec key _ 64 (by decide)).mono fun r env h hswap => ?_
   have hleft : wordsOf env swapped.1 =
       if bit.term.eval env 0 then wordsOf env sibling else wordsOf env child := by
     apply Vector.ext; intro i hi
@@ -88,8 +43,12 @@ theorem node_spec (inputs : NodeInputs) :
     apply Vector.ext; intro i hi
     have := (hswap ⟨i, hi⟩).2
     cases hb : bit.term.eval env 0 <;> simpa [hb] using this
-  rw [hleft, hright]
-  cases bit.term.eval env 0 <;> simp [keyedNode_eq]
+  have hbit : (wordOf env bit).getLsbD 0 = bit.term.eval env 0 := by simp
+  show wordsOf env r = if (wordOf env bit).getLsbD 0 then
+      keyedNode (wordsOf env key) (wordsOf env sibling) (wordsOf env child)
+    else keyedNode (wordsOf env key) (wordsOf env child) (wordsOf env sibling)
+  rw [h, messageWords_append, messageWords_toList, messageWords_toList, hleft, hright, hbit]
+  cases bit.term.eval env 0 <;> rfl
 
 /-- One layer of a Merkle root over words: the node above `node` and the sibling, in the order
 the bit says. -/
@@ -128,13 +87,6 @@ theorem foldl_layers (pos : Nat) :
     · intro i hi
       have := h (i + 1) (by simpa using hi)
       simpa [Nat.add_assoc, Nat.add_comm 1 i] using this
-
-/-- A domain key's words are its key words. -/
-theorem wordsOf_domainKeyValues (env : Env) (name : String) :
-    wordsOf env (domainKeyValues name) =
-      _root_.Blake3.keyWords (_root_.Transaction.domainKey name) := by
-  apply Vector.ext; intro i hi
-  simp [wordsOf, domainKeyValues, wordOf_constant]
 
 /-- **One layer of a Merkle path.** The node's words are the layer above the child's, with the
 sibling and bit the layer holds. -/
@@ -197,13 +149,8 @@ theorem node_honest (inputs : NodeInputs) {c : Counters} {pre : Env → Prop}
   obtain ⟨hk, hc, hs, hb⟩ := hin
   unfold node
   refine Honest.seq (swap_honest bit child sibling hb hc hs) fun swapped c₁ h₁ hswapped =>
-    compression_honest _ ?_
-  simp only [below_prod, below_value]
-  refine ⟨by scope, below_ofFn fun j => ?_, below_constant _ _ _, below_constant _ _ _,
-    below_constant _ _ _⟩
-  split
-  · exact below_getElem hswapped.1 _ _
-  · exact below_getElem hswapped.2 _ _
+    keyedHash_honest _ _ _ (by scope) (below_list_append (below_toList hswapped.1)
+      (below_toList hswapped.2))
 
 theorem below_nodeKeys (c : Counters) (n : Nat) (l : Nat) (h : l < n) :
     Wires.Below c (nodeKeys n)[l] :=

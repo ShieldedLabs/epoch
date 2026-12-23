@@ -17,10 +17,8 @@ open Arithmetization
 /-! ## Values -/
 
 theorem wordOf_widen (env : Env) (v : Value 64) :
-    wordOf env (widen v) = (wordOf env v).setWidth 128 := by
-  apply BitVec.eq_of_getLsbD_eq; intro i hi
-  simp only [wordOf, getLsbD_toWord, widen, eval_place, BitVec.getLsbD_setWidth, hi, decide_true,
-    Bool.true_and, Nat.zero_le, true_and, Nat.zero_add, Nat.sub_zero]
+    wordOf env (widen v) = (wordOf env v).setWidth 128 :=
+  wordOf_place_low env v
 
 /-! ## Soundness -/
 

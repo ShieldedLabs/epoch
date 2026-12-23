@@ -1,4 +1,5 @@
-import Epoch.Gadgets.Merkle
+import Epoch.Gadgets.Compression
+import Epoch.Spec.Transaction.Tree
 
 /-!
 # The transaction statement's hashes in circuits
@@ -15,6 +16,11 @@ open Arithmetization
 
 /-- A 32-byte value: its 8 little-endian words. -/
 abbrev DigestValue := Vector (Value 32) 8
+
+/-- The key of domain `name`, as constant words. -/
+def domainKeyValues (name : String) : Vector (Value 32) 8 :=
+  (_root_.Blake3.keyWords (_root_.Transaction.domainKey name)).map fun word =>
+    Value.constant 32 word.toNat
 
 /-- The number of blocks of a message of `length` bytes. -/
 def blocksOf (length : Nat) : Nat := max 1 ((length + 63) / 64)

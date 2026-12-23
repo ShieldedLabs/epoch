@@ -127,6 +127,17 @@ theorem ActionShown.holds {env : Env} {publics : Vector (Value 64) (publicWordCo
 def sumsOf (sums : Value 128 × Value 128) (env : Env) : BitVec 128 × BitVec 128 :=
   (wordOf env sums.1, wordOf env sums.2)
 
+/-- What a step of the root shows of the results of its call of the chip. -/
+theorem callAction_spec (publics : Vector (Value 64) (publicWordCount N))
+    (ivk nk : DigestValue) (sums : Value 128 × Value 128) :
+    Spec (call actionChip (ivk, nk, splitWords
+        (publicDigest publics 4 (by unfold publicWordCount; omega)), flagsWord publics, sums))
+      fun (inputs, (nf, cm), sums') env => ActionStep (bytesOf env ivk) (bytesOf env nk)
+        (bytesOf env (splitWords (publicDigest publics 4 (by unfold publicWordCount; omega))))
+        (wordOf env (flagsWord publics)) (sumsOf sums env) (heldAction env inputs)
+        (bytesOf env nf) (bytesOf env cm) (sumsOf sums' env) :=
+  call_spec action_spec "action" _
+
 /-- **A step of the root** shows its Action, and adds its values to the sums. -/
 theorem actionStep_spec (publics : Vector (Value 64) (publicWordCount N))
     (ivk nk : DigestValue) (i : Fin N) (sums : Value 128 × Value 128) :
@@ -135,13 +146,9 @@ theorem actionStep_spec (publics : Vector (Value 64) (publicWordCount N))
           ((heldAction env r.1).valueOld, (heldAction env r.1).valueNew) ∧
         ActionShown env publics (bytesOf env ivk) (bytesOf env nk) i (heldAction env r.1) := by
   unfold actionStep
-  refine Spec.seq (call_spec action_spec "action" _) fun ⟨inputs, ⟨nf, cm⟩, sums'⟩ =>
+  refine Spec.seq (callAction_spec publics ivk nk sums) fun ⟨inputs, ⟨nf, cm⟩, sums'⟩ =>
     Spec.seq (assertPublicWords_spec nf _) fun _ =>
     Spec.seq (assertPublicWords_spec cm _) fun _ => Spec.pure fun env hcm hnf hstep => ?_
-  have hstep : ActionStep (bytesOf env ivk) (bytesOf env nk) (bytesOf env (splitWords
-      (publicDigest publics 4 (by unfold publicWordCount; omega))))
-      (wordOf env (flagsWord publics)) (sumsOf sums env) (heldAction env inputs) (bytesOf env nf)
-      (bytesOf env cm) (sumsOf sums' env) := hstep
   refine ⟨hstep.sums, hstep.inTree, fun j => ?_, fun j => ?_, hstep.enabled⟩
   · rw [hstep.nullifier, digestWord_bytesOf]
     exact hnf j
@@ -276,17 +283,6 @@ theorem below_publicDigest {publics : Vector (Value 64) (publicWordCount N)} {c 
   below_of_getElem fun k hk => by
     simp only [splitWords, publicDigest, Vector.getElem_ofFn]
     exact below_slice (hpub _ _) _ _
-
-/-- What a step of the root shows of the results of its call of the chip. -/
-theorem callAction_spec (publics : Vector (Value 64) (publicWordCount N))
-    (ivk nk : DigestValue) (sums : Value 128 × Value 128) :
-    Spec (call actionChip (ivk, nk, splitWords
-        (publicDigest publics 4 (by unfold publicWordCount; omega)), flagsWord publics, sums))
-      fun (inputs, (nf, cm), sums') env => ActionStep (bytesOf env ivk) (bytesOf env nk)
-        (bytesOf env (splitWords (publicDigest publics 4 (by unfold publicWordCount; omega))))
-        (wordOf env (flagsWord publics)) (sumsOf sums env) (heldAction env inputs)
-        (bytesOf env nf) (bytesOf env cm) (sumsOf sums' env) :=
-  call_spec action_spec "action" _
 
 /-- **An honest prover can run a step** of the root on an Action whose relations hold. -/
 theorem actionStep_honest (publics : Vector (Value 64) (publicWordCount N))
