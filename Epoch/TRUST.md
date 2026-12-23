@@ -218,7 +218,9 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
   checks that every theorem uses only the standard axioms.
 - `lake comparator`: it checks that each top-level theorem is proved with exactly its statement
   in `Statements.lean`, using only the standard axioms, and replays them through Lean's kernel
-  and the independent checkers bundled with Lean, in a sandbox.
+  and the independent checkers bundled with Lean, in a sandbox. CI runs it on a fresh checkout
+  that nothing has built, so the proofs are built only in that sandbox, and code a proof runs
+  while it builds cannot rewrite the statements (Linux's sandbox; the job is `statements`).
 - `Surface.lean` and `Statements.pinned`, for the statements meaning what the audited files
   say and no more.
 - The packer, `Epoch/Check/Pack.lean`, for step 4, while there is one.

@@ -33,8 +33,8 @@ jobs:
         with:
           build-args: --wfail
 
-      # Building writes only under `.lake`: no tracked file, such as the statements or the
-      # pinned file, is changed before the comparator reads it.
+      # Building writes only under `.lake`: no tracked file is changed. Against accidents, as
+      # the step above; code run by the build can hide a change from git.
       - name: Check that the build changed no tracked file
         run: git diff --exit-code --stat
 
@@ -62,10 +62,11 @@ jobs:
           bad=$(grep -rnE '\b(sorry|sorryAx|native_decide|bv_decide|unsafe|opaque|axiom|csimp|implemented_by|extern|ofReduceBool|skipKernelTC)\b|\+native|@\[export|\bpartial +def\b|maxHeartbeats|maxRecDepth|\.[12]\.[12]\.[12]' \
             --include='*.lean' Epoch Main Bench || true)
           bad="$bad$(grep -nE 'maxHeartbeats|maxRecDepth|moreLeanArgs|weakLeanArgs' lakefile.toml Statements.lean Surface.lean || true)"
-          # Commands that run code while a file builds, which could rewrite the statements or
-          # the pinned file before the comparator reads them. `Surface.lean` runs its checks so,
-          # and is outside these directories.
-          bad="$bad$(grep -rnE '(^|[^[:alnum:]_])(#eval!?|run_cmd|run_elab|run_meta|run_tac|initialize|builtin_initialize|elab|elab_rules|simproc|dsimproc)([^[:alnum:]_!]|$)|@\[[^]]*\b(init|builtin_init|command_elab|term_elab|tactic|env_extension)\b' \
+          # Commands that run code while a file builds, against accidents: such code could
+          # rewrite the statements or the pinned file before they are checked. The list is not
+          # complete, and is not what the statements rest on: `statements` is. `Surface.lean`
+          # runs its checks so, and is outside these directories.
+          bad="$bad$(grep -rnE '(^|[^[:alnum:]_])(#eval!?|run_cmd|run_elab|run_meta|run_tac|by_elab|initialize|builtin_initialize|elab|elab_rules|simproc|dsimproc)([^[:alnum:]_!]|$)|@\[[^]]*\b(init|builtin_init|command_elab|term_elab|tactic|env_extension)\b' \
             --include='*.lean' Epoch Main Bench || true)"
           if [ -n "$bad" ]; then
             echo "$bad"
@@ -201,21 +202,6 @@ jobs:
       - name: Re-check with leanchecker
         run: lake env leanchecker
 
-      # comparator sandboxes the build with bubblewrap, which needs unprivileged user namespaces;
-      # Ubuntu's AppArmor restricts them by default.
-      - name: Install bubblewrap
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
-      # Checks that `Epoch.Theorems` proves each theorem `Statements.lean` states, with exactly
-      # that statement and only the standard axioms (`comparator.json`), and that Lean's kernel
-      # accepts it, in a sandbox. So a change to a proof cannot weaken a top-level theorem unless
-      # `Statements.lean` changes with it. `trust` runs it again with independent checkers.
-      - name: Check the top-level statements
-        run: lake comparator
-
       # Fails unless the theorems `Statements.lean` states are exactly those `comparator.json`
       # lists; every definition a statement reads is in a file to be audited, or is a named
       # circuit or system, whose definition a statement does not depend on; no audited file
@@ -250,7 +236,63 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-  # Re-checks, more independently, what `check` checked: after a merge to main, or by hand.
+  # The statements' check, on a fresh checkout that nothing has built: no cache is restored and
+  # nothing is built before the comparator, so the proofs are built only in its sandbox, which
+  # mounts the working tree read-only. So code a proof runs while it builds cannot change the
+  # statements, the pinned file or the comparator's configuration. Their digests are taken
+  # before any Lean runs, kept as a step output, which no later step can change, and compared
+  # at the end. `lake build Statements` then builds, outside the sandbox, only what the
+  # statements import, which `Surface.lean` lists for review.
+  statements:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Record the digests of the statement files
+        id: pin
+        run: echo "digest=$(cat Statements.lean Statements.pinned comparator.json Surface.lean lakefile.toml lean-toolchain | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      # leanprover/lean-action v1.7.1: only installs the toolchain.
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
+        with:
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-github-cache: false
+
+      # comparator sandboxes the build with bubblewrap, which needs unprivileged user namespaces;
+      # Ubuntu's AppArmor restricts them by default.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # Checks that `Epoch.Theorems` proves each theorem `Statements.lean` states, with exactly
+      # that statement and only the standard axioms (`comparator.json`), and that Lean's kernel
+      # accepts it, in a sandbox. So a change to a proof cannot weaken a top-level theorem unless
+      # `Statements.lean` changes with it. `trust` runs it again with independent checkers.
+      - name: Check the top-level statements
+        run: lake comparator
+
+      # See `check`.
+      - name: Check what the statements read
+        run: |
+          lake build Statements
+          lake env lean Surface.lean
+
+      - name: Check the statement files are those checked out
+        env:
+          PINNED: ${{ steps.pin.outputs.digest }}
+        run: |
+          now=$(cat Statements.lean Statements.pinned comparator.json Surface.lean lakefile.toml lean-toolchain | sha256sum | cut -d' ' -f1)
+          test "$now" = "$PINNED"
+
+  # Re-checks, more independently, what `statements` checked: after a merge to main, or by hand.
   trust:
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -260,19 +302,23 @@ jobs:
         with:
           persist-credentials: false
 
-      # leanprover/lean-action v1.7.1
+      # leanprover/lean-action v1.7.1: only installs the toolchain, as in `statements`.
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
         with:
-          build-args: --wfail
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-github-cache: false
 
-      # See `check`.
+      # See `statements`.
       - name: Install bubblewrap
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
-      # `check`'s comparator run, with the independent kernels bundled with Lean as well as
+      # `statements`' comparator run, with the independent kernels bundled with Lean as well as
       # Lean's own.
       - name: Check the top-level statements with independent kernels
         run: lake comparator --paranoid
