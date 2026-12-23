@@ -11,7 +11,7 @@ them. `VK.check_alike` then says the file is a system satisfied exactly as the c
 
 With `fields`, it also changes the file one field at a time, each number up by one and down by
 one, and requires the check to refuse the file. Of a long list it changes the first, middle and
-last. A few changes leave the system what it was, and may be accepted; they are listed when they
+last, and the first copy check that has a run; it fails if no run was changed. A few changes leave the system what it was, and may be accepted; they are listed when they
 are: more or fewer checks of nothing, a word more in a call that nothing reads, another distance
 between the calls of a chip called once, and another place or number of calls for a chip whose
 rows are all empty.
@@ -140,6 +140,9 @@ def checkFields (circuit : Circuit) (forProver : Bool) (bytes : ByteArray) : IO 
   let some ((_, fields), _) := noteFile #[] bytes 0
     | IO.eprintln "the file's fields could not be read"; return false
   let mut ok := true
+  if !fields.any (·.name.endsWith "run 0, length") then
+    ok := false
+    IO.eprintln "no run of a copy check was changed"
   let mut refused := 0
   let mut passed := 0
   let tasks := fields.map fun field =>

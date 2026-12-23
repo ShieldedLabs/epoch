@@ -12,8 +12,9 @@ not show that a spend is authorized (`Epoch/TRUST.md`).
   of it. The times it prints are medians of `REPS` runs, and nothing is asserted of them.
 - `reference-constraints FILE.iwk FILE.list` (in `reference-witness`): the constraints the
   reference's loader holds are those Lean reads from the verifying key.
-- `reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS]]`: the reference proves and
-  verifies the circuit, and rejects wrong public words, a changed proof and another circuit.
+- `reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS [UNREAD]]]`: the reference proves
+  and verifies the circuit, and rejects wrong public words, a changed proof and another circuit.
+  Given the public words that no constraint reads, it also tries to prove false statements.
   `reference-prove/setup.sh` fetches the reference and patches a copy to take a circuit other
   than its own (`Epoch/TRUST.md`, step 4, says what the patch changes).
   `reference-prove digests DIR/NAME` prints the two digests of a circuit whose digests are not

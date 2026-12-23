@@ -108,7 +108,9 @@ jobs:
       #
       # The transaction WITHOUT SPEND AUTHORITY, at each size: the exported key is the circuit's,
       # the reference's generator computes the Lean witness and rejects mutations of it, and its
-      # prover proves it and its verifier rejects each public word with a bit flipped. That a
+      # prover proves it and its verifier rejects each public word with a bit flipped. It also
+      # makes a proof for each changed statement, which must be refused but for the words that no
+      # constraint reads: the four of `sighash`, and the padding after the public words. That a
       # flipped `sighash` is rejected shows only that a proof is not taken for another
       # statement: a prover makes a proof for any `sighash`, with no signature. The digests are
       # committed, those of the key and of the packed file. Changing each field of a key is done
@@ -136,7 +138,7 @@ jobs:
             other=$((n == 2 ? 4 : 2))
             tools/reference-witness/target/release/reference-witness --padded "$RUNNER_TEMP/tx$n/$name"
             tools/reference-prove/target/release/reference-prove "$RUNNER_TEMP/tx$n/$name" \
-              "$key" "$packed" "$RUNNER_TEMP/tx$other/$name" 2
+              "$key" "$packed" "$RUNNER_TEMP/tx$other/$name" 2 1 "0,1,2,3,$((10 + 8 * n))"
           done < "tools/reference-prove/$name.keys"
 
       # The constraints that prover's loader holds for each packed file, in the form its verifier

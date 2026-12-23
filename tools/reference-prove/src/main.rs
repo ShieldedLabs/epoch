@@ -1,7 +1,7 @@
 //! Proves and verifies a circuit exported by `lake exe export-circuit`, with the prover and
 //! verifier of ShieldedLabs/epoch-joinsplit.
 //!
-//! `reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS]]` reads the circuit from
+//! `reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS [UNREAD]]]` reads the circuit from
 //! `DIR/NAME.iwk`, the public words from `DIR/NAME.wit` and the private inputs from
 //! `DIR/NAME.priv`. `KEY` and `PACKED` are BLAKE3 digests in hex, known beforehand and not
 //! taken from the files. `KEY` is the circuit's identity: the digest of `DIR/NAME.vk`, which
@@ -16,6 +16,12 @@
 //! It fails unless a proof is made and verifies, the verifier rejects it for each public word
 //! with a bit flipped and for bytes of the proof flipped, and `OTHER.iwk`, another circuit that
 //! their prover takes under its own digest, is refused under `PACKED`.
+//!
+//! With `UNREAD`, the public words that no constraint reads, counted from 0 and separated by
+//! commas, it also proves false statements: for each public word with a bit flipped, a proof is
+//! made for the changed words, from the same private inputs. The prover or the verifier must
+//! refuse it, but for the words of `UNREAD`, whose proofs must verify. The rejections above are of
+//! an honest proof, and the transcript alone makes them, whatever the constraints are.
 //!
 //! The reference prover is pinned to one circuit. `setup.sh` applies `any-circuit.patch`, which
 //! adds a constructor that takes the digest to pin and removes their verifier's check that a
@@ -51,7 +57,8 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
     let [stem, key_digest, packed_digest, other, ..] = args.as_slice() else {
-        return Err("usage: reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS]]".into());
+        return Err("usage: reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS [UNREAD]]]"
+            .into());
     };
     let number = |i: usize, default: usize| match args.get(i) {
         Some(n) => n
@@ -61,6 +68,14 @@ fn main() -> Result<(), String> {
         None => Ok(default),
     };
     let (workers, reps) = (number(4, 1)?, number(5, 1)?);
+    let unread = match args.get(6) {
+        Some(list) => Some(
+            list.split(',')
+                .map(|n| n.parse().map_err(|_| format!("{n} is not a number")))
+                .collect::<Result<Vec<usize>, _>>()?,
+        ),
+        None => None,
+    };
     let read = |ext: &str| {
         std::fs::read(format!("{stem}.{ext}")).map_err(|e| format!("{stem}.{ext}: {e}"))
     };
@@ -123,8 +138,10 @@ fn main() -> Result<(), String> {
     // refuses a unit that is not set.
     let mut wrong = public.clone();
     wrong[0] ^= 1;
-    if key.verify(&wrong, &proof).is_ok() {
-        return Err("the proof verifies with the unit not set".into());
+    // Any other error would be the transcript's, which refuses every change of the words.
+    match key.verify(&wrong, &proof) {
+        Err(e) if e == "invalid public statement" => {}
+        other => return Err(format!("the unit not set is not refused as such: {other:?}")),
     }
     wrong[0] = public[0];
     for word in 1..public_words {
@@ -136,6 +153,22 @@ fn main() -> Result<(), String> {
             ));
         }
         wrong[word] = public[word];
+    }
+    if let Some(unread) = &unread {
+        for word in 1..public_words {
+            wrong[word] ^= 1 << (word % 64);
+            let accepted = prover
+                .prove(&wrong, &private)
+                .is_ok_and(|proof| key.verify(&wrong, &proof).is_ok());
+            if accepted != unread.contains(&(word - 1)) {
+                return Err(format!(
+                    "a proof made with public word {} changed: accepted={accepted}",
+                    word - 1
+                ));
+            }
+            wrong[word] = public[word];
+        }
+        println!("  false statements: a proof for each changed public word is refused, but for {unread:?}");
     }
     let step = (proof.len() / 64).max(1);
     let mut flipped = 0;

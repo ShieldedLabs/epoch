@@ -154,13 +154,16 @@ def wide : Circuit := Circuit.of 200 fun pub => call sink pub
 def bare (n : Nat) : Circuit := Circuit.of n fun pub =>
   call (Template.of "drain" fun _ => pure () : Template (Vector (Value 64) n) Unit) pub
 
-/-- What is wrong with the key of `circuit`, written for the prover or for its kernels. -/
-def keyErrorsOf (circuit : Circuit) (forProver : Bool) : Option (Array String) :=
-  circuit.compile.map fun C => keyErrors (keyOf C circuit.tables.layouts forProver).1
+/-- Whether the exporter refuses `circuit` for its key, written for the prover or its kernels. -/
+def keyRefused (circuit : Circuit) (forProver : Bool) : Option Bool :=
+  circuit.compile.map fun C =>
+    (filesOf circuit C forProver).errors.any (·.startsWith "the key is not one")
 
 -- The root's frame is full, so that a word of padding takes it over the next region.
-#guard (keyErrorsOf (bare 4) true).map (·.size) == some 1
-#guard keyErrorsOf (bare 4) false == some #[]
-#guard keyErrorsOf (bare 3) true == some #[]
+#guard keyRefused (bare 4) true == some true
+#guard keyRefused (bare 4) false == some false
+#guard keyRefused (bare 3) true == some false
+-- What a file is refused for is every kind of error, that of a chip's log and of the packets.
+#guard (wide.compile.map fun C => (filesOf wide C true).errors.size) == some 1
 
 end Check.Export.Tests

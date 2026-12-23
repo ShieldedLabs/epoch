@@ -22,8 +22,9 @@ says but the signature by `ak` over `sighash`, which is neither checked nor assu
    compiler need no audit.
 5. **The transaction without spend authority,** proved for fewer than `2^63` Actions, and proved
    and verified by the reference at the 2, 4, 8 and 16 the specification allows.
-6. **A verifying key that is checked.** The export is a verifying key and a prover's file; a
-   proved checker confirms a key's bytes are the circuit the theorems are about. A packer, to
+6. **A verifying key that is checked.** The export is a verifying key and a prover's file. A
+   check, run compiled, reads a key back, and what follows when it accepts is proved: the key's
+   system is satisfied as the circuit's is. A packer, to
    be deleted, joins the two into the one file the reference loads today; that the loaded file
    has the key's constraints is tested, not proved (`Epoch/TRUST.md`, step 4).
 7. **One change to the specification:** the public input's flags take 8 bytes and not 4, so that

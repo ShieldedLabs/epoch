@@ -533,6 +533,23 @@ def packetErrors (C : ChipSystem) (forProver : Bool) : Array String :=
       checks than packets"]
   else #[]
 
+/-- What `writeCircuit` writes of `circuit`, whose system is `C`, that does not depend on a witness. -/
+structure Files where
+  /-- The verifying key. -/
+  key : ByteArray
+  /-- The key's number of runs. -/
+  runs : Nat
+  /-- What the prover needs beyond the key. -/
+  prover : ByteArray
+  /-- Why they cannot be written. -/
+  errors : Array String
+
+/-- The files of `circuit`, whose system is `C`, and every reason to refuse to write them. -/
+def filesOf (circuit : Circuit) (C : ChipSystem) (forProver : Bool) : Files :=
+  let (key, runs) := keyOf C circuit.tables.layouts forProver
+  let (prover, errors) := proverFile circuit C (C.publicWords + exportPad C forProver)
+  { key, runs, prover, errors := errors ++ packetErrors C forProver ++ keyErrors key }
+
 /-- Compiles `circuit`, computes its witness from `publics` and `privates`, checks that it
 satisfies the compiled system, and writes its verifying key as `DIR/NAME.vk`, what the prover
 needs beyond it as `DIR/NAME.pk`, the witness as `DIR/NAME.wit` and the private inputs as
@@ -576,9 +593,7 @@ def writeCircuit (dir : System.FilePath) (name : String) (circuit : Circuit)
   let offset := exportOffset C forProver
   let wordLog := exportWordLog C forProver
   IO.println s!"words used={words.size} spare in domain={2 ^ wordLog - offset - words.size}"
-  let (key, runs) := keyOf C layouts forProver
-  let (prover, errors) := proverFile circuit C publicWords
-  let errors := errors ++ packetErrors C forProver ++ keyErrors key
+  let { key, runs, prover, errors } := filesOf circuit C forProver
   for e in errors do IO.eprintln s!"the reference cannot take this: {e}"
   let (left, priv) := stream circuit.log (privates, .empty)
   if !left.isEmpty then IO.eprintln s!"{left.length} private inputs are left over"

@@ -17,7 +17,8 @@ that nothing imported here can change how this file is read. The last theorem is
 file's bytes, and assumes that a program, `VK.check`, accepted them. Its definition is not read
 either: whatever it does, the theorem says what follows.
 
-This module is not part of the `Epoch` library: it is built only by `lake comparator`.
+This module is not part of the `Epoch` library: it is built only for the statement
+checks.
 -/
 
 namespace TransactionWithoutSpendAuthority

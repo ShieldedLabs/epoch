@@ -23,7 +23,7 @@ that are linked to it ("What the proofs do not cover yet").
 | 6. The witness the prover computes is one the system accepts | Lean's kernel for the generator in Lean; a comparison in CI for the two faster generators | proved of one generator, tested of the others |
 
 What a person must read to know what links 2 and 3 say is `Statements.lean` and the files in
-`Epoch/Spec`, and nothing else: 680 lines for what the circuits accept and hold (link 2), and 333
+`Epoch/Spec`, and nothing else: 681 lines for what the circuits accept and hold (link 2), and 333
 for what a verifying key's bytes mean (link 3). `lake env lean Surface.lean` lists and counts
 them, and fails if a statement reads anything outside them but a circuit by name. The compiler,
 the circuits and their gadgets are not among them, and the proofs, which only the kernel need
@@ -92,8 +92,8 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
 
    A witness is written as bits by a function of the specification (`toBits`) that writes no
    two the same, and no two statements have the same public words. So what satisfies the
-   system on a statement's words holds a witness of that statement, and of no other
-   (`System.Decodes.direct`, a lemma). A relation with a hash in it has a witness for nearly
+   system on a statement's words holds a witness of the statement whose words they
+   are, and no other statement has those words (`System.Decodes.direct`, a lemma). A relation with a hash in it has a witness for nearly
    every statement, so that one exists says little; this says the prover's vector holds one,
    and a reader of fixed bits cannot search for it. The first clause is for each witness, so a
    circuit that took only some witnesses of a statement would not meet it. Each bit read is an
@@ -102,7 +102,7 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    Nothing else of the system need be known, so its definition is not part of what is proved.
 
    The unit and the padding are as the reference's verifier treats them: it refuses a unit
-   whose bit 0 is not set (`tools/reference-prove` tests that) and reads no other bit of it,
+   whose bit 0 is not set (`tools/reference-prove` tests for that error) and reads no other bit of it,
    and takes the padding as given. The theorem is for every such prefix, so nothing rests on
    what a verifier's caller puts there.
 
@@ -135,12 +135,12 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    passes over no byte. No theorem is about the prover's file, and a wrong one can make a false
    statement verify: their verifier takes one file, packed from both (step 4), and their loader
    does not compare the constraints it reads there with the key's. A crafted prover's file, with
-   the key unchanged, packs into a file whose verifier accepts a false root. What stops it is
+   the key unchanged, packs into a file whose verifier accepts a false statement. What stops it is
    step 4: `reference-constraints` compares the constraints the loader holds with those Lean
    reads from the key, and the packed file's digest, which their verifier binds, is committed.
    CI runs the check on the key of each size, and at 2 Actions on the key with a field changed
-   by one, for the first, middle and last field of each kind, which it must refuse unless the
-   change leaves the system the same. A digest of each key CI exports is committed
+   by one, for the first, middle and last field of each kind and the first copy check that has
+   a run, which it must refuse unless the change leaves the system the same. A digest of each key CI exports is committed
    (`tools/exports.sha256`), so that one who holds a key can check it is the one a commit
    writes. In CI, that prover's own witness generator computes the Lean witness from each
    exported witness program, its satisfaction check accepts that witness and rejects mutations
@@ -155,8 +155,9 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    exporter's generator (`Epoch/Check/Witness.lean`), which no theorem is about, and checks, as
    `System.check` decides, that they satisfy `C`, and that they do not with a change to a part
    of the statement or of an Action: each part at 2 and 4 Actions, and at 8 and 16 the balance,
-   a nullifier and a new commitment. Two changes must be accepted: a wrong path of a note of
-   value zero, and, at every size, **another `sighash`**, since no signature is checked. At 2
+   a nullifier and a new commitment. Three changes must be accepted: a wrong path of a note of
+   value zero, outputs disabled where every new value is zero, and, at every size, **another
+   `sighash`**, since no signature is checked. At 2
    and 4 Actions it also checks, on the vector, that the generator completeness is proved of
    (`Entry.fillAll`), on the private inputs the theorem names, computes the same witness. That
    it is, word for word, the one the theorem names (`Circuit.generate`) is too slow to check on
@@ -165,7 +166,8 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
 4. **Bytes to verifier (outside this repository).** The prover and verifier are
    `epoch-joinsplit`'s. That they read the bytes as the system of step 2, and that an accepted
    proof means some vector with the verifier's prefix satisfies it, is theirs to establish;
-   here it is tested by step 3's runs. Their loader takes one file, in which the constraints and
+   here step 3's runs test it on examples: a proof made for a statement with one public word
+   changed is refused, but for `sighash` (`tools/reference-prove`). Their loader takes one file, in which the constraints and
    the prover's data are interleaved, so there is a hop more: `lake exe pack-iwk1`
    (`Epoch/Check/Pack.lean`) copies the bytes of the two files into one. It is not proved, and is
    to be deleted when their loader reads the two. Three things would make this link as strong
