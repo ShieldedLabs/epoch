@@ -346,8 +346,9 @@ Of the export, which no theorem is about:
 - **A call's argument reads one frame.** It is the caller's own values, or one earlier call's
   with no constant: the reference's argument spans say no more.
 - **Two things the reference's builder does for speed are not done.** It packs copies narrower
-  than a word, from different places, into one check of 64 lanes; here each is a check of its
-  own. And its generator can fill many frames of a chip at once, for which the exporter does
+  than a word, from different places, into one check of 64 lanes; here only copies of one frame
+  that follow one another in the log and together fit a word are joined (`joinCopies`). And its
+  generator can fill many frames of a chip at once, for which the exporter does
   not write the steps. Neither is ruled out by the files' format.
 - **The reference prover takes no circuit with more copy checks than packets**, in powers of
   two, nor one of fewer than 4,096 checks. The exporter refuses the first when it writes for
