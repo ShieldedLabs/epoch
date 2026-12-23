@@ -173,7 +173,7 @@ A public input is known to validators. A private input is part of the witness. A
   $cm^old$, [32 bytes], [Action], [Commitment of the spent note (@sec:st-spent)],
 )
 
-*Public input encoding.* The public inputs of a statement with $N$ Actions form one byte string of $76 + 64 N$ bytes, the concatenation of these fields in order:
+*Public input encoding.* The public inputs of a statement with $N$ Actions form one byte string of $80 + 64 N$ bytes, the concatenation of these fields in order:
 
 #tbl(
   columns: (auto, auto, 1fr),
@@ -182,14 +182,14 @@ A public input is known to validators. A private input is part of the witness. A
   [0], [32], $sighash$,
   [32], [32], $anchor$,
   [64], [8], [$LE_8(vbal mod 2^64)$],
-  [72], [4], [$LE_4(enS + 2 dot enO)$],
-  [$76 + 64 i$], [32], [$nf_i$, for each Action $i$ in order],
-  [$108 + 64 i$], [32], [$cm^new_i$],
+  [72], [8], [$LE_8(enS + 2 dot enO)$],
+  [$80 + 64 i$], [32], [$nf_i$, for each Action $i$ in order],
+  [$112 + 64 i$], [32], [$cm^new_i$],
 )
 
-Its bits are numbered as in @sec:notation: $enS$ is bit 576 and $enO$ is bit 577, and bits 578 to 607 are zero. $N$ is not part of the string. The proving system MUST bind a proof to both $N$ and this string.
+Its bits are numbered as in @sec:notation: $enS$ is bit 576 and $enO$ is bit 577, and bits 578 to 639 are zero. $N$ is not part of the string. The proving system MUST bind a proof to both $N$ and this string.
 
-*The relation.* A public input string of the length above, with bits 578 to 607 zero, and a witness satisfy the statement with $N$ Actions if and only if, with $vbal$ the two's-complement integer encoded at offset 64, $ivk$ as in @sec:st-ivk and the other derived values as defined below:
+*The relation.* A public input string of the length above, with bits 578 to 639 zero, and a witness satisfy the statement with $N$ Actions if and only if, with $vbal$ the two's-complement integer encoded at offset 64, $ivk$ as in @sec:st-ivk and the other derived values as defined below:
 - the relations of @sec:st-auth and @sec:st-value hold; and
 - for every Action $i < N$, the relations of @sec:st-address, @sec:st-spent, @sec:st-merkle, @sec:st-nullifier, @sec:st-new and @sec:st-flags hold.
 

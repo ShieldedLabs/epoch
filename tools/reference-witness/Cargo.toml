@@ -1,0 +1,13 @@
+[package]
+name = "reference-witness"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Runs the witness generator of ShieldedLabs/epoch-joinsplit on a circuit this builder exports."
+
+[dependencies]
+epoch-joinsplit = { git = "https://github.com/ShieldedLabs/epoch-joinsplit", rev = "880124a823523109198f9ec3afd836c022ec997c" }
+
+# The reference's own consistency assertions stay on.
+[profile.release]
+debug-assertions = true

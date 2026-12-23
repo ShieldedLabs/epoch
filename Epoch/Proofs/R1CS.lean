@@ -1,19 +1,21 @@
-import Epoch.R1CS
+import Epoch.R1CS.Chips
 
 /-!
-# Proofs, Decidability, & Invariance Lemmas for `R1CS`
+# Proofs and Decidability Lemmas for `R1CS`
 -/
 
 namespace R1CS
 
 /-! ## 1. Bit & Operand Evaluation Lemmas -/
 
+/-- Bit `k` of 64 packed lanes is lane `k`. -/
 @[simp] theorem getLsbD_pack64 (lane : Lane → Bool) (k : Lane) :
     (pack64 lane).getLsbD k.val = lane k := by
   rw [pack64, BitVec.getLsbD_cast, BitVec.getLsbD_ofBoolListLE,
       List.getD_eq_getElem?_getD, List.getElem?_ofFn]
   simp [k.isLt]
 
+/-- An operand's bit `k` is its lane `k`'s XOR of witness bits, XOR its constant's bit. -/
 @[simp] theorem evalOperand_getLsbD {pubWords wordLog : Nat}
     (pub : PublicInput pubWords) (W : Witness wordLog)
     (operand : Operand pubWords (2 ^ wordLog)) (k : Lane) :
@@ -22,6 +24,7 @@ namespace R1CS
   unfold evalOperand
   rw [BitVec.getLsbD_xor, getLsbD_pack64]
 
+/-- A local operand's bit `k` is its lane `k`'s XOR of word bits, XOR its constant's bit. -/
 @[simp] theorem evalLocalOperand_getLsbD {numWords : Nat}
     (words : Fin numWords → Word) (op : LocalOperand numWords) (k : Lane) :
     (evalLocalOperand words op).getLsbD k.val =
@@ -30,6 +33,7 @@ namespace R1CS
   unfold evalLocalOperand
   rw [BitVec.getLsbD_xor, getLsbD_pack64]
 
+/-- The zero local operand is zero. -/
 @[simp] theorem evalLocalOperand_zero {numWords : Nat} (words : Fin numWords → Word) :
     evalLocalOperand words LocalOperand.zero = 0#64 := by
   apply BitVec.eq_of_getLsbD_eq
@@ -38,6 +42,7 @@ namespace R1CS
   rw [show i = k.val from rfl, evalLocalOperand_getLsbD]
   simp [LocalOperand.zero]
 
+/-- The local operand of word `u` is the word. -/
 @[simp] theorem evalLocalOperand_ofWord {numWords : Nat}
     (words : Fin numWords → Word) (u : Fin numWords) :
     evalLocalOperand words (LocalOperand.ofWord u) = words u := by
@@ -47,10 +52,12 @@ namespace R1CS
   rw [show i = k.val from rfl, evalLocalOperand_getLsbD]
   simp [LocalOperand.ofWord]
 
+/-- The XOR of no bits is false. -/
 @[simp] theorem evalBitForm_empty {pubWords wordLog : Nat}
     (pub : PublicInput pubWords) (W : Witness wordLog) :
     evalBitForm pub W #[] = false := rfl
 
+/-- The XOR of two bit forms joined is the XOR of theirs. -/
 theorem evalBitForm_append {pubWords wordLog : Nat}
     (pub : PublicInput pubWords) (W : Witness wordLog)
     (xs ys : BitForm pubWords (2 ^ wordLog)) :
@@ -70,6 +77,7 @@ theorem evalBitForm_append {pubWords wordLog : Nat}
     simp only [List.foldl_cons, Bool.false_xor]
     rw [ih (b ^^ readBit pub W r), ih (readBit pub W r), Bool.xor_assoc]
 
+/-- The zero operand is zero. -/
 @[simp] theorem evalOperand_zero {pubWords wordLog : Nat}
     (pub : PublicInput pubWords) (W : Witness wordLog) :
     evalOperand pub W Operand.zero = 0#64 := by
@@ -79,6 +87,7 @@ theorem evalBitForm_append {pubWords wordLog : Nat}
   rw [show i = k.val from rfl, evalOperand_getLsbD]
   simp [Operand.zero]
 
+/-- The XOR of operands is the XOR of their values. -/
 @[simp] theorem evalOperand_xor {pubWords wordLog : Nat}
     (pub : PublicInput pubWords) (W : Witness wordLog)
     (x y : Operand pubWords (2 ^ wordLog)) :
@@ -94,7 +103,7 @@ theorem evalBitForm_append {pubWords wordLog : Nat}
     cases x.const.getLsbD k.val <;>
     cases y.const.getLsbD k.val <;> rfl
 
-/-! ## 2. Decidability & Unreferenced-Word Invariance -/
+/-! ## 2. Decidability -/
 
 instance (S : System) (pub : PublicInput S.publicWords) (W : Witness S.wordLog) :
     Decidable (S.GatesHold pub W) := by
@@ -116,72 +125,10 @@ instance (chip : Chip) (w : Witness chip.wordLog) :
 def System.check (S : System) (pub : PublicInput S.publicWords) (W : Witness S.wordLog) : Bool :=
   decide (S.Satisfies pub W)
 
+/-- The checker accepts exactly what satisfies the system. -/
 @[simp] theorem System.check_eq_true (S : System) (pub : PublicInput S.publicWords) (W : Witness S.wordLog) :
     S.check pub W = true ↔ S.Satisfies pub W :=
   decide_eq_true_iff
-
-/-- Whether private witness word `w` is referenced anywhere in `S`.
-Unreferenced private words may be omitted or repurposed as ZK mask/pad slots by a proof system. -/
-def System.UsesWitWord (S : System) (w : Fin S.numWords) : Prop :=
-  (∃ (r : Fin S.numGates) (k : Lane) (ref : BitRef S.publicWords S.numWords),
-    (ref ∈ (S.a r).lanes k ∨ ref ∈ (S.b r).lanes k ∨ ref ∈ (S.c r).lanes k) ∧
-    ref.word = .wit w) ∨
-  (∃ (p : Fin S.numCopies) (k : Lane) (ref : BitRef S.publicWords S.numWords),
-    ref ∈ (S.copy p).lanes k ∧ ref.word = .wit w)
-
-private theorem evalBitForm_congr {pubWords wordLog : Nat}
-    {pub : PublicInput pubWords} {W₁ W₂ : Witness wordLog}
-    {f : BitForm pubWords (2 ^ wordLog)}
-    (h : ∀ ref ∈ f, readBit pub W₁ ref = readBit pub W₂ ref) :
-    evalBitForm pub W₁ f = evalBitForm pub W₂ f := by
-  unfold evalBitForm
-  rw [← Array.foldl_toList, ← Array.foldl_toList]
-  suffices ∀ (l : List (BitRef pubWords (2 ^ wordLog)))
-      (hl : ∀ ref ∈ l, readBit pub W₁ ref = readBit pub W₂ ref) (acc : Bool),
-      l.foldl (fun a ref => a ^^ readBit pub W₁ ref) acc =
-        l.foldl (fun a ref => a ^^ readBit pub W₂ ref) acc from
-    this f.toList (fun ref hr => h ref (Array.mem_def.mpr hr)) false
-  intro l hl acc
-  induction l generalizing acc with
-  | nil => rfl
-  | cons r rs ih =>
-    simp only [List.foldl_cons, hl r List.mem_cons_self]
-    exact ih (fun ref hr => hl ref (List.mem_cons_of_mem _ hr)) _
-
-/-- Satisfaction depends only on private witness words that satisfy `S.UsesWitWord`. -/
-theorem System.satisfies_congr (S : System) (pub : PublicInput S.publicWords)
-    {W₁ W₂ : Witness S.wordLog}
-    (hAgree : ∀ w : Fin S.numWords, S.UsesWitWord w → W₁ w = W₂ w) :
-    S.Satisfies pub W₁ ↔ S.Satisfies pub W₂ := by
-  have read_eq : ∀ {ref : BitRef S.publicWords S.numWords},
-      ((∃ r k, ref ∈ (S.a r).lanes k ∨ ref ∈ (S.b r).lanes k ∨ ref ∈ (S.c r).lanes k) ∨
-        (∃ p k, ref ∈ (S.copy p).lanes k)) →
-      readBit pub W₁ ref = readBit pub W₂ ref := by
-    intro ref hRef
-    unfold readBit
-    cases hw : ref.word with
-    | pub i => rfl
-    | wit w =>
-      dsimp only
-      have hUse : S.UsesWitWord w := by
-        rcases hRef with ⟨r, k, habc⟩ | ⟨p, k, hcp⟩
-        · exact Or.inl ⟨r, k, ref, habc, hw⟩
-        · exact Or.inr ⟨p, k, ref, hcp, hw⟩
-      rw [hAgree w hUse]
-  have operand_eq_a (r : Fin S.numGates) : evalOperand pub W₁ (S.a r) = evalOperand pub W₂ (S.a r) := by
-    unfold evalOperand; congr 2; funext k
-    exact evalBitForm_congr fun ref hr => read_eq (Or.inl ⟨r, k, Or.inl hr⟩)
-  have operand_eq_b (r : Fin S.numGates) : evalOperand pub W₁ (S.b r) = evalOperand pub W₂ (S.b r) := by
-    unfold evalOperand; congr 2; funext k
-    exact evalBitForm_congr fun ref hr => read_eq (Or.inl ⟨r, k, Or.inr (Or.inl hr)⟩)
-  have operand_eq_c (r : Fin S.numGates) : evalOperand pub W₁ (S.c r) = evalOperand pub W₂ (S.c r) := by
-    unfold evalOperand; congr 2; funext k
-    exact evalBitForm_congr fun ref hr => read_eq (Or.inl ⟨r, k, Or.inr (Or.inr hr)⟩)
-  have operand_eq_copy (p : Fin S.numCopies) : evalOperand pub W₁ (S.copy p) = evalOperand pub W₂ (S.copy p) := by
-    unfold evalOperand; congr 2; funext k
-    exact evalBitForm_congr fun ref hr => read_eq (Or.inr ⟨p, k, hr⟩)
-  unfold System.Satisfies System.GatesHold System.CopiesHold
-  simp only [operand_eq_a, operand_eq_b, operand_eq_c, operand_eq_copy]
 
 /-! ## 3. Two-Way Equivalence Between `ChipSystem` and Encapsulated Chip / I/O Satisfaction -/
 
@@ -203,6 +150,7 @@ def ChipSystem.evalIOCheck (C : ChipSystem)
     (check : IOCheck C.publicWords C.regions) : Word :=
   check.chipPorts.foldl (fun acc ref => acc ^^^ C.evalPort W ref) (evalLocalOperand pub check.pub)
 
+/-- A local operand over the public words, as an operand, has its value on the public input. -/
 theorem evalOperand_toPublic {pubWords wordLog : Nat}
     (pub : PublicInput pubWords) (W : Witness wordLog)
     (op : LocalOperand pubWords) :
@@ -227,6 +175,7 @@ theorem evalOperand_toPublic {pubWords wordLog : Nat}
     simp only [List.map_cons, List.foldl_cons, readBit]
     exact ih _
 
+/-- A chip's operand placed at an invocation has its value on the invocation's witness slice. -/
 theorem Region.eval_placeOperand {pubWords wordLog : Nat} (reg : Region)
     (pub : PublicInput pubWords) (W : Witness wordLog)
     (i : Fin reg.invocations) (fits : reg.FitsWitness wordLog)
@@ -253,6 +202,7 @@ theorem Region.eval_placeOperand {pubWords wordLog : Nat} (reg : Region)
     simp only [List.map_cons, List.foldl_cons, readBit, Region.sliceWitness]
     exact ih _
 
+/-- An I/O check's operand has the value the check evaluates to. -/
 theorem ChipSystem.eval_ioCheckOperand (C : ChipSystem)
     (pub : PublicInput C.publicWords) (W : Witness C.wordLog)
     (check : IOCheck C.publicWords C.regions) :
@@ -277,6 +227,7 @@ theorem ChipSystem.eval_ioCheckOperand (C : ChipSystem)
     simp only [List.foldl_cons, ih, evalOperand_xor, Region.eval_placeOperand]
     rfl
 
+/-- Of pairwise disjoint candidates, `findSome?` finds the value of any one that has one. -/
 private theorem findSome?_eq_of_pairwise {α β : Type} {R : α → α → Prop} {f : α → Option β}
     {xs : List α} (hpw : xs.Pairwise R)
     (hDisj : ∀ a b, R a b → ∀ va vb, f a = some va → f b = some vb → False)
@@ -293,6 +244,7 @@ private theorem findSome?_eq_of_pairwise {α β : Type} {R : α → α → Prop}
       | none => exact ih hTail hMem
       | some va => exact False.elim (hDisj a x (hHead x hMem) va v ha hv)
 
+/-- What `findSome?` finds is the value of some element. -/
 private theorem exists_of_findSome?_eq_some {α β : Type} {f : α → Option β}
     {xs : List α} {v : β} (h : xs.findSome? f = some v) :
     ∃ x ∈ xs, f x = some v := by
@@ -310,6 +262,7 @@ private theorem exists_of_findSome?_eq_some {α β : Type} {f : α → Option β
       obtain ⟨x, hx, hfx⟩ := ih h
       exact ⟨x, List.mem_cons_of_mem _ hx, hfx⟩
 
+/-- A region has an operand only at its own gates. -/
 private theorem operandAt?_bounds {pubWords wordLog : Nat} {reg : Region}
     {fits : reg.FitsWitness wordLog} {s : Side} {r : Nat}
     {op : Operand pubWords (2 ^ wordLog)}
@@ -329,6 +282,7 @@ private theorem operandAt?_bounds {pubWords wordLog : Nat} {reg : Region}
     · cases h
   · cases h
 
+/-- A region's operand at a gate of an invocation is the chip's operand, placed there. -/
 private theorem operandAt?_at_invocation {pubWords wordLog : Nat} (reg : Region)
     (fits : reg.FitsWitness wordLog) (s : Side)
     (i : Fin reg.invocations) (g : Fin reg.chip.numGates) :
@@ -356,6 +310,7 @@ private theorem operandAt?_at_invocation {pubWords wordLog : Nat} (reg : Region)
     ext; exact hDiv
   rw [hIdxEq, hFin]
 
+/-- The system's operand at a gate of an invocation is the region's chip's operand, placed there. -/
 private theorem gateOperand_at_invocation (C : ChipSystem) (s : Side)
     {reg : Region} (hreg : reg ∈ C.regions.toList)
     (i : Fin reg.invocations) (g : Fin reg.chip.numGates) :
