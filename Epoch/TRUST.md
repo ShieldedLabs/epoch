@@ -16,20 +16,20 @@ that are linked to it ("What the proofs do not cover yet").
 | Link | Checked by | State |
 |---|---|---|
 | 1. The specification says what is wanted | review, and test vectors | written |
-| 2. The system a circuit is exported as, over one vector that begins with the unit and the public words, holds a witness of the relation: every witness of a statement is held, at fixed places, by a vector that satisfies it, and whatever satisfies it holds one at those places (`decodes`) | Lean's kernel | proved for the transaction **without spend authority**, the Merkle path, the value balance and the chains |
+| 2. The system a circuit is exported as, over one vector that begins with the unit and the public words, holds a witness of the relation: every witness of a statement is held, at fixed places, by a vector that satisfies it, and whatever satisfies it holds one at those places (`decodes`) | Lean's kernel | proved for the transaction **without spend authority** and the chains |
 | 3. The bytes written, as `VK.readSystem` reads them, are a system the same vectors satisfy, if `VK.check` is true of them (`VK.check_decodes`) | Lean's kernel, once for every circuit and file; Lean's compiler running the check on each file | proved; the check is run compiled |
 | 4. The prover and verifier read the bytes, once packed into the one file they take, as that system, and the verifier's evaluation of it is the system's | their implementation | outside this repository; that they load the same constraints is tested, their evaluation is not but by step 3's runs |
 | 5. The proof system is sound, and binds the system it was run on | its own analysis | outside this repository |
 | 6. The witness the prover computes is one the system accepts | Lean's kernel for the generator in Lean; a comparison in CI for the two faster generators | proved of one generator, tested of the others |
 
 What a person must read to know what links 2 and 3 say is `Statements.lean` and the files in
-`Epoch/Spec`, and nothing else: 932 lines for what the circuits accept and hold (link 2), and 333
+`Epoch/Spec`, and nothing else: 795 lines for what the circuits accept and hold (link 2), and 333
 for what a verifying key's bytes mean (link 3). `lake env lean Surface.lean` lists and counts
 them, and fails if a statement reads anything outside them but a circuit by name. The compiler,
 the circuits and their gadgets are not among them, and the proofs, which only the kernel need
 read, are in `Epoch/Proofs`.
 
-There are five statements: one for each circuit, about the system it is exported as (link 2),
+There are three statements: one for each circuit, about the system it is exported as (link 2),
 and `VK.check_decodes` (link 3): bytes that `VK.check` accepts as the key of a circuit are, as
 `VK.readSystem` reads them, a system that holds a witness of a specification wherever the
 exported one does. The lemmas named below are their steps, proved in `Epoch/Proofs`.
@@ -73,7 +73,7 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
      a program of its inputs; its specification is about that program, and no chip is
      evaluated. The BLAKE3 compression chip's (`compression_spec`), and the Merkle node's
      (`node_spec`) and `notePath_spec`, stated against the transaction statement's `merkleRoot`,
-     and the value balance's (`valueBalance_spec`), build on the
+     and the value balance's (`addValues_spec`), build on the
      primitives' (`Proofs/Arithmetization/Log.lean`, `Addition.lean`).
    - **Circuits** (`Epoch/Proofs/Circuits`, `Epoch/Proofs/Examples`). A circuit's proof composes its program's
      specification from the gadgets', and reads it as the statement's specification.
@@ -114,13 +114,7 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    statement's balance. The specification allows 2, 4, 8 and 16 Actions, the only sizes the
    tools take.
 
-   For the Merkle path, at every depth, `Examples.MerklePath.decodes`: a satisfying vector
-   holds a leaf, position and path whose Merkle root is the public input's. For the value
-   balance, a second circuit, with sums wider than a word, guards and public values narrower
-   than one, `Examples.ValueBalance.decodes`, for at least one action and fewer than `2 ^ 63`:
-   it holds values that are zero unless their kind is enabled and have the statement's
-   balance. With no action nothing reads the word of flags, and the theorem does not hold.
-   For the chains, a third circuit, with hash keys that depend on secrets, digits read out of
+   For the chains, a second circuit, with hash keys that depend on secrets, digits read out of
    a digest and routing by private inputs, `Examples.Chains.decodes`: it holds a one-time
    signature whose digits sum as they must and whose chain ends hash to the key.
 
@@ -156,35 +150,30 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    writes. In CI, that prover's own witness generator computes the Lean witness from each
    exported witness program, its satisfaction check accepts that witness and rejects mutations
    of it (`tools/reference-witness`), and its prover and verifier prove and verify the exported
-   Merkle path and reject a wrong public word (`tools/reference-prove`). Three circuits with
-   no theorem go through the same witness comparison, for what the proved ones do not have
-   (`Bench/Circuits.lean`): chips that call chips, a message of several blocks, and a routing
-   network of `n log n` switches. A fourth, twenty of the chains' signatures, which has private
+   transaction at each size and reject a wrong public word (`tools/reference-prove`). That the
+   verifier rejects a proof with a bit of `sighash` flipped shows that a proof is bound to its
+   public words, and not that `sighash` was signed: a prover can make a proof for the other
+   `sighash` as well.
+   Two circuits with no theorem go through the same witness comparison, for what the proved ones
+   do not have (`Bench/Circuits.lean`): chips that call chips that call chips, and a routing
+   network of `n log n` switches. A third, twenty of the chains' signatures, which has private
    chip inputs, a routing network and copies narrower than a word, is proved and verified as
-   the Merkle path is, and its constraints are compared as the others' are (step 4). This is a
+   the transaction is, and its constraints are compared as the others' are (step 4). This is a
    test of the exporter and of the compiled compiler against an independent reader, not part of
-   the proof: satisfiability is proved in steps 2 and 3. Also in CI, `lake exe check-merkle-path`
-   runs at depths 32, 5, 1 and 0: it compiles the circuit, generates a witness for a test path with
-   the generator completeness is proved of (`Entry.fillAll`), on the private inputs the theorem
-   names, and checks, as `System.check` decides, that it satisfies `C` on the root's public
-   input and does not with
-   a bit of the root's first or last word flipped. `lake exe check-chains` does the same for
-   the chains, whose steps' values are private inputs that live in a chip (`callWhere`), on
-   the statement's public input and not on another key or message, and checks that wrong
-   signatures are rejected. `lake exe check-value-balance` does it for the value balance, with
-   inputs that must be rejected; for one or two actions it also checks that the witness is,
-   word for word, the one the theorem names (`Circuit.generate`), which is too slow to run on
-   the larger circuits.
-   `lake exe check-transaction-without-spend-authority` does it for the transaction, at each
-   size the specification allows, on the independent vectors, with a change to each part of the
-   statement and of an Action that must be rejected. Two must be accepted: a wrong path of a
-   note of value zero, and **another `sighash`**, since no signature is checked.
-   The exported circuit of each size is proved and verified as the Merkle path is. That the
-   reference's verifier then rejects a proof with a bit of `sighash` flipped shows that a proof
-   is bound to its public words, and not that `sighash` was signed: a prover can make a proof
-   for the other `sighash` as well.
+   the proof: satisfiability is proved in steps 2 and 3.
+   Also in CI, `lake exe check-transaction-without-spend-authority` runs at each size the
+   specification allows: it compiles the circuit, generates a witness for the independent vectors
+   with the generator completeness is proved of (`Entry.fillAll`), on the private inputs the
+   theorem names, and checks, as `System.check` decides, that it satisfies `C`, and that it does
+   not with a change to each part of the statement and of an Action. Two changes must be
+   accepted: a wrong path of a note of value zero, and **another `sighash`**, since no signature is
+   checked. `lake exe check-chains` does the same for the chains, whose steps' values are private
+   inputs that live in a chip (`callWhere`), on the statement's public input and not on another
+   key or message, and checks that wrong signatures are rejected.
    Each also checks that the exporter's generator (`Epoch/Check/Witness.lean`), a second
-   implementation that no theorem is about, computes the same witness. What these runs test
+   implementation that no theorem is about, computes the same witness. That it is, word for word,
+   the one the theorem names (`Circuit.generate`) is too slow to check on these circuits, and is
+   checked on a small one (`Epoch/Tests/Generators.lean`). What these runs test
    beyond the theorems is the compiled compiler and the layout of a witness in words.
 4. **Bytes to verifier (outside this repository).** The prover and verifier are
    `epoch-joinsplit`'s. That they read the bytes as the system of step 2, and that an accepted
@@ -219,9 +208,10 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
       `VK.check` accepts (regions in another order, a run split in two, a chip with no calls),
       and the theorem covers each; `check-vk` takes only the exporter's, byte for byte, so that
       one digest names the system. The digest of the verifying key is that hash
-      (`merkle.key`, in `tools/reference-prove`). Their verifier does not bind it yet, but the
+      (the first in each line of `transaction-without-spend-authority.keys`, in
+      `tools/reference-prove`). Their verifier does not bind it yet, but the
       digest of the packed file, which holds the prover's data too: `tools/reference-prove`
-      patches it to take that digest, which is committed (`merkle.packed.key`).
+      patches it to take that digest, which is committed (the second).
 
    The patch (`tools/reference-prove/any-circuit.patch`) changes their verifier in two ways,
    so what CI runs is not their verifier as published. It adds a constructor that takes the
@@ -357,8 +347,7 @@ Of the export, which no theorem is about:
   exporter refuses a program that does otherwise, after it compiles. The reference's builder
   takes the block when it writes the call; this one could. A call's result need not be stored
   to be another call's argument: an argument that reads one frame and no constant is passed
-  straight from the call that made it, as the reference's builder passes one (`export-bench
-  chain DIR 10` stores none of its chained outputs). `route` stores what its network's chip
+  straight from the call that made it, as the reference's builder passes one. `route` stores what its network's chip
   returns by choice.
 - **A call's argument reads one frame.** It is the caller's own values, or one earlier call's
   with no constant: the reference's argument spans say no more.
@@ -369,7 +358,7 @@ Of the export, which no theorem is about:
 - **The reference prover takes no circuit with more copy checks than packets**, in powers of
   two, nor one of fewer than 4,096 checks. The exporter refuses the first when it writes for
   the prover. A circuit of few calls of large chips does not reach 4,096: 19 of the chains'
-  signatures, or a Merkle path of depth 187, are the fewest it takes.
+  signatures are the fewest it takes.
 - **The exporter's time grows faster than the circuit**, as the compiler's does: seconds at the
   transaction's size, and not made to scale past it. Code written inline, not as chip calls,
   grows faster still, in time and memory: a chain of 100 compressions inline takes 12 s and a

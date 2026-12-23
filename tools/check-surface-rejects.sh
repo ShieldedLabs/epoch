@@ -43,22 +43,22 @@ append Statements.lean "theorem readsCompiler : Arithmetization.ceilLog2 1 = 0 :
 refused "a statement that reads a definition outside the audited files" \
   "a statement reads Arithmetization.ceilLog2, in Epoch.Arithmetization.Compile, $unread"
 
-prepend Statements.lean "import Bench.Circuits"
-append Statements.lean "theorem readsBench : Bench.expected 0 = Bench.expected 0 := sorry"
-refused "a statement that reads a definition of another library of this repository" \
-  "a statement reads Bench.expected, in Bench.Circuits, $unread"
+prepend Statements.lean "import Main.Pack"
+append Statements.lean "theorem readsMain : main [] = main [] := sorry"
+refused "a statement that reads a definition outside this repository's library" \
+  "a statement reads main, in Main.Pack, $unread"
 
-prepend Epoch/Spec/ValueBalance.lean "import Main.Pack"
+prepend Epoch/Spec/TransactionWithoutSpendAuthority.lean "import Main.Pack"
 refused "an audited file that imports a file of another library of this repository" \
-  "the audited module Epoch.Spec.ValueBalance imports Main.Pack, which is not audited"
+  "the audited module Epoch.Spec.TransactionWithoutSpendAuthority imports Main.Pack, which is not audited"
 
 append Statements.lean "theorem hypothesis (n : Nat)
-    (h : Examples.MerklePath.circuit n = Examples.MerklePath.circuit 0) : True := sorry"
+    (h : TransactionWithoutSpendAuthority.circuit n = TransactionWithoutSpendAuthority.circuit 0) : True := sorry"
 refused "a named circuit in a hypothesis" \
-  "a statement reads Examples.MerklePath.circuit outside a system it says something of"
+  "a statement reads TransactionWithoutSpendAuthority.circuit outside a system it says something of"
 
 append Statements.lean \
-  "theorem besideSystem : ((Examples.MerklePath.circuit 1).exported false).gateLog = 0 := sorry"
+  "theorem besideSystem : ((TransactionWithoutSpendAuthority.circuit 1).exported false).gateLog = 0 := sorry"
 refused "a named system that the statement reads, and does not say what it accepts" \
   "a statement reads Arithmetization.Circuit.exported outside a system it says something of"
 
@@ -82,14 +82,15 @@ append Statements.lean \
 refused "another program assumed to accept" \
   "a statement reads VK.sameForm, in Epoch.Check.VK, $unread"
 
-append Epoch/Examples/MerklePath.lean "namespace Examples.MerklePath
-scoped macro_rules | \`(Relation \$n) => \`(fun (_ : Transaction.Digest) (_ : PathWitness \$n) => True)
-end Examples.MerklePath"
+append Epoch/Circuits/TransactionWithoutSpendAuthority.lean \
+  "namespace TransactionWithoutSpendAuthority
+scoped macro_rules | \`(Relation \$n) => \`(fun (_ : Statement \$n) (_ : Witness \$n) => True)
+end TransactionWithoutSpendAuthority"
 refused "a macro, outside the audited files, that changes how a statement is read" \
-  "Examples.MerklePath defines syntax, a macro or an elaborator"
+  "Circuits.TransactionWithoutSpendAuthority defines syntax, a macro or an elaborator"
 
 append Statements.lean "/-- A relation that reads a circuit. -/
-def reads (n : Nat) : Prop := ((Examples.MerklePath.circuit n).exported false).gateLog = 0
+def reads (n : Nat) : Prop := ((TransactionWithoutSpendAuthority.circuit n).exported false).gateLog = 0
 theorem readsCircuit : reads 0 := sorry"
 refused "a definition beside the statements that reads a named circuit" \
   "the audited definition reads reads Arithmetization.Circuit.exported, which is named"

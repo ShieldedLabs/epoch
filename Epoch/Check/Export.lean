@@ -2,18 +2,18 @@ import Epoch.Check.Cases
 import Epoch.Check.Transaction
 import Epoch.Check.Witness
 import Epoch.Arithmetization.Exported
-import Epoch.Examples.ValueBalance
 import Epoch.Proofs.R1CS
 
 /-!
 # Export a compiled circuit
 
-`lake exe export-circuit merkle DIR N` compiles the Merkle path example of depth `N` and writes,
-with an honest witness (`DIR/merkle.wit`), two files:
+`lake exe export-circuit transaction-without-spend-authority DIR N` compiles the transaction of
+`N` Actions, 2, 4, 8 or 16, **which checks no signature** and says so each time, and writes, with
+an honest witness (`DIR/NAME.wit`, `NAME` being the circuit's), two files:
 
-- `DIR/merkle.vk`, its verifying key: the constraints and nothing else. `VK.readSystem` says
+- `DIR/NAME.vk`, its verifying key: the constraints and nothing else. `VK.readSystem` says
   what it means, and `lake exe check-vk` checks that it is the circuit's.
-- `DIR/merkle.pk`, what the prover needs beyond it: the witness program, the tree of calls and
+- `DIR/NAME.pk`, what the prover needs beyond it: the witness program, the tree of calls and
   the chips' names. No theorem is about it, and soundness rests on it until the reference
   reads the two files: their verifier takes one file packed from both, and a crafted one can
   change the constraints packed. `reference-constraints` and the packed file's committed
@@ -21,11 +21,9 @@ with an honest witness (`DIR/merkle.wit`), two files:
 
 The fields are those of the flat `IWK1` kernel format of ShieldedLabs/epoch-joinsplit, encoded as
 there, so that its kernels can be run on a circuit this builder emits. `export-circuit chains
-DIR` writes the chains example, `balance DIR N` the value balance, and
-`transaction-without-spend-authority DIR N` the transaction of `N` Actions, 2, 4, 8 or 16, which
-has no signature: it says so each time. `writeCircuit` writes any
-circuit; the circuits measured against the reference, which have no theorem, are outside
-the library (`Bench/Circuits.lean`, `lake exe export-bench`).
+DIR` writes the chains example. `writeCircuit` writes any circuit; the circuits measured against
+the reference, which have no theorem, are outside the library (`Bench/Circuits.lean`,
+`lake exe export-bench`).
 
 `tools/reference-witness` runs their witness generator on what is written and compares its
 witness with ours, and `tools/reference-prove` proves and verifies it with their prover. How a chip system maps to their kernel:
@@ -580,11 +578,6 @@ def writeCircuit (dir : System.FilePath) (name : String) (circuit : Circuit)
     key_bytes={key.size} prover_bytes={prover.size} ({← since} ms)"
   return 0
 
-/-- Writes the Merkle path circuit of depth `n` and a witness of it to `dir`. -/
-def runMerkle (dir : System.FilePath) (n : Nat) : IO UInt32 :=
-  let (_, publics, privates) := Check.merkleCase n
-  writeCircuit dir "merkle" (Examples.MerklePath.circuit n) publics privates
-
 /-- Writes the chains example and a witness of it. -/
 def runChains (dir : System.FilePath) : IO UInt32 := do
   let some (x, w) := Check.chainsCase 0 | do
@@ -592,16 +585,6 @@ def runChains (dir : System.FilePath) : IO UInt32 := do
     return 1
   let publics := (Array.ofFn fun j : Fin 8 => (Examples.Chains.encodePublic x j).toNat)
   writeCircuit dir "chains" Examples.Chains.circuit publics (Examples.Chains.inputNumbers x w)
-
-/-- Writes the value balance of `n` actions, and a witness of it for values that balance: new
-values of nothing, and spent ones that add up to a positive balance. -/
-def runBalance (dir : System.FilePath) (n : Nat) : IO UInt32 :=
-  let olds := (List.range n).map fun i => 3 * i + 1
-  let x : Examples.ValueBalance.Statement :=
-    { balance := .ofNat 64 (olds.foldl (· + ·) 0), enableSpends := true, enableOutputs := false }
-  let publics := Array.ofFn fun j : Fin 2 => (Examples.ValueBalance.encodePublic x j).toNat
-  writeCircuit dir "balance" (Examples.ValueBalance.circuit n) publics
-    (olds.flatMap fun old => [old, 0])
 
 /-- The name of the transaction's circuit, in commands and of its files: it says what is not
 checked, so that no one takes the files for the whole transaction's. -/
@@ -618,17 +601,13 @@ def runTransaction (dir : String) (N : Nat) : IO UInt32 := do
   writeCircuit dir transactionName (TransactionWithoutSpendAuthority.circuit N)
     (words.toArray.map (·.toNat)) (Check.Transaction.inputNumbers w)
 
-/-- `export-circuit merkle DIR N`, `balance DIR N`, `chains DIR`, or
-`transaction-without-spend-authority DIR N`. -/
+/-- `export-circuit chains DIR` or `export-circuit transaction-without-spend-authority DIR N`. -/
 def main (args : List String) : IO UInt32 :=
   match args with
-  | ["merkle", dir, n] => Check.Export.runMerkle dir n.toNat!
-  | ["balance", dir, n] => Check.Export.runBalance dir n.toNat!
   | ["chains", dir] => Check.Export.runChains dir
   | ["transaction-without-spend-authority", dir, n] => Check.Export.runTransaction dir n.toNat!
   | _ => do
-    IO.eprintln "usage: export-circuit merkle DIR N | balance DIR N | chains DIR | \
-      transaction-without-spend-authority DIR N"
+    IO.eprintln "usage: export-circuit chains DIR | transaction-without-spend-authority DIR N"
     return 2
 
 end Check.Export

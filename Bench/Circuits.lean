@@ -1,6 +1,5 @@
 import Epoch.Check.Export
 import Epoch.Gadgets.Route
-import Epoch.Examples.ValueBalance
 import Epoch.Examples.Chains
 
 /-!
@@ -13,14 +12,11 @@ part of what a proof is about.
 
 `lake exe export-bench chain DIR N [inline|private]` writes a chain of `N` BLAKE3 compressions,
 as calls of the compression chip, inline, or with a private block of each call's own in the
-chip's columns. `export-bench mix DIR COMPRESSIONS PATHS DEPTH [ACTIONS]`
-writes a circuit shaped like a transaction, and `export-bench signatures DIR COUNT` the chains
-example `COUNT` times in one circuit, which is large enough for the reference prover where the
-example alone is not; `export-bench nested DIR COUNT` writes chips that call chips,
-`export-bench blocks DIR COUNT` the hash of a message of `COUNT` blocks, and
-`export-bench benes DIR K [WIDTH LAYERS]` a routing network on `2 ^ K` items. Each is
-written as `Check.Export.writeCircuit`
-writes the examples.
+chip's columns. `export-bench signatures DIR COUNT` writes the chains example `COUNT` times in
+one circuit, which is large enough for the reference prover where the example alone is not;
+`export-bench nested DIR COUNT` chips that call chips; and `export-bench benes DIR K
+[WIDTH LAYERS]` a routing network on `2 ^ K` items. Each is written as
+`Check.Export.writeCircuit` writes the others.
 -/
 
 open Arithmetization R1CS
@@ -76,75 +72,6 @@ def privateChainCase (n : Nat) : Circuit × Array Nat × List Nat :=
   let last := (List.range n).foldl (fun cv call => Blake3.chainingValue cv (block call) 0 64 0) cv
   (Circuit.of 4 (privateChain n), Check.publicWords (last.toList.map (·.toNat)),
     cv.toList.map (·.toNat) ++ (List.range n).flatMap fun call => (block call).toList.map (·.toNat))
-
-/-! ## A circuit shaped like a transaction
-
-Compressions and Merkle paths in one circuit, in the proportions of the transaction: a layout
-that is fastest in a circuit of Merkle paths alone need not be fastest here, because each
-distinct chip of a compression's size has a cost of its own in the prover, whatever its number
-of calls. Each path is one chip, as the reference lays it out. -/
-
-namespace Mix
-
-open Gadgets Gadgets.Blake3
-
-/-- A Merkle path of depth `depth` as one chip, as the reference has it: the swaps' rows are
-the chip's, once for every path, and each hash is a call of the compression chip. The leaf is
-the chip's input, and the siblings and bits are private inputs in its frame. It returns the
-root and the path, each layer's sibling and position bit, so that a caller can read the
-private inputs back. -/
-def pathChip (depth : Nat) : Template (Vector (Value 32) 8)
-    (Vector (Value 32) 8 × Vector (Vector (Value 32) 8 × Value 1) depth) :=
-  Template.of s!"merkle path {depth}" fun leaf => do
-    let (path, root) ← notePath depth leaf
-    return (root, path)
-
-/-- `compressions` compressions of one private block in a chain, then `paths` Merkle paths of
-depth `depth` from private leaves, then, if `actions` is not zero, the value balance of that
-many actions. The last chaining value and each root are public, and then the balance and the
-word of flags. -/
-def program (compressions paths depth actions : Nat) {n : Nat}
-    (publics : Vector (Value 64) n) : CircuitM (List (Vector (Value 32) 8)) := do
-  let word (j : Nat) := publics.toArray.getD j (Value.constant 64 0)
-  let cv ← privateInputs 8 32
-  let block ← privateInputs 16 32
-  let last ← (List.range compressions).foldlM (fun cv _ =>
-    call compression
-      (cv, block, Value.constant 64 0, Value.constant 32 64, Value.constant 32 0)) cv
-  let roots ← (List.range paths).mapM fun _ => do
-    let leaf ← privateInputs 8 32
-    let (root, _) ← call (pathChip depth) leaf
-    return root
-  if actions ≠ 0 then
-    let _ ← Examples.ValueBalance.program actions
-      #v[word (4 * (paths + 1)), word (4 * (paths + 1) + 1)]
-  let outs := last :: roots
-  let _ ← outs.zipIdx.mapM fun (out, k) =>
-    assertPublicWords out (Vector.ofFn fun j : Fin 4 => word (4 * k + j.val))
-  return outs
-
-/-- Writes the circuit and a witness of it, from arbitrary private inputs. -/
-def run (dir : System.FilePath) (compressions paths depth actions : Nat) :
-    IO UInt32 := do
-  let n := 4 * (paths + 1) + (if actions = 0 then 0 else 2)
-  let prog := program compressions paths depth actions (n := n)
-  let circuit := Circuit.of n prog
-  let outs := ((prog (publicValues n)).run (Circuit.start n)).1
-  let many := (List.range (30 * (compressions + paths * (depth + 1) + actions) + 64)).map fun i =>
-    (0x9E3779B9 * (i + 1) + 0x85EBCA6B * (i / 7)) % 2 ^ 32
-  -- Run the generator once to count the private inputs taken and to read the public values.
-  let s := Check.Witness.entries 0 { privates := many } circuit.log
-  let privates := many.take (many.length - s.privates.length)
-  let publics := outs.flatMap fun out => (Check.publicWords
-    (out.toList.map fun word => Check.Witness.eval s 0 word.term)).toList
-  -- The balance of the values, which are the last private inputs taken, and both flags.
-  let values := privates.drop (privates.length - 2 * actions)
-  let side (k : Nat) := (values.zipIdx.filter fun (_, i) => i % 2 == k).foldl (· + ·.1) 0
-  let balance := (2 ^ 64 + side 0 - side 1) % 2 ^ 64
-  let publics := if actions = 0 then publics else publics ++ [balance, 3]
-  Check.Export.writeCircuit dir "mix" circuit publics.toArray privates
-
-end Mix
 
 /-! ## The chains example, many times
 
@@ -233,51 +160,6 @@ def run (dir : System.FilePath) (count : Nat) : IO UInt32 := do
   Check.Export.writeCircuit dir "nested" circuit publics privates
 
 end Nested
-
-/-! ## A message of several blocks
-
-The examples hash one block. A message of more is a chain of the same chip's calls, each from
-the chaining value before it, with the flags of its place: nothing of the builder is particular
-to one block. The public value is checked here, as the circuit is written, to be the
-specification's hash of the message (`Blake3.hashWords`). No theorem is about this circuit. -/
-
-namespace Blocks
-
-open Gadgets Gadgets.Blake3
-
-/-- The flags of block `j` of `count`, in one chunk that is the whole message. -/
-def flags (count j : Nat) : Nat :=
-  (if j = 0 then 1 else 0) + (if j + 1 = count then 2 + 8 else 0)
-
-/-- The hash of a private message of `count` whole blocks, at most 16: a compression for each
-block. The hash is public. -/
-def program (count : Nat) (publics : Vector (Value 64) 4) : CircuitM (Vector (Value 32) 8) := do
-  let blocks ← (List.range count).mapM fun _ => privateInputs 16 32
-  let start : Vector (Value 32) 8 := Vector.ofFn fun i => Value.constant 32 (_root_.Blake3.IV[i]).toNat
-  let last ← blocks.zipIdx.foldlM (fun cv (block, j) =>
-    call compression (cv, block, Value.constant 64 0, Value.constant 32 64,
-      Value.constant 32 (flags count j))) start
-  assertPublicWords last publics
-  return last
-
-/-- Writes the circuit and a witness of it, from an arbitrary message, if the hash the circuit
-computes is the specification's. -/
-def run (dir : System.FilePath) (count : Nat) : IO UInt32 := do
-  let circuit := Circuit.of 4 (program count)
-  let out := ((program count (publicValues 4)).run (Circuit.start 4)).1
-  let privates := (List.range (16 * count)).map fun i =>
-    (0x9E3779B9 * (i + 1) + 0x85EBCA6B * (i / 7)) % 2 ^ 32
-  let s := Check.Witness.entries 0 { privates } circuit.log
-  let hash := out.toList.map fun word => Check.Witness.eval s 0 word.term
-  let wanted := (_root_.Blake3.hashWords _root_.Blake3.IV 0
-    (privates.map (BitVec.ofNat 32)) (64 * count)).toList.map (·.toNat)
-  if hash != wanted then
-    IO.eprintln s!"the circuit's hash is not the specification's: {hash}, {wanted}"
-    return 1
-  IO.println s!"the hash of {64 * count} bytes is the specification's"
-  Check.Export.writeCircuit dir "blocks" circuit (Check.publicWords hash) privates
-
-end Blocks
 
 /-! ## A routing network of `n log n` switches
 
@@ -398,18 +280,11 @@ def run (dir : System.FilePath) (k w layers : Nat) : IO UInt32 := do
 end Benes
 
 /-- `export-bench chain DIR N [inline|private]`, `export-bench signatures DIR COUNT`,
-`export-bench nested DIR COUNT`, `export-bench blocks DIR COUNT`, `export-bench benes DIR K [WIDTH LAYERS]`,
-`export-bench mix DIR COMPRESSIONS PATHS DEPTH [ACTIONS]`. -/
+`export-bench nested DIR COUNT`, `export-bench benes DIR K [WIDTH LAYERS]`. -/
 def main (args : List String) : IO UInt32 :=
   match args with
-  | "mix" :: dir :: compressions :: paths :: depth :: rest =>
-    if rest.length ≤ 1 then
-      Mix.run dir compressions.toNat! paths.toNat! depth.toNat!
-        ((rest.head?.bind String.toNat?).getD 0)
-    else do IO.eprintln "mix: too many arguments"; return 2
   | ["signatures", dir, count] => runSignatures dir count.toNat!
   | ["nested", dir, count] => Nested.run dir count.toNat!
-  | ["blocks", dir, count] => Blocks.run dir count.toNat!
   | ["benes", dir, k] => Benes.run dir k.toNat! 4 1
   | ["benes", dir, k, w, layers] => Benes.run dir k.toNat! w.toNat! layers.toNat!
   | ["chain", dir, n] => runChain dir n.toNat! true
@@ -418,8 +293,8 @@ def main (args : List String) : IO UInt32 :=
     let (circuit, publics, privates) := privateChainCase n.toNat!
     Check.Export.writeCircuit dir "private" circuit publics privates
   | _ => do
-    IO.eprintln "usage: export-bench chain DIR N [inline|private] | signatures DIR COUNT | nested DIR COUNT | \
-      blocks DIR COUNT | benes DIR K [WIDTH LAYERS] | mix DIR COMPRESSIONS PATHS DEPTH [ACTIONS]"
+    IO.eprintln "usage: export-bench chain DIR N [inline|private] | signatures DIR COUNT | \
+      nested DIR COUNT | benes DIR K [WIDTH LAYERS]"
     return 2
 
 end Bench

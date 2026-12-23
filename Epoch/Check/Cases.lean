@@ -1,4 +1,3 @@
-import Epoch.Examples.MerklePath
 import Epoch.Examples.Chains
 
 /-!
@@ -12,24 +11,6 @@ open Arithmetization
 /-- Eight 32-bit words as four 64-bit public words, a pair to a word, low half first. -/
 def publicWords (words : List Nat) : Array Nat :=
   ((List.range 4).map fun j => words.getD (2 * j) 0 + 2 ^ 32 * words.getD (2 * j + 1) 0).toArray
-
-/-- A leaf, position and path of depth `n` to test with. -/
-def merkleWitness (n : Nat) : Examples.MerklePath.PathWitness n :=
-  let digest (seed : Nat) : Transaction.Digest :=
-    Vector.ofFn fun i => BitVec.ofNat 8 (seed * 131 + i.val * 7 + 3)
-  { leaf := digest 1
-    bits := Vector.ofFn fun l => l.val % 3 == 1
-    sib := Vector.ofFn fun l => digest (l.val + 2) }
-
-/-- A Merkle path of depth `n` to test with: the root of `merkleWitness n`, and the circuit's
-public and private inputs as numbers, the root's words and the leaf's, each sibling's and each
-position bit. -/
-def merkleCase (n : Nat) : Transaction.Digest × Array Nat × List Nat :=
-  let w := merkleWitness n
-  let root := Transaction.merkleRoot w.leaf (Examples.MerklePath.posOf w.bits.toList) w.sib.toList
-  let words (d : Transaction.Digest) := (Blake3.keyWords d).toList.map (·.toNat)
-  (root, publicWords (words root),
-    words w.leaf ++ (w.sib.toList.zip w.bits.toList).flatMap fun (s, b) => words s ++ [b.toNat])
 
 open Examples.Chains in
 /-- A seed, message and signature to test with, whose counter is the first from `first` with

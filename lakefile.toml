@@ -34,14 +34,6 @@ name = "check-vk"
 root = "Main.VK"
 
 [[lean_exe]]
-name = "check-merkle-path"
-root = "Main.MerklePath"
-
-[[lean_exe]]
-name = "check-value-balance"
-root = "Main.ValueBalance"
-
-[[lean_exe]]
 name = "check-chains"
 root = "Main.Chains"
 

@@ -1,5 +1,3 @@
-import Epoch.Examples.MerklePath
-import Epoch.Examples.ValueBalance
 import Epoch.Examples.Chains
 import Epoch.Circuits.TransactionWithoutSpendAuthority
 import Epoch.Check.VK
@@ -22,31 +20,6 @@ either: whatever it does, the theorem says what follows.
 
 This module is not part of the `Epoch` library: it is built only by `lake comparator`.
 -/
-
-namespace Examples.MerklePath
-
-/-- The Merkle path's system, at depth `n`, as it is exported, takes the root's four public
-words. Every leaf, position and path is held, at fixed places, by a vector that satisfies it
-on their Merkle root; and whatever satisfies it holds, at those places, a leaf, position and
-path whose Merkle root is the public input's. -/
-theorem decodes (n : Nat) (forProver : Bool) :
-    ((circuit n).exported forProver).Decodes encodePublic (PathWitness.bitCount n)
-      PathWitness.toBits (Relation n) := sorry
-
-end Examples.MerklePath
-
-namespace Examples.ValueBalance
-
-/-- The value balance's system, for at least one action and fewer than `2 ^ 63`, as it is
-exported, takes two public words. Values that are zero unless their kind is enabled and have a
-statement's balance are held, at fixed places, by a vector that satisfies it on the statement;
-and whatever satisfies it holds such values, at those places, for the public input's
-statement. -/
-theorem decodes (n : Nat) (h0 : 0 < n) (hn : n < 2 ^ 63) (forProver : Bool) :
-    ((circuit n).exported forProver).Decodes encodePublic (valuesBitCount n) valuesBits
-      (Relation n) := sorry
-
-end Examples.ValueBalance
 
 namespace Examples.Chains
 

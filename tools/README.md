@@ -15,7 +15,8 @@ be deleted without touching the Lean code.
   than its own (`Epoch/TRUST.md`, step 4, says what the patch changes).
   `reference-prove digests DIR/NAME` prints the two digests of a circuit whose digests are not
   committed, for `measure.sh`; it checks nothing of the circuit's identity.
-- `measure.sh WORKERS REPS KIND ARGS...`: exports a circuit of `Bench/Circuits.lean` and prints
+- `measure.sh WORKERS REPS KIND ARGS...`: exports the transaction's circuit, or one of
+  `Bench/Circuits.lean`, and prints
   the reference's proving and verifying times for it. Its header has examples.
 
 The digests of the transaction without spend authority, at 2, 4, 8 and 16 Actions, are in
@@ -28,10 +29,7 @@ domain is fixed at 2^21 words, and all but a few per cent of each time is that d
 | Circuit | Command | 1 worker | 6 workers |
 |---|---|---|---|
 | 20 chains signatures | `measure.sh N 9 signatures 20` | 303 ms | 85 ms |
-| 421 compressions, 16 paths of depth 32, 16 actions | `measure.sh N 9 mix 421 16 32 16` | 312 ms | 91 ms |
+| transaction without spend authority, 16 Actions | `measure.sh N 9 transaction-without-spend-authority 16` | 271 ms | 79 ms |
 
-Neither is a like-for-like comparison with the reference's own circuit, and the second is not
-the whole transaction: it has the transaction's 933 compressions, but not the signature's
-routing network, which is most of the transaction's key (`Epoch/TRUST.md`, "Known costs").
-With it, the key is about 13.8 MB against 1.4 MB, and verifying about 0.45 ms longer; proving
-takes the same time.
+Neither is a like-for-like comparison with the reference's own circuit: the transaction has no
+signature here, whose routing network would be most of its key (`Epoch/TRUST.md`, "Known costs").

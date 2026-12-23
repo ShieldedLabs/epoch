@@ -89,21 +89,8 @@ jobs:
             exit 1
           fi
 
-      # Compiled code: the witness generator's witness satisfies the compiled
-      # Merkle path, and a wrong public input does not.
-      - name: Check the Merkle path's witness generator
-        run: |
-          lake exe check-merkle-path 32
-          lake exe check-merkle-path 5
-          lake exe check-merkle-path 1
-          lake exe check-merkle-path 0
-
-      # Compiled code: the same for carries, guards and narrow public values.
-      - name: Check the value balance's witness generator
-        run: |
-          lake exe check-value-balance 16
-          lake exe check-value-balance 1
-      # Compiled code: the same for the chains.
+      # Compiled code: the witness generator's witness satisfies the compiled chains, and wrong
+      # public or private inputs' does not.
       - name: Check the chains' witness generator
         run: lake exe check-chains
 
@@ -122,79 +109,29 @@ jobs:
       # A check of correctness: no time is asserted.
       - name: Check the export against the reference's witness generator
         run: |
-          lake exe export-circuit merkle "$RUNNER_TEMP/merkle" 5
           lake exe export-circuit chains "$RUNNER_TEMP/chains"
-          lake exe export-circuit balance "$RUNNER_TEMP/balance" 16
-          # The least sizes: a Merkle path with no level, and one value balanced.
-          lake exe export-circuit merkle "$RUNNER_TEMP/merkle0" 0
-          lake exe export-circuit balance "$RUNNER_TEMP/balance1" 1
-          # No theorem is about these. They are here for what the three above do not have:
-          # chips that call chips, and values a caller takes from its calls; a message of
-          # several blocks, whose hash must be the specification's; and a routing network of
-          # n log n switches, whose settings must make the order wanted.
+          # No theorem is about these. They are here for what the chains do not have: chips that
+          # call chips that call chips, and a routing network of n log n switches, whose settings
+          # must make the order wanted.
           lake exe export-bench nested "$RUNNER_TEMP/nested" 2
-          lake exe export-bench blocks "$RUNNER_TEMP/blocks" 3
           lake exe export-bench benes "$RUNNER_TEMP/benes" 4
           # Their loader reads one file. To be deleted with `Epoch/Check/Pack.lean`.
-          for circuit in merkle/merkle merkle0/merkle balance/balance balance1/balance \
-              chains/chains nested/nested blocks/blocks benes/benes; do
+          for circuit in chains/chains nested/nested benes/benes; do
             lake exe pack-iwk1 "$RUNNER_TEMP/$circuit"
           done
           cd tools/reference-witness
           cargo build --release --locked
-          for circuit in merkle/merkle merkle0/merkle balance/balance balance1/balance \
-              chains/chains nested/nested blocks/blocks benes/benes; do
+          for circuit in chains/chains nested/nested benes/benes; do
             target/release/reference-witness "$RUNNER_TEMP/$circuit"
           done
 
-      # Compiled code: each exported file of a circuit with a theorem, read back from disk, is
-      # that circuit's verifying key. `VK.check_decodes` says what follows when `VK.check` is
-      # true of a file; that it is true of these, and so that the theorem is of something, is
+      # Compiled code: the exported file of a circuit with a theorem, read back from disk, is
+      # that circuit's verifying key; the transaction's are checked below. `VK.check_decodes` says what follows when `VK.check` is
+      # true of a file; that it is true of this, and so that the theorem is of something, is
       # this step. With `fields`, it must also refuse the file with each field changed.
-      - name: Check that the exported files are their circuits' verifying keys
+      - name: Check that the chains' exported file is their verifying key
         run: |
-          lake exe check-vk fields merkle 5 "$RUNNER_TEMP/merkle/merkle.vk"
-          lake exe check-vk fields merkle 0 "$RUNNER_TEMP/merkle0/merkle.vk"
-          lake exe check-vk fields balance 16 "$RUNNER_TEMP/balance/balance.vk"
-          lake exe check-vk fields balance 1 "$RUNNER_TEMP/balance1/balance.vk"
           lake exe check-vk fields chains "$RUNNER_TEMP/chains/chains.vk"
-          # The Merkle path at the tree's depth.
-          lake exe export-circuit merkle "$RUNNER_TEMP/merkle32" 32
-          lake exe check-vk fields merkle 32 "$RUNNER_TEMP/merkle32/merkle.vk"
-
-      # The exported Merkle path, proved and verified by that prover, which also rejects the
-      # proof on a wrong public word. The depth is enough to give the circuit the 4,096 checks
-      # below which their loader does not pack copies (187 is the least). The key is checked to
-      # be the circuit's and to have the digest committed (`merkle.key`). Their verifier is pinned
-      # to the digest of the packed file, committed too (`merkle.packed.key`), and refuses another
-      # circuit's.
-      - name: Prove and verify the exported Merkle path
-        run: |
-          export EPOCH_EXPORT_FOR_PROVER=1
-          lake exe export-circuit merkle "$RUNNER_TEMP/prove" 200
-          lake exe export-circuit merkle "$RUNNER_TEMP/other" 199
-          # With the layout made for the prover, whose copies are packed in runs. Changing each
-          # field of the key proved takes minutes, so the fields are changed in the key at depth
-          # 4, whose sampled copy checks include runs; at an odd depth they would not.
-          lake exe check-vk merkle 200 "$RUNNER_TEMP/prove/merkle.vk"
-          lake exe export-circuit merkle "$RUNNER_TEMP/prove4" 4
-          lake exe check-vk fields merkle 4 "$RUNNER_TEMP/prove4/merkle.vk"
-          lake exe export-bench signatures "$RUNNER_TEMP/signatures" 20
-          # To be deleted with `Epoch/Check/Pack.lean`.
-          lake exe pack-iwk1 "$RUNNER_TEMP/prove/merkle" "$RUNNER_TEMP/other/merkle"
-          lake exe pack-iwk1 "$RUNNER_TEMP/signatures/signatures"
-          cd tools/reference-prove
-          ./setup.sh
-          cargo build --release --locked
-          target/release/reference-prove "$RUNNER_TEMP/prove/merkle" "$(cat merkle.key)" \
-            "$(cat merkle.packed.key)" "$RUNNER_TEMP/other/merkle" 2
-          # The export made for the prover, with its padding, against their witness generator.
-          ../reference-witness/target/release/reference-witness --padded "$RUNNER_TEMP/prove/merkle"
-          # The same for twenty of the chains' signatures, which no theorem is about: a circuit
-          # with private chip inputs, a routing network and copies narrower than a word, which
-          # the Merkle path does not have.
-          target/release/reference-prove "$RUNNER_TEMP/signatures/signatures" \
-            "$(cat signatures.key)" "$(cat signatures.packed.key)" "$RUNNER_TEMP/other/merkle" 2
 
       # The transaction WITHOUT SPEND AUTHORITY, at each size: the exported key is the circuit's,
       # the reference's generator computes the Lean witness and rejects mutations of it, and its
@@ -206,6 +143,7 @@ jobs:
       - name: Prove and verify the exported transaction without spend authority
         run: |
           export EPOCH_EXPORT_FOR_PROVER=1
+          (cd tools/reference-prove && ./setup.sh && cargo build --release --locked)
           name=transaction-without-spend-authority
           for n in 2 4 8 16; do
             lake exe export-circuit "$name" "$RUNNER_TEMP/tx$n" "$n"
@@ -221,14 +159,26 @@ jobs:
               "$key" "$packed" "$RUNNER_TEMP/tx$other/$name" 2
           done < "tools/reference-prove/$name.keys"
 
+      # The same for twenty of the chains' signatures, which no theorem is about: a circuit with
+      # private chip inputs, a routing network and copies narrower than a word, which the
+      # transaction does not have.
+      - name: Prove and verify twenty of the chains' signatures
+        run: |
+          export EPOCH_EXPORT_FOR_PROVER=1
+          lake exe export-bench signatures "$RUNNER_TEMP/signatures" 20
+          lake exe pack-iwk1 "$RUNNER_TEMP/signatures/signatures"
+          cd tools/reference-prove
+          target/release/reference-prove "$RUNNER_TEMP/signatures/signatures" \
+            "$(cat signatures.key)" "$(cat signatures.packed.key)" \
+            "$RUNNER_TEMP/tx2/transaction-without-spend-authority" 2
+
       # The constraints that prover's loader holds for each packed file, in the form its verifier
       # evaluates, are those Lean reads from the verifying key. Only those made for the prover
       # are large enough to have the packed copies its verifier uses. Then a listing with one bit flipped must be
       # refused, for the reason expected: the check is seen to fail.
       - name: Check that the reference reads the constraints Lean reads
         run: |
-          for circuit in merkle/merkle merkle0/merkle balance/balance balance1/balance \
-              chains/chains nested/nested blocks/blocks benes/benes prove/merkle \
+          for circuit in chains/chains nested/nested benes/benes \
               signatures/signatures tx{2,4,8,16}/transaction-without-spend-authority; do
             stem="$RUNNER_TEMP/$circuit"
             lake exe check-vk list "$stem.vk" "$stem.list"

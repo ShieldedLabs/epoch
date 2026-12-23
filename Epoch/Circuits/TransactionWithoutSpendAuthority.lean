@@ -173,7 +173,7 @@ structure Handles (N : Nat) where
 
 /-- The circuit program for `N` Actions, given its public words. The word of flags is zero above
 its two flags; `ivk` is derived from the private `ak` and `nk`; and the sums the Actions end with
-are equal, which is the value balance (`Gadgets.valueBalance`). **Nothing reads `sighash`, public
+are equal, which is the value balance (`Gadgets.startSums`). **Nothing reads `sighash`, public
 words 0 to 3.** -/
 def program (N : Nat) (publics : Vector (Value 64) (publicWordCount N)) :
     CircuitM (Handles N) := do

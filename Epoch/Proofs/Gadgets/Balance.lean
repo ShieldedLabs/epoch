@@ -2,12 +2,12 @@ import Epoch.Gadgets.Balance
 import Epoch.Proofs.Arithmetization.Honest
 
 /-!
-# The value balance gadget balances values
+# The value balance's gadgets balance values
 
-`valueBalance_spec`: each value is zero unless its kind is enabled, and the two 128-bit sums end
-equal (`balanceEnds`). `balance_of_ends` reads that as the statement's equation over the
-integers, for fewer than `2 ^ 63` values, and `ends_of_balance` is its converse, for
-completeness.
+`addValues_spec`: each value is zero unless its kind is enabled, and is added to its 128-bit sum.
+`balanceEnds` is what the sums end as, from the balance and the values. `balance_of_ends` reads
+their being equal as the statement's equation over the integers, for fewer than `2 ^ 63` values,
+and `ends_of_balance` is its converse, for completeness.
 -/
 
 namespace Gadgets
@@ -41,29 +41,10 @@ theorem assertZeroUnless_spec (enabled : Value 1) (v : Value 64) :
     have := congrArg (·.getLsbD i) h
     simpa [wordOf, eval_broadcast, eval_xor, eval_constant, hi, hen] using this
 
-/-- What a balance step's inputs mean. -/
-abbrev BalanceMeaning := BitVec 64 × BitVec 64 × BitVec 128 × BitVec 128 × BitVec 64
-
 /-- The spent value `old` is zero unless bit 0 of the word `flags` is set, and the new value `new`
 is zero unless bit 1 is. -/
 def Enabled (flags old new : BitVec 64) : Prop :=
   (flags.extractLsb' 0 1 = 1 ∨ old = 0) ∧ (flags.extractLsb' 1 1 = 1 ∨ new = 0)
-
-/-- The word `flags` is zero above its two flags, the spent value `old` is zero unless bit 0 of
-it is set, and the new value `new` is zero unless bit 1 is. -/
-def Guarded (flags old new : BitVec 64) : Prop :=
-  flags.extractLsb' 2 62 = 0 ∧ Enabled flags old new
-
-/-- A balance step's flags and values are `Guarded`. -/
-def BalanceGuards : BalanceMeaning → Prop
-  | (old, new, _, _, flags) => Guarded flags old new
-
-/-- What a balance step shows of what its inputs and result mean: each sum has its value added,
-and a value is zero unless its kind is enabled. -/
-def BalanceStep : BalanceMeaning → BitVec 128 × BitVec 128 → Prop
-  | (old, new, sumOld, sumNew, flags), out =>
-    out = (sumOld + old.setWidth 128, sumNew + new.setWidth 128) ∧
-      BalanceGuards (old, new, sumOld, sumNew, flags)
 
 /-- `assertFlags flags`: the word is zero above its two flags. -/
 theorem assertFlags_spec (flags : Value 64) :
@@ -88,25 +69,6 @@ theorem addValues_spec (old new : Value 64) (sumOld sumNew : Value 128) (flags :
   rw [wordOf_slice env _ (by decide)] at hgs hgo
   exact ⟨Prod.ext (by rw [hold, wordOf_widen]) (by rw [hnew, wordOf_widen]), hgs, hgo⟩
 
-/-- The balance step's program shows `BalanceStep` of its inputs and result. -/
-theorem balanceStepOf_spec (inputs : BalanceInputs) :
-    Spec (balanceStepOf inputs) fun out env =>
-      BalanceStep (Wires.read env inputs) (Wires.read env out) := by
-  obtain ⟨old, new, sumOld, sumNew, flags⟩ := inputs
-  exact Spec.seq (assertFlags_spec flags) fun _ =>
-    (addValues_spec old new sumOld sumNew flags).mono fun _ _ h hflags => ⟨h.1, hflags, h.2⟩
-
-/-- **A balance step**: `BalanceStep` holds of the values it returns, the sums and flags it
-is given, and the sums it returns. -/
-theorem balanceStep_spec (flags : Value 64) (sums : Value 128 × Value 128) :
-    Spec (balanceStep flags sums) fun r env =>
-      BalanceStep (wordOf env r.1.1, wordOf env r.1.2, wordOf env sums.1, wordOf env sums.2,
-        wordOf env flags) (wordOf env r.2.1, wordOf env r.2.2) := by
-  unfold balanceStep
-  exact Spec.seq (callWhere_spec_args (I := BalanceInputs) (O := Value 128 × Value 128)
-    (program := balanceStepOf) (R := fun i o => BalanceStep i o) balanceStepOf_spec _ _)
-    fun ⟨⟨old, new, sumOld, sumNew, fl⟩, out⟩ => Spec.pure fun env h => h
-
 /-- The sums after one more pair of values. -/
 def balanceNext (sums : BitVec 128 × BitVec 128) (v : BitVec 64 × BitVec 64) :
     BitVec 128 × BitVec 128 :=
@@ -122,48 +84,12 @@ def balanceEnds (b : BitVec 64) (values : List (BitVec 64 × BitVec 64)) :
     BitVec 128 × BitVec 128 :=
   values.foldl balanceNext (balanceStart b)
 
-/-- The steps of a value balance: the sums they return are those they start from with the
-values they return added, each of which is zero unless its kind is enabled. -/
-theorem balanceSteps_spec (n : Nat) (flags : Value 64) (init : Value 128 × Value 128) :
-    Spec (chainM (fun (_ : Fin n) sums => balanceStep flags sums) init)
-      fun r env =>
-        (wordOf env r.2.1, wordOf env r.2.2) = (List.ofFn fun i : Fin n =>
-            (wordOf env r.1[i].1, wordOf env r.1[i].2)).foldl balanceNext
-              (wordOf env init.1, wordOf env init.2) ∧
-          ∀ i : Fin n, Guarded (wordOf env flags) (wordOf env r.1[i].1) (wordOf env r.1[i].2) :=
-  Spec.chainM
-    (step := fun (_ : Fin n) sums => balanceStep flags sums)
-    (fun (sums : Value 128 × Value 128) env => (wordOf env sums.1, wordOf env sums.2)) balanceNext
-    (fun _ (v : Value 64 × Value 64) env => (wordOf env v.1, wordOf env v.2))
-    (fun _ v env => Guarded (wordOf env flags) (wordOf env v.1) (wordOf env v.2))
-    (fun _ sums => (balanceStep_spec flags sums).mono fun _ _ h =>
-      ⟨h.1, h.2⟩) init
-
 /-- What the sums a balance starts from mean. -/
 theorem wordOf_start (env : Env) (balance : Value 64) :
     (wordOf env (startSums balance).1, wordOf env (startSums balance).2) =
       balanceStart (wordOf env balance) := by
   rw [startSums, wordOf_constant, wordOf_widen, wordOf_xor, wordOf_constant]
   rfl
-
-/-- **The value balance, in 128 bits.** At every step the word of flags is zero above its two
-flags and a value is zero unless its kind is enabled, and the sums end equal. -/
-theorem valueBalance_spec (n : Nat) (flags balance : Value 64) :
-    Spec (valueBalance n flags balance) fun values env =>
-      (∀ i : Fin n, Guarded (wordOf env flags) (wordOf env values[i].1)
-        (wordOf env values[i].2)) ∧
-      (balanceEnds (wordOf env balance) (List.ofFn fun i : Fin n =>
-          (wordOf env values[i].1, wordOf env values[i].2))).1 =
-        (balanceEnds (wordOf env balance) (List.ofFn fun i : Fin n =>
-          (wordOf env values[i].1, wordOf env values[i].2))).2 := by
-  unfold valueBalance
-  refine Spec.seq (balanceSteps_spec n flags _) fun ⟨values, sums⟩ =>
-    Spec.seq (assertEqual_spec sums.1 sums.2) fun _ =>
-      Spec.pure fun env heq hchain => ⟨hchain.2, ?_⟩
-  have hsums := hchain.1
-  rw [wordOf_start] at hsums
-  rw [balanceEnds, ← hsums]
-  exact heq
 
 /-! ## An honest prover can run them -/
 
@@ -213,110 +139,11 @@ theorem addValues_honest (old new : Value 64) (sumOld sumNew : Value 128) (flags
   · rw [wordOf_slice e _ (by decide)]
     exact (hpre e he.2).2
 
-/-- **An honest prover can run the balance step's program**, on inputs in scope whose values
-are zero unless enabled. -/
-theorem balanceStepOf_honest (inputs : BalanceInputs) {c : Counters} {pre : Env → Prop}
-    (hin : Wires.Below c inputs)
-    (hpre : ∀ e, pre e → BalanceGuards (Wires.read e inputs)) :
-    Honest (balanceStepOf inputs) c pre (fun r c' => Wires.Below c' r) fun _ _ => True := by
-  obtain ⟨old, new, sumOld, sumNew, flags⟩ := inputs
-  simp only [below_prod, below_value] at hin
-  obtain ⟨ho, hn, hso, hsn, hfl⟩ := hin
-  have hguard : ∀ e, pre e → Guarded (wordOf e flags) (wordOf e old) (wordOf e new) := hpre
-  exact Honest.seq (assertFlags_honest flags hfl fun e he => (hguard e he).1) fun _ c₀ h₀ _ =>
-    (addValues_honest old new sumOld sumNew flags (by scope) (by scope) (by scope) (by scope)
-      (by scope) fun e he => (hguard e he.2).2).mono (fun _ h => h)
-      (fun _ _ h => by simpa only [below_prod, below_value] using h) fun _ _ _ h => h
-
 /-- The sums a value balance starts from are in scope. -/
 theorem startSums_below {balance : Value 64} {c : Counters} (hb : balance.term.Below c) :
     Wires.Below c (startSums balance) :=
   (below_prod _).mpr ⟨(below_value _).mpr (below_constant _ _ _),
     (below_value _).mpr (below_place (below_xor hb (below_constant _ _ _)) _ _ _ _)⟩
-
-/-- **A balance step**, holding any spent and new values that are zero unless enabled. -/
-theorem balanceStep_honest (flags : Value 64) (sums : Value 128 × Value 128)
-    (old new : BitVec 64) {c : Counters} {pre : Env → Prop}
-    (hfl : flags.term.Below c) (hsums : Wires.Below c sums)
-    (hpre : ∀ e, pre e → Guarded (wordOf e flags) old new) :
-    Honest (balanceStep flags sums) c pre
-      (fun r c' => Wires.Below c' r.1 ∧ Wires.Below c' r.2)
-      (fun r e => wordOf e r.1.1 = old ∧ wordOf e r.1.2 = new)
-      [fun j => old.getLsbD j, fun j => new.getLsbD j] := by
-  unfold balanceStep
-  simp only [below_prod, below_value] at hsums
-  -- What the prover gives the chip's inputs: the values, and the rest as it is.
-  let given : BalanceInputs :=
-    (Wires.constant old, Wires.constant new, sums.1, sums.2, flags)
-  refine Honest.seq (callWhere_honest_given (I := BalanceInputs) (O := Value 128 × Value 128)
-    (program := balanceStepOf) (P := fun m => BalanceGuards m) (R := fun _ _ => True)
-    (ps := [fun j => old.getLsbD j, fun j => new.getLsbD j])
-    (balanceStepOf_honest _ (below_ofVectors BalanceInputs) fun _ h => h) _ _ given ?_
-    (fun hpos => ?_) fun e he => ?_) (fun ⟨⟨old', new', _, _, _⟩, out⟩ c₁ h₁ hscope =>
-      Honest.pure ?_ fun e he => ?_)
-  · simp only [given, below_prod, below_value]
-    exact ⟨(below_value _).mp (below_wiresConstant (α := Value 64) c old),
-      (below_value _).mp (below_wiresConstant (α := Value 64) c new),
-      hsums.1, hsums.2, hfl⟩
-  · -- The values are the chip's own inputs; the sums and the flags are given as they are.
-    exact argsGiven_prod (argsGiven_private (α := Value 64) c.frames 0 old)
-      (argsGiven_prod (argsGiven_private (α := Value 64) c.frames _ new)
-      (argsGiven_prod (argsGiven_given hpos _ ((below_value _).mpr hsums.1))
-        (argsGiven_prod (argsGiven_given hpos _ ((below_value _).mpr hsums.2))
-          (argsGiven_given hpos _ ((below_value _).mpr hfl)))))
-  · have := hpre e he
-    simpa [given, Wires.read, BalanceGuards] using this
-  · have hin := (below_prod _).mp hscope.1
-    exact ⟨(below_prod _).mpr ⟨hin.1, ((below_prod _).mp hin.2).1⟩, hscope.2⟩
-  · have hread : (Wires.read e (old', new') : BitVec 64 × BitVec 64) =
-        (wordOf e given.1, wordOf e given.2.1) :=
-      Prod.ext (congrArg (fun m => m.1) he.1.2) (congrArg (fun m => m.2.1) he.1.2)
-    exact ⟨(congrArg Prod.fst hread).trans (wordOf_wiresConstant e old),
-      (congrArg Prod.snd hread).trans (wordOf_wiresConstant e new)⟩
-
-/-- **The value balance**, holding any values that are zero unless enabled and whose sums end
-equal. -/
-theorem valueBalance_honest (n : Nat) (flags balance : Value 64)
-    (values : Vector (BitVec 64 × BitVec 64) n) {c : Counters} {pre : Env → Prop}
-    (hfl : flags.term.Below c) (hb : balance.term.Below c)
-    (hguard : ∀ e, pre e → ∀ i : Fin n, Guarded (wordOf e flags) values[i].1 values[i].2)
-    (hsums : ∀ e, pre e → (balanceEnds (wordOf e balance) values.toList).1 =
-      (balanceEnds (wordOf e balance) values.toList).2) :
-    Honest (valueBalance n flags balance) c pre
-      (fun r c' => ∀ i : Fin n, Wires.Below c' r[i])
-      (fun r e => ∀ i : Fin n, wordOf e r[i].1 = values[i].1 ∧ wordOf e r[i].2 = values[i].2)
-      (balanceInputs values) := by
-  unfold valueBalance
-  refine Honest.seqSpec (Honest.chainM
-      (step := fun (_ : Fin n) sums => balanceStep flags sums)
-      (Q := fun i v e => wordOf e v.1 = values[i].1 ∧ wordOf e v.2 = values[i].2)
-      (fun (sums : Value 128 × Value 128) c' => Wires.Below c' sums)
-      (fun (v : Value 64 × Value 64) c' => Wires.Below c' v) (fun _ _ _ hle h => h.mono hle)
-      (fun i => [fun j => values[i].1.getLsbD j, fun j => values[i].2.getLsbD j])
-      (startSums balance) c (startSums_below hb)
-      fun i sums c₁ hle hs =>
-        balanceStep_honest flags sums values[i].1 values[i].2
-          (by scope) hs fun e he => hguard e he i)
-    (balanceSteps_spec n flags _) (fun ⟨vs, sums⟩ c₁ h₁ hscope =>
-      Honest.seq (assertEqual_honest sums.1 sums.2 fun e he => ?_)
-        fun _ c₂ h₂ _ => Honest.pure (fun i => (hscope.1 i).mono h₂)
-          fun e he i => by
-            obtain ⟨-, -, hv, -⟩ := he
-            exact hv i)
-    (by simp [balanceInputs])
-  obtain ⟨hchain, hvalues, hp⟩ := he
-  have hlist : (List.ofFn fun i : Fin n => (wordOf e vs[i].1, wordOf e vs[i].2)) =
-      values.toList :=
-    List.ext_getElem (by simp) fun l h₁ h₂ => by
-      have hl : l < n := by simpa using h₂
-      have := hvalues ⟨l, hl⟩
-      simp only [Fin.getElem_fin] at this
-      simp [this.1, this.2]
-  have hends := hchain.1
-  rw [hlist, wordOf_start] at hends
-  have h := hsums e hp
-  rw [balanceEnds, ← hends] at h
-  exact h
 
 /-! ## The sums, over the integers -/
 
