@@ -147,7 +147,7 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    the Merkle path is, and its constraints are compared as the others' are (step 4). This is a
    test of the exporter and of the compiled compiler against an independent reader, not part of
    the proof: satisfiability is proved in steps 2 and 3. Also in CI, `lake exe check-merkle-path`
-   runs at depths 32, 5 and 1: it compiles the circuit, generates a witness for a test path with
+   runs at depths 32, 5, 1 and 0: it compiles the circuit, generates a witness for a test path with
    the generator completeness is proved of (`Entry.fillAll`), on the private inputs the theorem
    names, and checks, as `System.check` decides, that it satisfies `C` on the root's public
    input and does not with

@@ -25,7 +25,7 @@ Read these before changing the Lean code:
 CI (`.github/workflows/lean.yml`) runs, among others:
 
 - `lake build --wfail`;
-- `lake exe check-merkle-path` at depths 32, 5 and 1, `lake exe check-value-balance` at 16
+- `lake exe check-merkle-path` at depths 32, 5, 1 and 0, `lake exe check-value-balance` at 16
   and 1, and `lake exe check-chains`;
 - `lake exe export-circuit`, and `lake exe export-bench` for four circuits with no theorem,
   whose exports the reference prover's witness generator, prover and verifier check
