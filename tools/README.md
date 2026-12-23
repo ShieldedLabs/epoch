@@ -18,6 +18,10 @@ be deleted without touching the Lean code.
 - `measure.sh WORKERS REPS KIND ARGS...`: exports a circuit of `Bench/Circuits.lean` and prints
   the reference's proving and verifying times for it. Its header has examples.
 
+The digests of the transaction without spend authority, at 2, 4, 8 and 16 Actions, are in
+`reference-prove/transaction-without-spend-authority.keys`: the number of Actions, `KEY` and
+`PACKED`. A change to the circuit changes them, and `reference-prove digests` prints the new ones.
+
 What was measured during development, on an Apple M6 with 10 cores, best of 9; the reference's
 domain is fixed at 2^21 words, and all but a few per cent of each time is that domain's:
 

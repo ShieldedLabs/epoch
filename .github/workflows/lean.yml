@@ -107,6 +107,15 @@ jobs:
       - name: Check the chains' witness generator
         run: lake exe check-chains
 
+      # Compiled code: the same for the transaction WITHOUT SPEND AUTHORITY, on an independent
+      # implementation's vectors, at each number of Actions the specification allows. One case is
+      # that any `sighash` is accepted: nothing in the circuit checks a signature of it.
+      - name: Check the witness generator of the transaction without spend authority
+        run: |
+          for n in 2 4 8 16; do
+            lake exe check-transaction-without-spend-authority "$n"
+          done
+
       # The export, checked against the prover it is written for (ShieldedLabs/epoch-joinsplit,
       # at a pinned revision): its witness generator computes the Lean witness from each
       # exported witness program, its check accepts that witness and rejects mutations of it.
@@ -187,15 +196,40 @@ jobs:
           target/release/reference-prove "$RUNNER_TEMP/signatures/signatures" \
             "$(cat signatures.key)" "$(cat signatures.packed.key)" "$RUNNER_TEMP/other/merkle" 2
 
+      # The transaction WITHOUT SPEND AUTHORITY, at each size: the exported key is the circuit's,
+      # the reference's generator computes the Lean witness and rejects mutations of it, and its
+      # prover proves it and its verifier rejects each public word with a bit flipped. That a
+      # flipped `sighash` is rejected shows only that a proof is not taken for another
+      # statement: a prover makes a proof for any `sighash`, with no signature. The digests are
+      # committed, those of the key and of the packed file. Changing each field of a key is done
+      # at 2 Actions only, for its time.
+      - name: Prove and verify the exported transaction without spend authority
+        run: |
+          export EPOCH_EXPORT_FOR_PROVER=1
+          name=transaction-without-spend-authority
+          for n in 2 4 8 16; do
+            lake exe export-circuit "$name" "$RUNNER_TEMP/tx$n" "$n"
+            lake exe pack-iwk1 "$RUNNER_TEMP/tx$n/$name"
+          done
+          lake exe check-vk fields "$name" 2 "$RUNNER_TEMP/tx2/$name.vk"
+          for n in 4 8 16; do lake exe check-vk "$name" "$n" "$RUNNER_TEMP/tx$n/$name.vk"; done
+          while read -r n key packed; do
+            # Another size's circuit, which must be refused under this one's digest.
+            other=$((n == 2 ? 4 : 2))
+            tools/reference-witness/target/release/reference-witness --padded "$RUNNER_TEMP/tx$n/$name"
+            tools/reference-prove/target/release/reference-prove "$RUNNER_TEMP/tx$n/$name" \
+              "$key" "$packed" "$RUNNER_TEMP/tx$other/$name" 2
+          done < "tools/reference-prove/$name.keys"
+
       # The constraints that prover's loader holds for each packed file, in the form its verifier
-      # evaluates, are those Lean reads from the verifying key. Only the last two are large enough
-      # to have the packed copies its verifier uses. Then a listing with one bit flipped must be
+      # evaluates, are those Lean reads from the verifying key. Only those made for the prover
+      # are large enough to have the packed copies its verifier uses. Then a listing with one bit flipped must be
       # refused, for the reason expected: the check is seen to fail.
       - name: Check that the reference reads the constraints Lean reads
         run: |
           for circuit in merkle/merkle merkle0/merkle balance/balance balance1/balance \
               chains/chains nested/nested blocks/blocks benes/benes prove/merkle \
-              signatures/signatures; do
+              signatures/signatures tx{2,4,8,16}/transaction-without-spend-authority; do
             stem="$RUNNER_TEMP/$circuit"
             lake exe check-vk list "$stem.vk" "$stem.list"
             tools/reference-witness/target/release/reference-constraints "$stem.iwk" "$stem.list"

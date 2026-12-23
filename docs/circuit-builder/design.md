@@ -1,9 +1,9 @@
 # Circuit builder: what this PR is for
 
 **Goal.** A way to write the hash-based transaction's circuit in Lean, export it for the prover in
-`ShieldedLabs/epoch-joinsplit`, and prove what the exported system accepts. This PR is one thin
-slice through every layer, to show that finishing the transaction circuit needs no change of
-design.
+`ShieldedLabs/epoch-joinsplit`, and prove what the exported system accepts. This PR has the
+builder and the transaction's circuit **without spend authority**: everything the statement
+says but the signature by `ak` over `sighash`, which is neither checked nor assumed.
 
 ## What it seeks to do
 
@@ -17,25 +17,29 @@ design.
    that satisfies it, and whatever satisfies it holds a witness, at fixed places. One more
    carries that to a checked key's bytes.
 4. **A small audit surface.** What a person reads to know what is proved is `Statements.lean`
-   and `Epoch/Spec`: about 720 lines for what the circuits accept and 333 for what a key's
+   and `Epoch/Spec`: about 930 lines for what the circuits accept and 333 for what a key's
    bytes mean. CI checks that the statements read nothing else. Proofs, gadgets and the
    compiler need no audit.
-5. **Three proved examples:** a Merkle path (hashing, chip calls), a value balance for
+5. **The transaction without spend authority,** proved for fewer than `2^63` Actions, and proved
+   and verified by the reference at the 2, 4, 8 and 16 the specification allows.
+6. **Three proved examples:** a Merkle path (hashing, chip calls), a value balance for
    `0 < n < 2^63` actions (arithmetic, range), and hash chains (private chip inputs, routing).
-6. **Four more with no theorem, checked against the reference in CI,** for what the
+7. **Four more with no theorem, checked against the reference in CI,** for what the
    transaction needs and those do not have (`Bench/Circuits.lean`). The reference's generator
    computes and checks the witnesses of three: chips that call chips, a message of several
    blocks of one chunk, and a routing network of `n log n` switches. The fourth, twenty of the
    chains' signatures, with private chip inputs, routing and copies narrower than a word, the
    reference proves and verifies, and its constraints are compared with Lean's.
-7. **A verifying key that is checked.** The export is a verifying key and a prover's file; a
+8. **A verifying key that is checked.** The export is a verifying key and a prover's file; a
    proved checker confirms a key's bytes are the circuit the theorems are about. A packer, to
    be deleted, joins the two into the one file the reference loads today; that the loaded file
    has the key's constraints is tested, not proved (`Epoch/TRUST.md`, step 4).
 
 ## What it does not seek to do
 
-- **The transaction circuit**, or theorems for the four circuits of item 6.
+- **Spend authority.** An accepted proof does not show that a spend is authorized, and nothing
+  links it yet to a signature proved elsewhere (`Epoch/TRUST.md`).
+- **Theorems** for the four circuits of item 7.
 - **A like-for-like comparison of speed with the reference's own circuit**, which needs ours.
 - **A new prover or verifier, or changes to the reference upstream.** CI patches a copy to take
   our circuits (`Epoch/TRUST.md`, step 4).

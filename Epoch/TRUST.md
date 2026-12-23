@@ -4,25 +4,32 @@ The goal: if a verifier accepts a proof for a statement, the statement's specifi
 note sets out the chain from an accepted proof to the specification: which links are proved in
 Lean, which are checked by compiled code, and which do not exist yet.
 
+**The transaction's circuit here checks no signature.** The transaction's theorem,
+`TransactionWithoutSpendAuthority.decodes`, is about the relation without the signature by `ak`
+over `sighash`, which it neither checks nor assumes. An accepted proof of it does not show that a
+spend is authorized: anyone who knows a note's private inputs, with no signing key, can make one,
+for any `sighash`. It must not authorize a spend until the signature is checked by other means
+that are linked to it ("What the proofs do not cover yet").
+
 ## The chain at a glance
 
 | Link | Checked by | State |
 |---|---|---|
 | 1. The specification says what is wanted | review, and test vectors | written |
-| 2. The system a circuit is exported as, over one vector that begins with the unit and the public words, holds a witness of the relation: every witness of a statement is held, at fixed places, by a vector that satisfies it, and whatever satisfies it holds one at those places (`decodes`) | Lean's kernel | proved for the Merkle path, the value balance and the chains |
+| 2. The system a circuit is exported as, over one vector that begins with the unit and the public words, holds a witness of the relation: every witness of a statement is held, at fixed places, by a vector that satisfies it, and whatever satisfies it holds one at those places (`decodes`) | Lean's kernel | proved for the transaction **without spend authority**, the Merkle path, the value balance and the chains |
 | 3. The bytes written, as `VK.readSystem` reads them, are a system the same vectors satisfy, if `VK.check` is true of them (`VK.check_decodes`) | Lean's kernel, once for every circuit and file; Lean's compiler running the check on each file | proved; the check is run compiled |
 | 4. The prover and verifier read the bytes, once packed into the one file they take, as that system, and the verifier's evaluation of it is the system's | their implementation | outside this repository; that they load the same constraints is tested, their evaluation is not but by step 3's runs |
 | 5. The proof system is sound, and binds the system it was run on | its own analysis | outside this repository |
 | 6. The witness the prover computes is one the system accepts | Lean's kernel for the generator in Lean; a comparison in CI for the two faster generators | proved of one generator, tested of the others |
 
 What a person must read to know what links 2 and 3 say is `Statements.lean` and the files in
-`Epoch/Spec`, and nothing else: 720 lines for what the circuits accept and hold (link 2), and 333
+`Epoch/Spec`, and nothing else: 932 lines for what the circuits accept and hold (link 2), and 333
 for what a verifying key's bytes mean (link 3). `lake env lean Surface.lean` lists and counts
 them, and fails if a statement reads anything outside them but a circuit by name. The compiler,
 the circuits and their gadgets are not among them, and the proofs, which only the kernel need
 read, are in `Epoch/Proofs`.
 
-There are four statements: one for each circuit, about the system it is exported as (link 2),
+There are five statements: one for each circuit, about the system it is exported as (link 2),
 and `VK.check_decodes` (link 3): bytes that `VK.check` accepts as the key of a circuit are, as
 `VK.readSystem` reads them, a system that holds a witness of a specification wherever the
 exported one does. The lemmas named below are their steps, proved in `Epoch/Proofs`.
@@ -33,8 +40,10 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    `Epoch/Spec`: for example, `Spec/Transaction/Tree.lean` defines `merkleRoot`, and
    `Spec/Blake3.lean` defines BLAKE3. The BLAKE3 definition is tested against the published test
    vectors in `Epoch/Tests/Blake3Vectors.lean`, and the tree's `merkleRoot` against an
-   independent implementation in `Epoch/Tests/TreeVector.lean`. Specifications are stated on
-   bytes, as the protocol is; what a circuit computes on words is related to them by proved
+   independent implementation in `Epoch/Tests/TreeVector.lean`. The transaction's relation,
+   hashes and public input string are tested against another independent implementation, on
+   statements of 2 and 4 Actions (`Epoch/Tests/TransactionVectors.lean`). Specifications are
+   stated on bytes, as the protocol is; what a circuit computes on words is related to them by proved
    lemmas (`Epoch/Proofs/Spec`).
 2. **Circuit to specification (proved).** A circuit is a program in Lean (`CircuitM`,
    `Epoch/Arithmetization/Log.lean`), and the `ChipSystem` `C` it compiles to
@@ -66,7 +75,7 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
      (`node_spec`) and `notePath_spec`, stated against the transaction statement's `merkleRoot`,
      and the value balance's (`valueBalance_spec`), build on the
      primitives' (`Proofs/Arithmetization/Log.lean`, `Addition.lean`).
-   - **Circuits** (`Epoch/Proofs/Examples`). A circuit's proof composes its program's
+   - **Circuits** (`Epoch/Proofs/Circuits`, `Epoch/Proofs/Examples`). A circuit's proof composes its program's
      specification from the gadgets', and reads it as the statement's specification.
 
    The top-level theorem of a circuit is `System.Decodes` (`Epoch/Spec/R1CS.lean`) of the
@@ -96,6 +105,14 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    whose bit 0 is not set (`tools/reference-prove` tests that) and reads no other bit of it,
    and takes the padding as given. The theorem is for every such prefix, so nothing rests on
    what a verifier's caller puts there.
+
+   For the transaction without spend authority, of fewer than `2 ^ 63` Actions,
+   `TransactionWithoutSpendAuthority.decodes`: a satisfying vector holds `ak`, `nk` and each
+   Action's private inputs, such that each spent note, whose paying key is derived from them, is
+   in the anchor's tree unless its value is zero, each nullifier and new commitment is the
+   statement's, each value is zero unless its kind is enabled, and the values have the
+   statement's balance. The specification allows 2, 4, 8 and 16 Actions, the only sizes the
+   tools take.
 
    For the Merkle path, at every depth, `Examples.MerklePath.decodes`: a satisfying vector
    holds a leaf, position and path whose Merkle root is the public input's. For the value
@@ -158,6 +175,14 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    inputs that must be rejected; for one or two actions it also checks that the witness is,
    word for word, the one the theorem names (`Circuit.generate`), which is too slow to run on
    the larger circuits.
+   `lake exe check-transaction-without-spend-authority` does it for the transaction, at each
+   size the specification allows, on the independent vectors, with a change to each part of the
+   statement and of an Action that must be rejected. Two must be accepted: a wrong path of a
+   note of value zero, and **another `sighash`**, since no signature is checked.
+   The exported circuit of each size is proved and verified as the Merkle path is. That the
+   reference's verifier then rejects a proof with a bit of `sighash` flipped shows that a proof
+   is bound to its public words, and not that `sighash` was signed: a prover can make a proof
+   for the other `sighash` as well.
    Each also checks that the exporter's generator (`Epoch/Check/Witness.lean`), a second
    implementation that no theorem is about, computes the same witness. What these runs test
    beyond the theorems is the compiled compiler and the layout of a witness in words.
@@ -246,9 +271,13 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
 
 ## What the proofs do not cover yet
 
-- **The transaction.** Only the Merkle path, the value balance and the chains are built on the
-  compiler. The transaction's hashes and spend authority are not, nor the value balance's place
-  in it.
+- **Spend authority.** The specification's relation has a signature by `ak` over `sighash`. The
+  circuit has none, and no theorem assumes one. `ak` is a private input that no public word
+  shows, so a proof that some key signed `sighash`, made elsewhere, says nothing of this one's
+  `ak` until something links the two.
+- **What the relation should say.** The theorem is of the relation as `Epoch/Spec` writes it.
+  That it is enough for a protocol is not proved: for example, nothing in it forbids two
+  Actions of a statement with one nullifier, which a verifier of the transaction must.
 - **One witness generator.** Completeness is proved of witness generation as a function
   (`Entry.fillAll`, `Circuit.generate`). The exporter's generator (`Epoch/Check/Witness.lean`)
   is a second, faster implementation of the same walk, not proved equal to it: CI compares the
