@@ -1,3 +1,4 @@
+import Epoch.Examples.Chains
 import Epoch.Circuits.TransactionWithoutSpendAuthority
 import Epoch.Check.VK
 
@@ -19,6 +20,19 @@ either: whatever it does, the theorem says what follows.
 
 This module is not part of the `Epoch` library: it is built only by `lake comparator`.
 -/
+
+namespace Examples.Chains
+
+/-- The chains' system, as it is exported, takes eight public words, the seed's, the message's
+and the key's. A one-time signature, under some leaf, whose digits sum as they must and whose
+chain ends hash to the key is held, at fixed places, by a vector that satisfies it on the
+statement; and whatever satisfies it holds such a signature, at those places, for the public
+input's statement. -/
+theorem decodes (forProver : Bool) :
+    (circuit.exported forProver).Decodes encodePublic signatureBitCount signatureBits
+      Relation := sorry
+
+end Examples.Chains
 
 namespace TransactionWithoutSpendAuthority
 

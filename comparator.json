@@ -2,6 +2,7 @@
   "challenge_module": "Statements",
   "solution_module": "Epoch.Theorems",
   "theorem_names": [
+    "Examples.Chains.decodes",
     "TransactionWithoutSpendAuthority.decodes",
     "VK.check_decodes"
   ],

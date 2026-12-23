@@ -309,6 +309,15 @@ theorem wrappingAddXor_spec {w : Nat} (x y mask : Value w) (hw : 2 ≤ w) :
 
 /-! ## Interfaces -/
 
+/-- Each of `args` is the input it is the argument of, of the chip called at frame `k`: inputs
+`first` onward, of widths `widths`. Witness generation takes such inputs from the private
+inputs. -/
+def OwnInputs (k : Nat) : Nat → List Nat → List Term → Prop
+  | _, [], _ => True
+  | _, _ :: _, [] => True
+  | first, width :: widths, arg :: args =>
+    isOwnInput arg k first width = true ∧ OwnInputs k (first + 1) widths args
+
 /-- What `Wires` must satisfy for a chip's specification to carry to its calls. -/
 class LawfulWires (α : Type) [Wires α] : Prop where
   /-- The values have one term for each width. -/
@@ -329,6 +338,30 @@ class LawfulWires (α : Type) [Wires α] : Prop where
   /-- A chip's inputs read its committed vectors `first` onward, one for each width. -/
   terms_ofVectors : ∀ (first : Nat), ∀ t ∈ Wires.terms (Wires.ofVectors 0 first : α),
     ∀ p ∈ t.terms, ∃ j < (Wires.widths α).length, p.source = .vec 0 (first + j)
+  /-- A chip's inputs, as a caller sees them, are each the input itself. -/
+  inputs_own : ∀ (k first : Nat),
+    OwnInputs k first (Wires.widths α) (Wires.terms (Wires.shift k (Wires.ofVectors 0 first : α)))
+  /-- Constants mean what they are constants of. -/
+  read_constant : ∀ (env : Env) (m : Wires.Meaning α), Wires.read env (Wires.constant m : α) = m
+  /-- Constants read no variable. -/
+  terms_constant : ∀ (m : Wires.Meaning α), ∀ t ∈ Wires.terms (Wires.constant m : α),
+    t.terms = []
+  /-- The private inputs of a meaning are what its constants hold, in any environment. -/
+  bits_constant : ∀ (env : Env) (m : Wires.Meaning α),
+    (Wires.terms (Wires.constant m : α)).map (fun t => t.eval env) = Wires.bits (α := α) m
+
+theorem ownInputs_append (k : Nat) :
+    ∀ (first : Nat) (ws₁ : List Nat) (ts₁ : List Term) (ws₂ : List Nat) (ts₂ : List Term),
+      ts₁.length = ws₁.length →
+      (OwnInputs k first (ws₁ ++ ws₂) (ts₁ ++ ts₂) ↔
+        OwnInputs k first ws₁ ts₁ ∧ OwnInputs k (first + ws₁.length) ws₂ ts₂)
+  | first, [], [], ws₂, ts₂, _ => by simp [OwnInputs]
+  | first, w :: ws₁, t :: ts₁, ws₂, ts₂, h => by
+    simp only [List.cons_append, OwnInputs, List.length_cons,
+      ownInputs_append k (first + 1) ws₁ ts₁ ws₂ ts₂ (by simpa using h), and_assoc,
+      show first + 1 + ws₁.length = first + (ws₁.length + 1) by omega]
+  | _, [], _ :: _, _, _, h => by simp at h
+  | _, _ :: _, [], _, _, h => by simp at h
 
 theorem inputsBound_append (env : Env) (k : Nat) :
     ∀ (first : Nat) (ws₁ : List Nat) (ts₁ : List Term) (ws₂ : List Nat) (ts₂ : List Term),
@@ -356,6 +389,24 @@ instance (w : Nat) : LawfulWires (Value w) where
     obtain rfl := List.mem_singleton.mp ht
     obtain rfl := List.mem_singleton.mp hp
     exact ⟨0, Nat.zero_lt_one, rfl⟩
+  inputs_own k first := ⟨by
+    simp [isOwnInput, Wires.shift, Wires.ofVectors, Value.shift, Value.whole,
+      Linear.whole, Placement.whole, Term.shift, Linear.map, Var.shift], trivial⟩
+  read_constant env m := by
+    show wordOf env (Value.constant w m.toNat) = m
+    rw [wordOf_constant]
+    simp
+  terms_constant m t ht := by
+    obtain rfl := List.mem_singleton.mp ht
+    rfl
+  bits_constant env m := by
+    show [(Value.constant w m.toNat).term.eval env] = [fun i => m.getLsbD i]
+    congr 1
+    funext j
+    rw [eval_constant]
+    by_cases hj : j < w
+    · simp [hj, BitVec.getLsbD]
+    · simp [hj, BitVec.getLsbD_of_ge _ _ (Nat.le_of_not_lt hj)]
 
 instance : LawfulWires Unit where
   terms_length _ := rfl
@@ -364,6 +415,10 @@ instance : LawfulWires Unit where
   terms_shift _ _ := rfl
   read_congr _ _ _ _ := rfl
   terms_ofVectors _ _ ht := by cases ht
+  inputs_own _ _ := trivial
+  read_constant _ _ := rfl
+  terms_constant _ _ ht := by cases ht
+  bits_constant _ _ := rfl
 
 instance {α β : Type} [Wires α] [Wires β] [LawfulWires α] [LawfulWires β] :
     LawfulWires (α × β) where
@@ -390,6 +445,36 @@ instance {α β : Type} [Wires α] [Wires β] [LawfulWires α] [LawfulWires β] 
       exact ⟨j, by omega, e⟩
     · obtain ⟨j, hj, e⟩ := LawfulWires.terms_ofVectors (α := β) _ t h p hp
       exact ⟨(Wires.widths α).length + j, by omega, by rw [e, Nat.add_assoc]⟩
+  inputs_own k first :=
+    (ownInputs_append k first _ _ _ _ (LawfulWires.terms_length _)).mpr
+      ⟨LawfulWires.inputs_own k first, LawfulWires.inputs_own k _⟩
+  read_constant env m :=
+    Prod.ext (LawfulWires.read_constant env m.1) (LawfulWires.read_constant env m.2)
+  terms_constant m t ht :=
+    (List.mem_append.mp ht).elim (LawfulWires.terms_constant m.1 t)
+      (LawfulWires.terms_constant m.2 t)
+  bits_constant env m := by
+    show (Wires.terms (Wires.constant m.1 : α) ++ Wires.terms (Wires.constant m.2 : β)).map _ = _
+    rw [List.map_append, LawfulWires.bits_constant, LawfulWires.bits_constant]
+    rfl
+
+theorem ownInputs_list {α : Type} [Wires α] [LawfulWires α] (k : Nat) :
+    ∀ (l : List α) (first : Nat),
+      (∀ (i : Nat) (h : i < l.length), OwnInputs k (first + i * (Wires.widths α).length)
+        (Wires.widths α) (Wires.terms l[i])) →
+      OwnInputs k first (List.replicate l.length (Wires.widths α)).flatten
+        (l.flatMap Wires.terms)
+  | [], _, _ => trivial
+  | a :: l, first, h => by
+    rw [List.length_cons, List.replicate_succ, List.flatten_cons, List.flatMap_cons]
+    refine (ownInputs_append k first _ _ _ _ (LawfulWires.terms_length a)).mpr
+      ⟨by
+        have := h 0 (by simp)
+        rwa [List.getElem_cons_zero, Nat.zero_mul, Nat.add_zero] at this,
+       ownInputs_list k l _ fun i hi => ?_⟩
+    have := h (i + 1) (by simpa using hi)
+    rw [List.getElem_cons_succ, Nat.succ_mul] at this
+    rwa [Nat.add_assoc, Nat.add_comm (Wires.widths α).length]
 
 /-- The inputs of a list of values, bound in turn, hold what the values hold. -/
 theorem read_inputs_list {α : Type} [Wires α] [LawfulWires α] (env : Env) (k : Nat) :
@@ -457,6 +542,28 @@ instance {α : Type} [Wires α] [LawfulWires α] (n : Nat) : LawfulWires (Vector
     have := Nat.mul_le_mul_right (Wires.widths α).length (Nat.succ_le_of_lt i.isLt)
     rw [Nat.succ_mul] at this
     exact ⟨i.val * (Wires.widths α).length + j, by omega, by rw [e, Nat.add_assoc]⟩
+  inputs_own k first := by
+    have := ownInputs_list k
+      ((Wires.ofVectors 0 first : Vector α n).map (Wires.shift k)).toList first fun i hi => by
+        have hi' : i < n := by simpa using hi
+        simpa [Wires.ofVectors, hi'] using LawfulWires.inputs_own (α := α) k
+          (first + i * (Wires.widths α).length)
+    simpa [Wires.widths, Wires.terms, Wires.shift] using this
+  read_constant env m := by
+    apply Vector.ext; intro i hi
+    simp [Wires.read, Wires.constant, LawfulWires.read_constant]
+  terms_constant (m : Vector (Wires.Meaning α) n) t ht := by
+    obtain ⟨x, hx, ht⟩ := List.mem_flatMap.mp ht
+    obtain ⟨i, hi, rfl⟩ := Vector.mem_iff_getElem.mp (Vector.mem_toList_iff.mp hx)
+    rw [show (Wires.constant m : Vector α n)[i] = Wires.constant m[i] from
+      Vector.getElem_ofFn ..] at ht
+    exact LawfulWires.terms_constant _ t ht
+  bits_constant env (m : Vector (Wires.Meaning α) n) := by
+    show ((Vector.ofFn fun i : Fin n => (Wires.constant m[i] : α)).toList.flatMap
+      Wires.terms).map _ = (List.ofFn fun i : Fin n => Wires.bits (α := α) m[i]).flatten
+    rw [Vector.toList_ofFn, List.flatMap_def, List.map_flatten, List.map_map, List.map_ofFn]
+    exact congrArg (fun f => (List.ofFn f).flatten)
+      (funext fun i => LawfulWires.bits_constant (α := α) env m[i])
 
 /-! ## Calls -/
 
@@ -482,6 +589,17 @@ theorem callWhere_spec {I O : Type} [Wires I] [Wires O] [LawfulWires I] [LawfulW
       (Wires.read env (Wires.shift c.frames (Template.of name program).out))
   rw [LawfulWires.read_shift, LawfulWires.read_shift]
   exact ⟨LawfulWires.read_inputs env c.frames 0 _ hcall.1, this⟩
+
+/-- **A call whose arguments may be the chip's inputs, of its arguments.** The relation of the
+program's specification holds between what the arguments mean and what the result means. -/
+theorem callWhere_spec_args {I O : Type} [Wires I] [Wires O] [LawfulWires I] [LawfulWires O]
+    {program : I → CircuitM O} {R : Wires.Meaning I → Wires.Meaning O → Prop}
+    (h : ∀ inputs, Spec (program inputs) fun out env =>
+      R (Wires.read env inputs) (Wires.read env out))
+    (name : String) (args : I → I) :
+    Spec (callWhere (Template.of name program) args) fun r env =>
+      R (Wires.read env (args r.1)) (Wires.read env r.2) :=
+  (callWhere_spec h name args).mono fun _ _ hr => hr.1 ▸ hr.2
 
 /-- **A call of a chip.** A relation that a program's specification shows between what its
 inputs mean and what its result means holds between what a call's arguments mean and what its
