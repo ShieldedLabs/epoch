@@ -220,8 +220,8 @@ theorem Circuit.decodes {Stmt SemWit : Type} {publicWords : Nat} (circuit : Circ
       (exportOffset circuit.compiled forProver) (read i).choose,
     fun i _ => moved_bound _ _, fun stmt w spec v hv => ?_, fun v z unit sat => ?_⟩
   · obtain ⟨W, hW, dec⟩ := complete stmt w spec
-    obtain ⟨z, hz, agree⟩ := exportedSystem_lifts circuit.compiled forProver hv W hW
-    refine ⟨z, hz, fun i hi => ?_⟩
+    obtain ⟨z, hz, one, fits, agree⟩ := exportedSystem_lifts circuit.compiled forProver hv W hW
+    refine ⟨z, hz, one, fits, fun i hi => ?_⟩
     exact (at' i hi z).trans (by rw [circuit.env_of_agree circuit.compiled _ W agree, dec])
   · have hv : Prefixed (exportPad circuit.compiled forProver) v
         (fun j => v ⟨1 + j.val, by omega⟩) := ⟨unit, fun _ => rfl⟩

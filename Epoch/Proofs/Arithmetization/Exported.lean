@@ -144,6 +144,19 @@ theorem exportedSystem_holds (C : ChipSystem) (forProver : Bool) {pub : PublicIn
     C.toSystem.Satisfies pub (fromVector (2 ^ C.wordLog) (exportOffset C forProver) z) :=
   (vectorSystem_satisfies C.toSystem _ _ hv z).mp hz
 
+theorem offset_past (C : ChipSystem) (forProver : Bool) :
+    1 + C.publicWords + exportPad C forProver ≤ exportOffset C forProver := by
+  unfold exportOffset
+  generalize hL : C.regions.foldl (fun m r => max m r.chip.numWords) 1 = L
+  have h1 : 1 ≤ L := by
+    rw [← hL, ← Array.foldl_toList]
+    exact (le_foldl_max (fun r : Region => r.chip.numWords) C.regions.toList 1).1
+  generalize 1 + C.publicWords + exportPad C forProver = N
+  show N ≤ L * ((N + L - 1) / L)
+  have h2 := Nat.div_add_mod (N + L - 1) L
+  have h3 := Nat.mod_lt (N + L - 1) (show 0 < L by omega)
+  omega
+
 /-- **A witness that satisfies a chip system is held by a vector that satisfies the system it
 is exported as,** on any words a verifier may give: the vector holds the witness's words that
 the chip system uses. -/
@@ -152,6 +165,8 @@ theorem exportedSystem_lifts (C : ChipSystem) (forProver : Bool) {pub : PublicIn
     (hv : Prefixed (exportPad C forProver) v pub) (W : Witness C.wordLog)
     (hW : C.toSystem.Satisfies pub W) :
     ∃ z : Witness (exportWordLog C forProver), (exportedSystem C forProver).Satisfies v z ∧
+      (∀ (j : Fin _) (hj : j.val < 2 ^ exportWordLog C forProver), z ⟨j.val, hj⟩ = v j) ∧
+      1 + C.publicWords + exportPad C forProver ≤ 2 ^ exportWordLog C forProver ∧
       ∀ u : Fin (2 ^ C.wordLog), u.val < wordsUsed C →
         fromVector (2 ^ C.wordLog) (exportOffset C forProver) z u = W u := by
   let offset := exportOffset C forProver
@@ -160,13 +175,16 @@ theorem exportedSystem_lifts (C : ChipSystem) (forProver : Bool) {pub : PublicIn
       (Nat.pow_le_pow_right (by omega) (Nat.le_max_right _ _))
   let z : Witness (exportWordLog C forProver) := fun i =>
     if h : offset ≤ i.val ∧ i.val - offset < 2 ^ C.wordLog then W ⟨i.val - offset, h.2⟩
-    else 0#64
+    else if h : i.val < 1 + C.publicWords + exportPad C forProver then v ⟨i.val, h⟩ else 0#64
+  have past : 1 + C.publicWords + exportPad C forProver ≤ offset := offset_past C forProver
   have agree : ∀ u : Fin (2 ^ C.wordLog), u.val < wordsUsed C →
       fromVector (2 ^ C.wordLog) offset z u = W u := fun u hu => by
     have h1 : offset + u.val < 2 ^ exportWordLog C forProver := by omega
     have h2 : offset + u.val - offset = u.val := by omega
     simp [fromVector, z, h1, h2, u.isLt]
-  refine ⟨z, (vectorSystem_satisfies C.toSystem offset _ hv z).mpr ?_, agree⟩
-  exact C.satisfies_of_agree pub W _ (fun u hu => (agree u hu).symm) hW
+  refine ⟨z, (vectorSystem_satisfies C.toSystem offset _ hv z).mpr ?_, fun j hj => ?_, by omega, agree⟩
+  · exact C.satisfies_of_agree pub W _ (fun u hu => (agree u hu).symm) hW
+  · have hn : ¬ (offset ≤ j.val ∧ j.val - offset < 2 ^ C.wordLog) := by have := j.isLt; omega
+    simp [z, hn]
 
 end Arithmetization

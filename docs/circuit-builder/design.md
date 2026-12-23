@@ -17,7 +17,7 @@ design.
    that satisfies it, and whatever satisfies it holds a witness, at fixed places. One more
    carries that to a checked key's bytes.
 4. **A small audit surface.** What a person reads to know what is proved is `Statements.lean`
-   and `Epoch/Spec`: about 718 lines for what the circuits accept and 333 for what a key's
+   and `Epoch/Spec`: about 720 lines for what the circuits accept and 333 for what a key's
    bytes mean. CI checks that the statements read nothing else. Proofs, gadgets and the
    compiler need no audit.
 5. **Three proved examples:** a Merkle path (hashing, chip calls), a value balance for

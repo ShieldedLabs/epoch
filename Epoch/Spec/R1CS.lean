@@ -179,8 +179,8 @@ There are fixed places, the same for every
 statement and witness, such that:
 
 * for every statement and semantic witness of it meeting `Spec`, on any words a verifier may
-  give for the statement, some witness satisfies `S` and holds that semantic witness at the
-  places;
+  give for the statement, some witness satisfies `S`, begins with those words, as the one vector
+  a prover commits to does, and holds that semantic witness at the places;
 * whatever satisfies `S` on words whose unit is set, the words are a verifier's for a statement,
   and the bits at the places are a semantic witness of it meeting `Spec`. -/
 def System.Decodes {Stmt SemWit : Type} {publicWords : Nat} (S : System)
@@ -193,6 +193,8 @@ def System.Decodes {Stmt SemWit : Type} {publicWords : Nat} (S : System)
       (∀ (stmt : Stmt) (w : SemWit), Spec stmt w →
         ∀ v : PublicInput (1 + publicWords + pad), Prefixed pad v (encodePublic stmt) →
           ∃ W : Witness S.wordLog, S.Satisfies (h ▸ v) W ∧
+            (∀ (j : Fin (1 + publicWords + pad)) (hj : j.val < 2 ^ S.wordLog), W ⟨j.val, hj⟩ = v j) ∧
+            1 + publicWords + pad ≤ 2 ^ S.wordLog ∧
             ∀ i < bits, (reads i).of W = toBits w i) ∧
       ∀ (v : PublicInput (1 + publicWords + pad)) (W : Witness S.wordLog),
         (v ⟨0, by omega⟩).getLsbD 0 = true → S.Satisfies (h ▸ v) W →

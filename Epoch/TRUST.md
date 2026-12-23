@@ -16,7 +16,7 @@ Lean, which are checked by compiled code, and which do not exist yet.
 | 6. The witness the prover computes is one the system accepts | Lean's kernel for the generator in Lean; a comparison in CI for the two faster generators | proved of one generator, tested of the others |
 
 What a person must read to know what links 2 and 3 say is `Statements.lean` and the files in
-`Epoch/Spec`, and nothing else: 718 lines for what the circuits accept and hold (link 2), and 333
+`Epoch/Spec`, and nothing else: 720 lines for what the circuits accept and hold (link 2), and 333
 for what a verifying key's bytes mean (link 3). `lake env lean Surface.lean` lists and counts
 them, and fails if a statement reads anything outside them but a circuit by name. The compiler,
 the circuits and their gadgets are not among them, and the proofs, which only the kernel need
@@ -76,7 +76,8 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
 
    - for every statement and every witness of it in the relation, on any words a verifier may
      give for the statement (a unit with bit 0 set, the public words, any padding), some
-     vector satisfies the system and holds that witness at the places;
+     vector that begins with those words satisfies the system and holds that witness at the
+     places;
    - whatever satisfies the system on words whose unit has bit 0 set, the words are a
      statement's, and the bits at the places are a witness of it in the relation.
 
