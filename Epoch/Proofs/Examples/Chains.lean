@@ -594,8 +594,8 @@ public input holds a signature in the relation with the statement. -/
 theorem sound (x : Statement) (W : R1CS.Witness circuit.compiled.wordLog)
     (hsat : circuit.compiled.Satisfies (encodePublic x) W) :
     Relation x (extract (circuit.env circuit.compiled W)) :=
-  relation_of_holds x _ (Circuit.sound_public circuit circuit.valid (encodePublic x) W hsat)
-    (Circuit.sound circuit circuit.valid (encodePublic x) W hsat)
+  relation_of_holds x _ (circuit.sound_public_compiled (encodePublic x) W hsat)
+    (circuit.sound_compiled (encodePublic x) W hsat)
 
 /-- **Every public input is a statement's**: the public words are eight whole 64-bit words, so
 `sound` covers every public input the system can be satisfied on. -/

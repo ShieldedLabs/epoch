@@ -169,8 +169,8 @@ system on a root's public input decodes to a leaf, position and path whose Merkl
 transaction statement defines it, is that root. -/
 theorem sound (n : Nat) : (reduction n).Sound (Relation n) :=
   fun root W hsat => ⟨_, rfl, relation_of_holds n root _
-    (Circuit.sound_public (circuit n) (circuit n).valid (encodePublic root) W hsat)
-    (Circuit.sound (circuit n) (circuit n).valid (encodePublic root) W hsat)⟩
+    ((circuit n).sound_public_compiled (encodePublic root) W hsat)
+    ((circuit n).sound_compiled (encodePublic root) W hsat)⟩
 
 /-- **Completeness of the Merkle path, at every depth.** The witness generated from a leaf,
 position and path whose Merkle root is `root` satisfies the chip system on `root`'s public
@@ -199,8 +199,8 @@ theorem extract_of (n : Nat) (e : Env) (w : PathWitness n)
 /-- **The witness generated from a leaf, position and path holds them:** it satisfies the chip
 system on the root's public input, and decodes to that leaf, position and path. -/
 theorem holds (n : Nat) (root : Digest) (w : PathWitness n) (hrel : Relation n root w) :
-    ∃ W : R1CS.Witness (circuit n).compiled.toSystem.wordLog,
-      (circuit n).compiled.toSystem.Satisfies (encodePublic root) W ∧
+    ∃ W : R1CS.Witness (circuit n).compiled.wordLog,
+      (circuit n).compiled.Satisfies (encodePublic root) W ∧
         extract n ((circuit n).env (circuit n).compiled W) = w := by
   have post := Circuit.post_of_honest 4 (program n) (circuit n).valid
     (encodePublic root) (program_honest n root w hrel)

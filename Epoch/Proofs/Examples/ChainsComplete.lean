@@ -713,8 +713,8 @@ theorem extract_of (e : Env) (w : Signature)
 /-- **The witness generated from a signature in the relation holds it:** it satisfies the chip
 system on the statement's public input, and decodes to that signature. -/
 theorem holds (x : Statement) (w : Signature) (hrel : Relation x w) :
-    ∃ W : R1CS.Witness circuit.compiled.toSystem.wordLog,
-      circuit.compiled.toSystem.Satisfies (encodePublic x) W ∧
+    ∃ W : R1CS.Witness circuit.compiled.wordLog,
+      circuit.compiled.Satisfies (encodePublic x) W ∧
         extract (circuit.env circuit.compiled W) = w := by
   have hlen := walk_length x w hrel.1
   -- `obtain` here makes Lean evaluate the circuit.

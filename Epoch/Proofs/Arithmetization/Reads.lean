@@ -189,15 +189,15 @@ theorem Circuit.decodes {Stmt SemWit : Type} {publicWords : Nat} (circuit : Circ
     (forProver : Bool)
     (encodePublic : Stmt → PublicInput publicWords) (bits : Nat) (toBits : SemWit → Nat → Bool)
     (Spec : Stmt → SemWit → Prop) (decode : Env → SemWit)
-    (words : circuit.compiled.toSystem.publicWords = publicWords)
-    (complete : ∀ stmt w, Spec stmt w → ∃ W : Witness circuit.compiled.toSystem.wordLog,
-      circuit.compiled.toSystem.Satisfies (words ▸ encodePublic stmt) W ∧
+    (words : circuit.compiled.publicWords = publicWords)
+    (complete : ∀ stmt w, Spec stmt w → ∃ W : Witness circuit.compiled.wordLog,
+      circuit.compiled.Satisfies (words ▸ encodePublic stmt) W ∧
         decode (circuit.env circuit.compiled W) = w)
     (apart : ∀ x y : Stmt, encodePublic x = encodePublic y → x = y)
     (distinct : ∀ w w' : SemWit, (∀ i < bits, toBits w i = toBits w' i) → w = w')
     (held : ∀ i < bits, ∃ (t : Term) (j : Nat), ∀ env, toBits (decode env) i = t.eval env j)
-    (sound : ∀ (pub : PublicInput publicWords) (W : Witness circuit.compiled.toSystem.wordLog),
-      circuit.compiled.toSystem.Satisfies (words ▸ pub) W →
+    (sound : ∀ (pub : PublicInput publicWords) (W : Witness circuit.compiled.wordLog),
+      circuit.compiled.Satisfies (words ▸ pub) W →
         ∃ stmt, pub = encodePublic stmt ∧ Spec stmt (decode (circuit.env circuit.compiled W))) :
     (circuit.exported forProver).Decodes encodePublic bits toBits Spec := by
   rw [Circuit.exported_eq]

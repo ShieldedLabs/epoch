@@ -105,10 +105,10 @@ theorem public_encodes (n : Nat) (hn : 0 < n) (pub : R1CS.PublicInput 2)
     (W : R1CS.Witness (circuit n).compiled.wordLog)
     (hsat : (circuit n).compiled.Satisfies pub W) : ∃ x, pub = encodePublic x := by
   have hp : wordOf ((circuit n).env (circuit n).compiled W) (publicValues 2)[1] = pub 1 :=
-    Circuit.sound_public (circuit n) (circuit n).valid pub W hsat (1 : Fin 2)
+    (circuit n).sound_public_compiled pub W hsat (1 : Fin 2)
   have hlog : Entry.HoldsAll ((circuit n).env (circuit n).compiled W)
       ((program n (publicValues 2)).run (Circuit.start 2)).2.2 :=
-    Circuit.sound (circuit n) (circuit n).valid pub W hsat
+    (circuit n).sound_compiled pub W hsat
   have habove := ((program_builds n (publicValues 2) (Circuit.start 2) _ hlog).1 ⟨0, hn⟩).1
   rw [hp] at habove
   refine ⟨⟨pub 0, (pub 1).getLsbD 0, (pub 1).getLsbD 1⟩, funext fun j => ?_⟩
@@ -161,8 +161,8 @@ their kind is enabled, and whose spent values less their new values are the stat
 balance, over the integers. -/
 theorem sound (n : Nat) (hn : n < 2 ^ 63) : (reduction n).Sound (Relation n) :=
   fun x W hsat => ⟨_, rfl, relation_of_holds n hn x _
-    (Circuit.sound_public (circuit n) (circuit n).valid (encodePublic x) W hsat)
-    (Circuit.sound (circuit n) (circuit n).valid (encodePublic x) W hsat)⟩
+    ((circuit n).sound_public_compiled (encodePublic x) W hsat)
+    ((circuit n).sound_compiled (encodePublic x) W hsat)⟩
 
 /-- **Completeness of the value balance.** The witness generated from values in the relation
 with a statement satisfies the chip system on the statement's public input. -/
@@ -182,8 +182,8 @@ theorem extract_of (n : Nat) (e : Env) (w : Values n)
 /-- **The witness generated from values in the relation holds them:** it satisfies the chip
 system on the statement's public input, and decodes to those values. -/
 theorem holds (n : Nat) (x : Statement) (w : Values n) (hrel : Relation n x w) :
-    ∃ W : R1CS.Witness (circuit n).compiled.toSystem.wordLog,
-      (circuit n).compiled.toSystem.Satisfies (encodePublic x) W ∧
+    ∃ W : R1CS.Witness (circuit n).compiled.wordLog,
+      (circuit n).compiled.Satisfies (encodePublic x) W ∧
         extract n ((circuit n).env (circuit n).compiled W) = w := by
   have post := Circuit.post_of_honest 2 (program n) (circuit n).valid
     (encodePublic x) (program_honest n x w hrel)
