@@ -92,19 +92,19 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
 
    A witness is written as bits by a function of the specification (`toBits`) that writes no
    two the same, and no two statements have the same public words. So what satisfies the
-   system on a statement's words holds a witness of the statement whose words they
-   are, and no other statement has those words (`System.Decodes.direct`, a lemma). A relation with a hash in it has a witness for nearly
-   every statement, so that one exists says little; this says the prover's vector holds one,
-   and a reader of fixed bits cannot search for it. The first clause is for each witness, so a
-   circuit that took only some witnesses of a statement would not meet it. Each bit read is an
-   XOR of the vector's bits and a constant, which every value of the builder is
-   (`Circuit.isRead_eval`).
+   system on a statement's words holds a witness of the statement whose words they are, and
+   no other statement has those words (`System.Decodes.direct`, a lemma). A relation with a
+   hash in it has a witness for nearly every statement, so that one exists says little; this
+   says the prover's vector holds one, and a reader of fixed bits cannot search for it. The
+   first clause is for each witness, so a circuit that took only some witnesses of a statement
+   would not meet it. Each bit read is an XOR of the vector's bits and a constant, which every
+   value of the builder is (`Circuit.isRead_eval`).
    Nothing else of the system need be known, so its definition is not part of what is proved.
 
    The unit and the padding are as the reference's verifier treats them: it refuses a unit
-   whose bit 0 is not set (`tools/reference-prove` tests for that error) and reads no other bit of it,
-   and takes the padding as given. The theorem is for every such prefix, so nothing rests on
-   what a verifier's caller puts there.
+   whose bit 0 is not set (`tools/reference-prove` tests for that error) and reads no other bit
+   of it, and takes the padding as given. The theorem is for every such prefix, so nothing
+   rests on what a verifier's caller puts there.
 
    For the transaction without spend authority, of fewer than `2 ^ 63` Actions,
    `TransactionWithoutSpendAuthority.decodes`: a satisfying vector holds `ak`, `nk` and each
@@ -140,35 +140,40 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    reads from the key, and the packed file's digest, which their verifier binds, is committed.
    CI runs the check on the key of each size, and at 2 Actions on the key with a field changed
    by one, for the first, middle and last field of each kind and the first copy check that has
-   a run, which it must refuse unless the change leaves the system the same. A digest of each key CI exports is committed
+   a run, which it must refuse unless the change leaves the system the same. A digest of each
+   key CI exports for the prover, and of each prover's file, is committed
    (`tools/exports.sha256`), so that one who holds a key can check it is the one a commit
    writes. In CI, that prover's own witness generator computes the Lean witness from each
    exported witness program, its satisfaction check accepts that witness and rejects mutations
    of it (`tools/reference-witness`), and its prover and verifier prove and verify the exported
-   transaction at each size and reject a wrong public word (`tools/reference-prove`). That the
+   transaction at each size and reject the proof with a public word changed
+   (`tools/reference-prove`). For each public word changed, it also makes a proof of the false
+   statement from the same private inputs, which must be refused but for the words no
+   constraint reads: the four of `sighash`, and the padding after the public words. That the
    verifier rejects a proof with a bit of `sighash` flipped shows that a proof is bound to its
    public words, and not that `sighash` was signed: a prover can make a proof for the other
-   `sighash` as well. This is a test of the exporter and of the compiled compiler against an
-   independent reader, not part of the proof: satisfiability is proved in steps 2 and 3. Also in
-   CI, `lake exe check-transaction-without-spend-authority` runs at each size the specification
-   allows: it compiles the circuit, generates witnesses for the independent vectors with the
-   exporter's generator (`Epoch/Check/Witness.lean`), which no theorem is about, and checks, as
-   `System.check` decides, that they satisfy `C`, and that they do not with a change to a part
-   of the statement or of an Action: each part at 2 and 4 Actions, and at 8 and 16 the balance,
-   a nullifier and a new commitment. Three changes must be accepted: a wrong path of a note of
-   value zero, outputs disabled where every new value is zero, and, at every size, **another
-   `sighash`**, since no signature is checked. At 2
-   and 4 Actions it also checks, on the vector, that the generator completeness is proved of
-   (`Entry.fillAll`), on the private inputs the theorem names, computes the same witness. That
-   it is, word for word, the one the theorem names (`Circuit.generate`) is too slow to check on
-   this circuit, and is checked on a small one (`Epoch/Tests/Generators.lean`). What these runs
-   test beyond the theorems is the compiled compiler and the layout of a witness in words.
+   `sighash` as well, and CI makes one, which verifies. This is a test of the exporter and of
+   the compiled compiler against an independent reader, not part of the proof: satisfiability
+   is proved in steps 2 and 3. Also in CI, `lake exe check-transaction-without-spend-authority`
+   runs at each size the specification allows: it compiles the circuit, generates witnesses for the
+   independent vectors with the exporter's generator (`Epoch/Check/Witness.lean`), which no theorem
+   is about, and checks, as `System.check` decides, that they satisfy `C`, and that they do not with
+   a change to a part of the statement or of an Action: each part at 2 and 4 Actions, and at 8 and
+   16 the balance, a nullifier and a new commitment. Three changes must be accepted: a wrong path of
+   a note of value zero (at 2 Actions), outputs disabled where every new value is zero (at 4), and,
+   at every size, **another `sighash`**, since no signature is checked. At 2 and 4 Actions it also
+   checks, on the vector, that the generator completeness is proved of (`Entry.fillAll`), on the
+   private inputs the theorem names, computes the same witness. That it is, word for word, the one
+   the theorem names (`Circuit.generate`) is too slow to check on this circuit, and is checked on a
+   small one (`Epoch/Tests/Generators.lean`). What these runs test beyond the theorems is the
+   compiled compiler and the layout of a witness in words.
 4. **Bytes to verifier (outside this repository).** The prover and verifier are
    `epoch-joinsplit`'s. That they read the bytes as the system of step 2, and that an accepted
    proof means some vector with the verifier's prefix satisfies it, is theirs to establish;
    here step 3's runs test it on examples: a proof made for a statement with one public word
-   changed is refused, but for `sighash` (`tools/reference-prove`). Their loader takes one file, in which the constraints and
-   the prover's data are interleaved, so there is a hop more: `lake exe pack-iwk1`
+   changed is refused, but for `sighash` and the padding (`tools/reference-prove`). Their
+   loader takes one file, in which the constraints and the prover's data are interleaved, so
+   there is a hop more: `lake exe pack-iwk1`
    (`Epoch/Check/Pack.lean`) copies the bytes of the two files into one. It is not proved, and is
    to be deleted when their loader reads the two. Three things would make this link as strong
    as the others:
@@ -219,8 +224,9 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
 
 ## What is trusted
 
-- Lean's kernel, for steps 2 and 3. leanchecker re-checks every module with a fresh kernel, on
-  every PR (the workflow's `check` job), one process a module (`tools/leanchecker.sh`).
+- Lean's kernel, for steps 2 and 3. leanchecker re-checks every module but `Statements` with a
+  fresh kernel, on every PR (the workflow's `check` job), one process a module
+  (`tools/leanchecker.sh`); `Statements` is left to the statement checks.
 - Lean's compiler and runtime, for the specification's test vectors, which are `#guard`s run
   by compiled evaluation, and for step 3: the theorems are about the systems Lean's definitions
   give, and that a file is one of them is a compiled run of `VK.check`.
@@ -228,8 +234,8 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
 - The references the test vectors come from: BLAKE3's published inputs with the `blake3` crate's
   outputs, and the independent implementations that the tree vector's root and the transaction
   vectors were computed with.
-- The CI workflow and the actions it pins: `lean-action` and the `axiom-audit` tool, which
-  checks that every theorem uses only the standard axioms.
+- The CI workflow, the actions it pins, `checkout` and `lean-action`, and the `axiom-audit`
+  tool it pins, which checks that every theorem uses only the standard axioms.
 - `lake comparator`: it checks that each top-level theorem is proved with exactly its statement
   in `Statements.lean`, using only the standard axioms, and replays them through Lean's kernel,
   in a sandbox. CI runs it on every PR on a fresh checkout that nothing has built, so the
