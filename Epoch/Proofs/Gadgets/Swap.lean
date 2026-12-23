@@ -27,13 +27,16 @@ theorem swap_spec {w n : Nat} (bit : Value 1) (x y : Vector (Value w) n) :
         wordOf env r.2[i] =
           (if bit.term.eval env 0 then wordOf env x[i] else wordOf env y[i]) := by
   unfold swap
-  refine Spec.seq (own_spec bit) fun bit' => Spec.seq (Spec.ofFnM fun i : Fin n => own_spec x[i]) fun x' =>
-    Spec.seq (Spec.ofFnM fun i : Fin n => own_spec y[i]) fun y' => Spec.seq (align_spec _ _) fun _ =>
+  refine Spec.seq (own_spec bit) fun bit' => Spec.seq (align_spec _ _) fun _ =>
+    Spec.seq (Spec.ofFnM fun i : Fin n => own_spec x[i]) fun x' =>
+    Spec.seq (align_spec _ _) fun _ =>
+    Spec.seq (Spec.ofFnM fun i : Fin n => own_spec y[i]) fun y' =>
+    Spec.seq (align_spec _ _) fun _ =>
       Spec.seq (Spec.ofFnM fun i : Fin n =>
         commit_spec w (.mux bit'.term x'[i].term y'[i].term)) fun left =>
       Spec.seq (Spec.ofFnM fun i : Fin n =>
         pushRow_spec (bit'.broadcast w) (x'[i].xor y'[i]) (left[i].xor x'[i])) fun _ =>
-      Spec.pure fun env hrows hleft _ hy hx hbit i => ?_
+      Spec.pure fun env hrows hleft _ hy _ hx _ hbit i => ?_
   have hleft' : left[i].term.IsOwn = true := hleft i
   have rows := hrows i (isOwn_broadcast hbit.1 w) (by rw [isOwn_xor, (hx i).1, (hy i).1]; rfl)
     (by rw [isOwn_xor, hleft', (hx i).1]; rfl)
@@ -60,11 +63,13 @@ theorem swap_honest {w n : Nat} (bit : Value 1) (x y : Vector (Value w) n) {c : 
     Honest (swap bit x y) c pre (fun r c' => Wires.Below c' r.1 ∧ Wires.Below c' r.2)
       fun _ _ => True := by
   unfold swap
-  refine Honest.seq (own_honest bit hb) fun bit' c₁ h₁ hbit =>
+  refine Honest.seq (own_honest bit hb) fun bit' c₀ _ hbit =>
+    Honest.seq (align_honest _ false) fun _ c₁ h₁ _ =>
     Honest.seq (Honest.ofFnM (fun (r : Value w) c' => r.term.Below c' ∧ r.term.IsOwn = true)
       (fun _ _ _ hle h => ⟨h.1.mono hle, h.2⟩) (Q := fun _ _ _ => True) c₁ fun i c' hle =>
         own_honest x[i] (by scope))
-      fun x' c₂ h₂ hx' =>
+      fun x' c₂' h₂' hx' =>
+    Honest.seq (align_honest _ false) fun _ c₂ h₂'' _ =>
     Honest.seq (Honest.ofFnM (fun (r : Value w) c' => r.term.Below c' ∧ r.term.IsOwn = true)
       (fun _ _ _ hle h => ⟨h.1.mono hle, h.2⟩) (Q := fun _ _ _ => True) c₂ fun i c' hle =>
         own_honest y[i] (by scope))
@@ -82,12 +87,14 @@ theorem swap_honest {w n : Nat} (bit : Value 1) (x y : Vector (Value w) n) {c : 
           (by rw [isOwn_xor, (hleft i).2, (hx' i).2]; rfl) fun e he k hk => ?_) fun _ c₈ h₈ _ =>
     Honest.pure ⟨below_of_getElem fun i hi => (hleft ⟨i, hi⟩).1.mono h₈,
       below_ofFn fun i => below_xor (below_xor
-        ((hx' i).1.mono (Counters.le_trans h₃ (Counters.le_trans h₄ (Counters.le_trans h₆ h₈))))
+        ((hx' i).1.mono (Counters.le_trans h₂''
+          (Counters.le_trans h₃ (Counters.le_trans h₄ (Counters.le_trans h₆ h₈)))))
         ((hy' i).1.mono (Counters.le_trans h₄ (Counters.le_trans h₆ h₈))))
         ((hleft i).1.mono h₈)⟩ fun _ _ => trivial
   · have l₃ := Counters.le_trans h₃ (Counters.le_trans h₄ h₅)
-    rw [eval_agree he (hbit.1.mono (Counters.le_trans h₂ l₃)),
-      wordOf_agree he ((hx' i).1.mono l₃),
+    rw [eval_agree he (hbit.1.mono
+        (Counters.le_trans h₁ (Counters.le_trans h₂' (Counters.le_trans h₂'' l₃)))),
+      wordOf_agree he ((hx' i).1.mono (Counters.le_trans h₂'' l₃)),
       wordOf_agree he ((hy' i).1.mono (Counters.le_trans h₄ h₅))]
   · have word := he.1 i
     have bit_ : left[i].term.eval e k =
