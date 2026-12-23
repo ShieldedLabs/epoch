@@ -4,7 +4,8 @@ import Epoch.R1CS.Chips
 /-!
 # Compiling a log to the chip R1CS
 
-A log becomes a `ChipSystem` of `Epoch/Spec/R1CS.lean`, in steps that are each a function of the log:
+A log becomes a `ChipSystem` of `Epoch/R1CS/Chips.lean`, in steps that are each a function of
+the log:
 
 - **Frames.** The program is frame 0, and each call has the frame the log gives it; the frames in
   the order the log reaches them are 0, 1, 2, … (`Entry.framesAll`, for a framed log).
@@ -18,7 +19,6 @@ A log becomes a `ChipSystem` of `Epoch/Spec/R1CS.lean`, in steps that are each a
   word. Its rows are placed likewise, 64 to a gate. A row reads only its own frame.
 - **Checks.** A copy constraint is cut into checks of 64 bits. Each run of bits it reads from one
   vector is a port of that vector's chip.
-
 - **Public words.** A circuit's public words are its own first committed vectors, as a chip's
   inputs are its first: committed vector `j` of the circuit's frame is public word `j`, by one
   check each, which reads the vector as a copy constraint does.

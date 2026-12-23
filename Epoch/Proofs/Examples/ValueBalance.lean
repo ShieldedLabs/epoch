@@ -13,7 +13,10 @@ that satisfies `C` on a statement's public input holds values that are zero unle
 whose difference is the balance, over the integers (`sound`); and for any number of actions,
 the witness generated from such values satisfies `C` (`complete`). With at least one action,
 `C` is satisfied only on public inputs that are a statement's (`public_encodes`): every step
-checks that the word of flags is zero above its flags.
+checks that the word of flags is zero above its flags. With these, for at least one action, the
+system the circuit is exported as holds, at fixed places, values that balance for the statement
+it is satisfied on, and of every statement's such values some satisfying vector holds them
+(`decodes`).
 
 Soundness is the program's specification (`program_builds`) and the compiler's soundness;
 completeness is an honest prover's run of the program (`program_honest`) and the compiler's

@@ -14,8 +14,8 @@
 //!   `--padded`, the export is one made for the prover, whose last public word is padding: no
 //!   constraint reads it, a verifier's caller gives it as zero, and it is not flipped.
 //!
-//! A development tool: the times printed are medians of `REPS` runs on this machine, and
-//! nothing is asserted of them.
+//! CI runs it as a check of the export. Only the times it prints are for development: they are
+//! medians of `REPS` runs on this machine, and nothing is asserted of them.
 
 use epoch_joinsplit::r1cs::{CircuitLayout, KernelCircuit, WitnessGenerator};
 use std::time::Instant;

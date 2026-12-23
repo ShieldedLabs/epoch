@@ -3,7 +3,7 @@ import Lean
 /-!
 # What the statements read
 
-Run by CI as `lake env lean Surface.lean`, after `lake comparator` has built `Statements`.
+Run by CI as `lake env lean Surface.lean`, after `lake build Statements`.
 It imports only Lean, and loads `Statements` as data, so that no syntax a module of this
 repository defines can change how this file is read. It fails unless:
 

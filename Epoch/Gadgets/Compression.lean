@@ -11,11 +11,8 @@ program (`compress`), which any program can run inline, and a chip of that progr
 The inputs are the chaining value (8 words), the block (16 words), the counter (64 bits), the
 block length and the flags. The chip is laid out as the reference prover's (`epoch-joinsplit`,
 `lean/Circuit/Blake3.lean`), word for word: 14 words of inputs, three words for each pair of
-half `G`s, and the result in four words of its own. A prover need not run
-the chip's witness program to fill its frame: a writer by hand, which computes the compression
-on words and writes each frame's words directly, was written for this layout during development
-and filled the same witness. It is not kept; nothing here rules one out. A caller that hashes two values in an order a bit chooses swaps them first
-(`Gadgets.swap`).
+half `G`s, and the result in four words of its own. A caller that hashes two values in an
+order a bit chooses swaps them first (`Gadgets.swap`).
 -/
 
 namespace Gadgets.Blake3

@@ -13,6 +13,17 @@ Each specification is a [Typst](https://typst.app) document; build it with `typs
 - [Hash-based spend authorization signature](specs/signature/main.typ): the stateless
   signature scheme that the transaction statement verifies inside its proof.
 
+## Lean
+
+A circuit builder in Lean, with machine-checked proofs of what the exported circuits accept:
+
+- [docs/circuit-builder/design.md](docs/circuit-builder/design.md): what it is for, and what it
+  does not yet do.
+- [Epoch/TRUST.md](Epoch/TRUST.md): what the proofs establish, what they rely on, and the
+  conventions for extending them.
+- [Statements.lean](Statements.lean): the top-level theorems, which with `Epoch/Spec` are what
+  a reader must check to know what is proved.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or

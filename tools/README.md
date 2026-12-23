@@ -4,14 +4,17 @@ These tools run `ShieldedLabs/epoch-joinsplit`, at a pinned revision, on what th
 exports. CI runs the first three; the fourth is for repeating a measurement by hand. They can
 be deleted without touching the Lean code.
 
-- `reference-witness [--padded] DIR/NAME`: the reference's witness generator computes the Lean witness
-  from the exported witness program, and its satisfaction check rejects mutations of it.
+- `reference-witness [--padded] DIR/NAME [REPS]`: the reference's witness generator computes the
+  Lean witness from the exported witness program, and its satisfaction check rejects mutations
+  of it. The times it prints are medians of `REPS` runs, and nothing is asserted of them.
 - `reference-constraints FILE.iwk FILE.list` (in `reference-witness`): the constraints the
   reference's loader holds are those Lean reads from the verifying key.
-- `reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS]]`: the reference proves and verifies the circuit,
-  and rejects wrong public words, a changed proof and another circuit. `reference-prove/setup.sh`
-  fetches the reference and patches a copy to take a circuit other than its own
-  (`Epoch/TRUST.md`, step 4, says what the patch changes).
+- `reference-prove DIR/NAME KEY PACKED OTHER [WORKERS [REPS]]`: the reference proves and
+  verifies the circuit, and rejects wrong public words, a changed proof and another circuit.
+  `reference-prove/setup.sh` fetches the reference and patches a copy to take a circuit other
+  than its own (`Epoch/TRUST.md`, step 4, says what the patch changes).
+  `reference-prove digests DIR/NAME` prints the two digests of a circuit whose digests are not
+  committed, for `measure.sh`; it checks nothing of the circuit's identity.
 - `measure.sh WORKERS REPS KIND ARGS...`: exports a circuit of `Bench/Circuits.lean` and prints
   the reference's proving and verifying times for it. Its header has examples.
 

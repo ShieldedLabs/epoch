@@ -14,7 +14,9 @@ every root: every witness that satisfies `C` on the root's public input holds a 
 and path whose Merkle root, as the transaction statement defines it, is that root (`sound`);
 and the witness generated from every such leaf, position and path satisfies `C` on it
 (`complete`).
-Every public input is some root's (`public_encodes`).
+Every public input is some root's (`public_encodes`). With these, the system the circuit is
+exported as holds, at fixed places, a leaf, position and path of the root it is satisfied on,
+and of every such leaf, position and path some satisfying vector holds them (`decodes`).
 
 Soundness is the program's specification (`program_builds`), composed from those of its
 operations, and the compiler's soundness (`Circuit.sound`). Completeness is an honest prover's

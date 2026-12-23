@@ -22,10 +22,12 @@ design.
    compiler need no audit.
 5. **Three proved examples:** a Merkle path (hashing, chip calls), a value balance for
    `0 < n < 2^63` actions (arithmetic, range), and hash chains (private chip inputs, routing).
-6. **Three more with no theorem, whose witnesses the reference's generator computes and
-   checks in CI,** for what the transaction needs and those do not have: chips that call chips,
-   a message of several blocks of one chunk, and a routing network of `n log n` switches
-   (`Bench/Circuits.lean`).
+6. **Four more with no theorem, checked against the reference in CI,** for what the
+   transaction needs and those do not have (`Bench/Circuits.lean`). The reference's generator
+   computes and checks the witnesses of three: chips that call chips, a message of several
+   blocks of one chunk, and a routing network of `n log n` switches. The fourth, twenty of the
+   chains' signatures, with private chip inputs, routing and copies narrower than a word, the
+   reference proves and verifies, and its constraints are compared with Lean's.
 7. **A verifying key that is checked.** The export is a verifying key and a prover's file; a
    proved checker confirms a key's bytes are the circuit the theorems are about. A packer, to
    be deleted, joins the two into the one file the reference loads today; that the loaded file
@@ -33,7 +35,7 @@ design.
 
 ## What it does not seek to do
 
-- **The transaction circuit**, or theorems for the three circuits of item 6.
+- **The transaction circuit**, or theorems for the four circuits of item 6.
 - **A like-for-like comparison of speed with the reference's own circuit**, which needs ours.
 - **A new prover or verifier, or changes to the reference upstream.** CI patches a copy to take
   our circuits (`Epoch/TRUST.md`, step 4).

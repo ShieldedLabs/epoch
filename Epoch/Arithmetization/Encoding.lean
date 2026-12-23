@@ -4,10 +4,10 @@ import Epoch.Arithmetization.Witness
 /-!
 # A circuit's system, and how statements and witnesses are encoded in it
 
-What a circuit's top-level theorems read besides its program and the compiler: the chip system
-of a circuit (`Circuit.system`), the environment a witness of it holds (`Circuit.env`), which
-soundness decodes, and the witness of an environment (`Circuit.witness`) and of private inputs
-(`Circuit.generate`), which completeness encodes.
+What each circuit's soundness and completeness theorems are stated with, besides its program
+and the compiler: the chip system of a circuit (`Circuit.system`), the environment a witness of
+it holds (`Circuit.env`), which soundness decodes, and the witness of an environment
+(`Circuit.witness`) and of private inputs (`Circuit.generate`), which completeness encodes.
 -/
 
 namespace Arithmetization

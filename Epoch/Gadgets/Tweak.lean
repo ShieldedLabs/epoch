@@ -3,7 +3,7 @@ import Epoch.Gadgets.Merkle
 /-!
 # A tweakable hash
 
-The hash of the signature scheme (`specs/signature`, section 5): BLAKE3's keyed hash under a
+The hash of the signature scheme (`specs/signature`, section 4): BLAKE3's keyed hash under a
 public seed and a hash address, 16 bytes each. A message of at most 64 bytes is one block, and
 so one call of the compression chip.
 

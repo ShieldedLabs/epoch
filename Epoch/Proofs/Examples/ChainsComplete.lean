@@ -7,8 +7,11 @@ import Epoch.Proofs.Arithmetization.Complete
 # Completeness of the chains, and what their system accepts
 
 The witness generated from the private inputs of a signature in the relation with a statement
-satisfies the chip system the circuit compiles to on the statement's public input (`complete`);
-with soundness, the system accepts exactly the statements that have a signature (`decides`).
+satisfies the chip system the circuit compiles to on the statement's public input (`complete`).
+With soundness, the system the circuit is exported as holds a signature at fixed places
+(`decodes`): every signature in the relation is held by some vector that satisfies it on the
+statement's words, and whatever satisfies it holds a signature of the statement it is
+satisfied on.
 
 An honest prover can run each gadget (`digitSumChip_honest`, `step_honest`, and the tweakable
 hash's, the chain step's and the routing's rules with theirs), and so the program
