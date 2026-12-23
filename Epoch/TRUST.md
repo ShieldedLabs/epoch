@@ -91,7 +91,7 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
    Nothing else of the system need be known, so its definition is not part of what is proved.
 
    The unit and the padding are as the reference's verifier treats them: it refuses a unit
-   whose bit 0 is not set and reads no other bit of it (`tools/reference-prove` tests that),
+   whose bit 0 is not set (`tools/reference-prove` tests that) and reads no other bit of it,
    and takes the padding as given. The theorem is for every such prefix, so nothing rests on
    what a verifier's caller puts there.
 
@@ -181,7 +181,10 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
       circuit. Without it, a bug in the fast evaluation would make the verifier check a
       different circuit, and the proof system's soundness would not carry over to it.
    3. **A canonical encoding and hash of the system in the transcript**, so that a proof is
-      bound to the circuit it was made for. The digest of the verifying key is that hash
+      bound to the circuit it was made for. A system has more than one encoding that
+      `VK.check` accepts (regions in another order, a run split in two, a chip with no calls),
+      and the theorem covers each; `check-vk` takes only the exporter's, byte for byte, so that
+      one digest names the system. The digest of the verifying key is that hash
       (`merkle.key`, in `tools/reference-prove`). Their verifier does not bind it yet, but the
       digest of the packed file, which holds the prover's data too: `tools/reference-prove`
       patches it to take that digest, which is committed (`merkle.packed.key`).
@@ -199,12 +202,12 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
 
 ## What is trusted
 
-- Lean's kernel, for steps 2 to 4. leanchecker re-checks every module with a fresh kernel, on
+- Lean's kernel, for steps 2 and 3. leanchecker re-checks every module with a fresh kernel, on
   every PR (the workflow's `check` job).
 - Lean's compiler and runtime, for the specification's test vectors, which are `#guard`s run
   by compiled evaluation, and for step 3: the theorems are about the systems Lean's definitions
   give, and that a file is one of them is a compiled run of `VK.check`.
-- `VK.readSystem`, for what a file's bytes mean to the reference verifier (steps 4 and 5).
+- `VK.readSystem`, for what a file's bytes mean to the reference verifier (step 4).
 - The references the test vectors come from: BLAKE3's published inputs with the `blake3` crate's
   outputs, and the independent implementation of the tree the tree vector's root was computed
   with.
@@ -217,8 +220,10 @@ exported one does. The lemmas named below are their steps, proved in `Epoch/Proo
   say and no more.
 - The packer, `Epoch/Check/Pack.lean`, for step 4, while there is one.
 - The driver of `check-vk` (`Epoch/Check/VKFile.lean`), for which circuit a name on its
-  command line means: `VK.check_decodes` is about the circuit `VK.check` is given.
-- The prover and verifier, for steps 5 and 6. That includes the verifier's moving of the
+  command line means, and for which layout: the prover's where `EPOCH_EXPORT_FOR_PROVER` is
+  set, as for `export-circuit`. `VK.check_decodes` is about the circuit `VK.check` is given, for
+  either layout.
+- The prover and verifier, for steps 4 to 6. That includes the verifier's moving of the
   regions, which is right only if it gives each word used a place of its own and changes every
   reference to match.
 
@@ -314,10 +319,20 @@ Of the export, which no theorem is about:
   not write the steps. Neither is ruled out by the files' format.
 - **The reference prover takes no circuit with more copy checks than packets**, in powers of
   two, nor one of fewer than 4,096 checks. The exporter refuses the first when it writes for
-  the prover. A circuit of few calls of large chips does not reach 4,096: twenty of the
-  chains' signatures are the fewest it takes.
+  the prover. A circuit of few calls of large chips does not reach 4,096: 19 of the chains'
+  signatures, or a Merkle path of depth 187, are the fewest it takes.
 - **The exporter's time grows faster than the circuit**, as the compiler's does: seconds at the
-  transaction's size, and not made to scale past it.
+  transaction's size, and not made to scale past it. Code written inline, not as chip calls,
+  grows faster still, in time and memory: a chain of 100 compressions inline takes 12 s and a
+  73 MB key, where 933 as chip calls take 4 s and 1 MB. Use chips.
+- **A large chip makes a large key.** A chip's rows are in the key once, however many calls it
+  has, so a chip that is called once costs its whole size. The signature's routing network is
+  one chip for each network: for two layers of 128 items of five values, about 12 MB of key and
+  0.45 ms of verifying time, in all about 13.8 MB of key for a transaction of 16 actions,
+  against 2.3 MB with a chip for each switch, at the same proving time. One chip per network is
+  kept because it is the layout that fits a prover sized to the circuit (2^18 words for 16
+  actions); the reference's is fixed at 2^21, where either fits. A chip for each column of the
+  network, or a key format that writes repeated rows once, would make it smaller.
 
 ## Outside the chain
 

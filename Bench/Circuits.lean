@@ -16,7 +16,9 @@ as calls of the compression chip, inline, or with a private block of each call's
 chip's columns. `export-bench mix DIR COMPRESSIONS PATHS DEPTH [ACTIONS]`
 writes a circuit shaped like a transaction, and `export-bench signatures DIR COUNT` the chains
 example `COUNT` times in one circuit, which is large enough for the reference prover where the
-example alone is not; `export-bench nested DIR COUNT` writes chips that call chips. Each is
+example alone is not; `export-bench nested DIR COUNT` writes chips that call chips,
+`export-bench blocks DIR COUNT` the hash of a message of `COUNT` blocks, and
+`export-bench benes DIR K [WIDTH LAYERS]` a routing network on `2 ^ K` items. Each is
 written as `Check.Export.writeCircuit`
 writes the examples.
 -/
@@ -80,7 +82,7 @@ def privateChainCase (n : Nat) : Circuit × Array Nat × List Nat :=
 Compressions and Merkle paths in one circuit, in the proportions of the transaction: a layout
 that is fastest in a circuit of Merkle paths alone need not be fastest here, because each
 distinct chip of a compression's size has a cost of its own in the prover, whatever its number
-of calls. Three placements of the conditional swap are compared. -/
+of calls. Each path is one chip, as the reference lays it out. -/
 
 namespace Mix
 
@@ -413,7 +415,7 @@ def main (args : List String) : IO UInt32 :=
     Check.Export.writeCircuit dir "private" circuit publics privates
   | _ => do
     IO.eprintln "usage: export-bench chain DIR N [inline|private] | signatures DIR COUNT | nested DIR COUNT | \
-      mix DIR COMPRESSIONS PATHS DEPTH [ACTIONS]"
+      blocks DIR COUNT | benes DIR K [WIDTH LAYERS] | mix DIR COMPRESSIONS PATHS DEPTH [ACTIONS]"
     return 2
 
 end Bench

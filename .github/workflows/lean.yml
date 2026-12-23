@@ -121,8 +121,8 @@ jobs:
           lake exe check-vk fields merkle 32 "$RUNNER_TEMP/merkle32/merkle.vk"
 
       # The exported Merkle path, proved and verified by that prover, which also rejects the
-      # proof on a wrong public word. The depth is what gives the circuit the 4,096 checks
-      # below which their loader does not pack copies. The key is checked to be the circuit's
+      # proof on a wrong public word. The depth is enough to give the circuit the 4,096 checks
+      # below which their loader does not pack copies (187 is the least). The key is checked to be the circuit's
       # and to have the digest committed (`merkle.key`). Their verifier is pinned to the digest
       # of the packed file, committed too (`merkle.packed.key`), and refuses another circuit's.
       - name: Prove and verify the exported Merkle path

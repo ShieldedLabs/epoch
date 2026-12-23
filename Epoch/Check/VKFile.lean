@@ -1,4 +1,5 @@
 import Epoch.Check.VK
+import Epoch.Check.Export
 import Epoch.Examples.Chains
 import Epoch.Examples.MerklePath
 import Epoch.Examples.ValueBalance
@@ -16,6 +17,13 @@ last. A few changes leave the system what it was, and may be accepted; they are 
 are: more or fewer checks of nothing, a word more in a call that nothing reads, another distance
 between the calls of a chip called once, and another place or number of calls for a chip whose
 rows are all empty.
+
+It takes only the exporter's bytes for the circuit, and compares them before `VK.check` reads
+anything: a system has other encodings that the check accepts, and whose meaning the theorem
+covers as well, but one encoding is what a digest of the key names, and a file of another size
+is refused without being read. `balance N` is taken only for `0 < N < 2 ^ 63`, where its theorem
+is. The layout checked is the prover's, `forProver`, where `EPOCH_EXPORT_FOR_PROVER` is set, as
+for `export-circuit`.
 
 `lake exe check-vk list FILE OUT` writes to `OUT` the constraints read from `FILE`, which
 `tools/reference-witness` compares with those the reference verifier's loader holds.
@@ -189,6 +197,15 @@ def list (file out : String) : IO UInt32 := do
   IO.FS.writeBinFile out (listing read)
   return 0
 
+/-- The bytes the exporter writes as the verifying key of `circuit`, as `writeCircuit` does. -/
+def canonical (circuit : Circuit) (forProver : Bool) : Option ByteArray := do
+  let C ← circuit.compile
+  let portLog := max 7 (ceilLog2 C.ioChecks.size)
+  let (key, _) := Check.Export.verifyingKey C circuit.tables.layouts
+    (C.publicWords + exportPad C forProver) (exportOffset C forProver) (exportWordLog C forProver)
+    portLog
+  return key
+
 /-- Runs the check. -/
 def main (args : List String) : IO UInt32 := do
   if let ["list", file, out] := args then return ← list file out
@@ -197,16 +214,26 @@ def main (args : List String) : IO UInt32 := do
     | _ => (false, args)
   let found : Option (Circuit × String) := match args with
     | ["merkle", n, file] => n.toNat?.map fun n => (Examples.MerklePath.circuit n, file)
-    | ["balance", n, file] => n.toNat?.map fun n => (Examples.ValueBalance.circuit n, file)
+    | ["balance", n, file] => n.toNat?.bind fun n =>
+        if 0 < n && n < 2 ^ 63 then some (Examples.ValueBalance.circuit n, file) else none
     | ["chains", file] => some (Examples.Chains.circuit, file)
     | _ => none
   let some (circuit, file) := found | do
-    IO.eprintln "usage: check-vk [fields] merkle N FILE | balance N FILE | chains FILE\n\
-      or: check-vk list FILE OUT"
+    IO.eprintln "usage: check-vk [fields] merkle N FILE | balance N FILE (0 < N < 2^63) | \
+      chains FILE\n  or: check-vk list FILE OUT"
     return 2
   let forProver := (← IO.getEnv "EPOCH_EXPORT_FOR_PROVER").isSome
-  let bytes ← IO.FS.readBinFile file
   let start ← IO.monoMsNow
+  let some expected := canonical circuit forProver
+    | IO.eprintln "the circuit does not compile"; return 1
+  let size := (← System.FilePath.metadata file).byteSize
+  if size != expected.size.toUInt64 then
+    IO.println s!"{file}: {size} bytes, not the {expected.size} of the circuit's verifying key"
+    return 1
+  let bytes ← IO.FS.readBinFile file
+  if bytes.data != expected.data then
+    IO.println s!"{file}: not the exporter's encoding of the circuit's verifying key"
+    return 1
   let ok := check circuit forProver bytes
   IO.println s!"{file}: {bytes.size} bytes, the circuit's verifying key: {ok}"
   IO.println s!"({(← IO.monoMsNow) - start} ms)"

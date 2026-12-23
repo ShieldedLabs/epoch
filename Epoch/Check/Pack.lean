@@ -8,7 +8,8 @@ writes the two apart (`Epoch/Check/Export.lean`). Until the reference's loader r
 copying their bytes in the order it expects.
 
 Nothing may import this but `Main/Pack.lean`. When the loader reads the two files, delete both,
-`pack-iwk1` in `lakefile.toml`, `tools/reference-prove/merkle.packed.key`, and the lines of the
+`pack-iwk1` in `lakefile.toml`, `tools/reference-prove/merkle.packed.key` and
+`signatures.packed.key`, and the lines of the
 workflow and of `tools` that name them.
 
 No theorem is about a packed file. That it has the constraints of the verifying key is tested:

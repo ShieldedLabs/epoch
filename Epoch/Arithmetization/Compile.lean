@@ -13,8 +13,9 @@ A log becomes a `ChipSystem` of `Epoch/Spec/R1CS.lean`, in steps that are each a
 - **Chips.** Each distinct chip among the frames is one region, and a frame is the next
   invocation of its chip's region.
 - **Layout.** A chip's committed vectors are columns: its inputs, then each vector in the order
-  the program committed it, each at the next multiple of its width (of 64, for a wider one), 64
-  columns to a word. Its rows are placed likewise, 64 to a gate. A row reads only its own frame.
+  the program committed it, a vector of 64 bits or more at the next multiple of 64 and a
+  narrower one at the next free column, as the reference's builder places them, 64 columns to a
+  word. Its rows are placed likewise, 64 to a gate. A row reads only its own frame.
 - **Checks.** A copy constraint is cut into checks of 64 bits. Each run of bits it reads from one
   vector is a port of that vector's chip.
 
