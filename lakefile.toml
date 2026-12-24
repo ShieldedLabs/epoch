@@ -30,3 +30,7 @@ root = "Main.VK"
 [[lean_exe]]
 name = "check-transaction-without-spend-authority"
 root = "Main.Transaction"
+
+[[lean_exe]]
+name = "check-blincs-verify"
+root = "Main.BlincsVerify"
