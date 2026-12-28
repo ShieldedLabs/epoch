@@ -1,12 +1,21 @@
 name: Lean
 
+# Checks affordable on every PR run in `check`. `statements` checks the top-level statements on a
+# fresh checkout, with the proofs built only in a sandbox. Slower checks that re-check what
+# `statements` checked, more independently, run in `trust`: after a merge to main, or by hand.
 on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# Each `run` is `bash -eo pipefail`: it stops at the first command that fails, also within a pipe.
+defaults:
+  run:
+    shell: bash
 
 # A new push to a pull request cancels its older runs. Runs on main always finish.
 concurrency:
@@ -18,9 +27,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # actions/checkout v7.0.1
+      # Two commits deep, so that a pull request's merge commit has its base to compare with.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       # leanprover/lean-action v1.7.1: installs the toolchain named in
       # lean-toolchain, restores the build cache and runs `lake build`.
@@ -28,13 +39,137 @@ jobs:
         with:
           build-args: --wfail
 
-      - name: Check all modules are in the Epoch library
+      # Building writes only under `.lake`: no tracked file is changed. Against accidents, as
+      # the step above; code run by the build can hide a change from git.
+      - name: Check that the build changed no tracked file
+        run: git diff --exit-code --stat
+
+      # Each module, checked alone, in at most a minute and 4,000 MB. This catches a proof that
+      # evaluates a circuit or unrolls repeated structure, which the heartbeat limit, being per
+      # declaration, may let through. The slowest takes about 10 s on a laptop.
+      - name: Check each module's time and memory
         run: |
-          stray=$(git ls-files -- '*.lean' ':!Epoch/**')
+          git ls-files -- 'Epoch/*.lean' | xargs -P "$(nproc)" -I {} \
+            sh -c 'out=$(timeout 60 lake env lean -M 4000 "$1" 2>&1) && exit 0
+              echo "$1: over 60 s, out of memory, or failed"; echo "$out"; exit 1' sh {}
+
+      # `Statements.lean`, the statements `lake comparator` checks, `Surface.lean`, the check
+      # of what they read, and the executables' entry points in `Main` are the Lean files outside
+      # the library.
+      - name: Check every Lean file is built
+        run: |
+          stray=$(git ls-files -- '*.lean' ':!Epoch/**' ':!Main/**' ':!Statements.lean' ':!Surface.lean')
           if [ -n "$stray" ]; then
             echo "Lean files outside the Epoch library: $stray"
             exit 1
           fi
+          # The library builds every file under `Epoch`. A file of `Main` is built
+          # only as an executable's root, and a file that is not built is not checked.
+          for f in $(git ls-files -- 'Main/*.lean'); do
+            root="Main.$(basename "$f" .lean)"
+            grep -q "^root = \"$root\"$" lakefile.toml || { echo "$f is not built"; exit 1; }
+          done
+
+      # The constructs AGENTS.md forbids, a linter turned off, and projections chained three
+      # deep.
+      - name: Check for forbidden constructs
+        run: |
+          bad=$(grep -rnE '\b(sorry|sorryAx|admit|native_decide|bv_decide|unsafe|opaque|axiom|csimp|implemented_by|extern|ofReduceBool|skipKernelTC)\b|\+native|@\[export|\bpartial +def\b|maxHeartbeats|maxRecDepth|linter\.(missingDocs|all) false|\.[0-9]+\.[0-9]+\.[0-9]+' \
+            --include='*.lean' Epoch Main || true)
+          bad="$bad$(grep -nE 'maxHeartbeats|maxRecDepth|moreLeanArgs|weakLeanArgs' lakefile.toml Statements.lean Surface.lean || true)"
+          # Commands that run code while a file builds, against accidents: such code could
+          # rewrite the statements or the pinned file before they are checked. The list is not
+          # complete, and is not what the statements rest on: `statements` is. `Surface.lean`
+          # runs its checks so, and is outside these directories.
+          bad="$bad$(grep -rnE '(^|[^[:alnum:]_])(#eval!?|run_cmd|run_elab|run_meta|run_tac|by_elab|initialize|builtin_initialize|elab|elab_rules|simproc|dsimproc)([^[:alnum:]_!]|$)|@\[[^]]*\b(init|builtin_init|command_elab|term_elab|tactic|env_extension)\b' \
+            --include='*.lean' Epoch Main || true)"
+          if [ -n "$bad" ]; then
+            echo "$bad"
+            exit 1
+          fi
+
+      # Compiled code: the witness generator's witness satisfies the compiled transaction WITHOUT
+      # SPEND AUTHORITY on an independent implementation's vectors, and not on a statement or
+      # witness changed, at each number of Actions the specification allows. One case is
+      # that any `sighash` is accepted: nothing in the circuit checks a signature of it.
+      - name: Check the witness generator of the transaction without spend authority
+        run: |
+          for n in 2 4 8 16; do
+            lake exe check-transaction-without-spend-authority "$n"
+          done
+
+      # The export, checked against the prover it is written for (ShieldedLabs/epoch-joinsplit,
+      # at a pinned revision). A check of correctness: no time is asserted.
+      #
+      # `lake exe check-vk` reads the exported key back from disk: `VK.check_decodes` says what
+      # follows when `VK.check` is true of a file; that it is true of these, and so that the
+      # theorem is of something, is this step. With `fields`, it must also refuse the file with
+      # each field changed.
+      #
+      # The transaction WITHOUT SPEND AUTHORITY, at each size: the exported key is the circuit's,
+      # the reference's generator computes the Lean witness and rejects mutations of it, and its
+      # prover proves it and its verifier rejects each public word with a bit flipped. Proofs made
+      # for the changed statements are a check run by hand (`tools/README.md`), for its time. That a
+      # flipped `sighash` is rejected shows only that a proof is not taken for another
+      # statement: a prover makes a proof for any `sighash`, with no signature. The digests are
+      # committed, those of the key and of the packed file. Changing each field of a key is done
+      # at 2 Actions only, for its time.
+      - name: Prove and verify the exported transaction without spend authority
+        run: |
+          (cd tools/reference-witness && cargo build --release --locked)
+          (cd tools/reference-prove && ./setup.sh && cargo build --release --locked)
+          name=transaction-without-spend-authority
+          # The layout written without the variable, for their kernels and not their prover.
+          lake exe export-circuit "$name" "$RUNNER_TEMP/kernel" 2
+          lake exe pack-iwk1 "$RUNNER_TEMP/kernel/$name"
+          lake exe check-vk "$name" 2 "$RUNNER_TEMP/kernel/$name.vk"
+          tools/reference-witness/target/release/reference-witness "$RUNNER_TEMP/kernel/$name"
+          export EPOCH_EXPORT_FOR_PROVER=1
+          for n in 2 4 8 16; do
+            lake exe export-circuit "$name" "$RUNNER_TEMP/tx$n" "$n"
+            # Their loader reads one file. To be deleted with `Epoch/Check/Pack.lean`.
+            lake exe pack-iwk1 "$RUNNER_TEMP/tx$n/$name"
+          done
+          lake exe check-vk fields "$name" 2 "$RUNNER_TEMP/tx2/$name.vk"
+          for n in 4 8 16; do lake exe check-vk "$name" "$n" "$RUNNER_TEMP/tx$n/$name.vk"; done
+          while read -r n key packed; do
+            # Another size's circuit, which must be refused under this one's digest.
+            other=$((n == 2 ? 4 : 2))
+            tools/reference-witness/target/release/reference-witness --padded "$RUNNER_TEMP/tx$n/$name"
+            tools/reference-prove/target/release/reference-prove "$RUNNER_TEMP/tx$n/$name" \
+              "$key" "$packed" "$RUNNER_TEMP/tx$other/$name" 2
+          done < "tools/reference-prove/$name.keys"
+
+      # The constraints that prover's loader holds for each packed file, in the form its verifier
+      # evaluates, are those Lean reads from the verifying key, with the packed copies it uses. Then
+      # a listing with one bit flipped must be refused, for the reason expected: the check is seen
+      # to fail.
+      - name: Check that the reference reads the constraints Lean reads
+        run: |
+          for n in 2 4 8 16; do
+            stem="$RUNNER_TEMP/tx$n/transaction-without-spend-authority"
+            lake exe check-vk list "$stem.vk" "$stem.list"
+            tools/reference-witness/target/release/reference-constraints "$stem.iwk" "$stem.list"
+          done
+          stem="$RUNNER_TEMP/tx2/transaction-without-spend-authority"
+          python3 -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[len(b) // 2] ^= 1; open(sys.argv[2], "wb").write(b)' \
+            "$stem.list" "$stem.flipped"
+          if out=$(tools/reference-witness/target/release/reference-constraints "$stem.iwk" "$stem.flipped" 2>&1); then
+            echo "$out"
+            echo "a listing with a bit flipped was accepted"
+            exit 1
+          fi
+          echo "$out"
+          grep -q "differ from Lean" <<< "$out"
+
+      # The exported systems, and what the prover needs beyond them, are those whose digests are
+      # committed. The theorems are about the system the compiler's definition gives and the
+      # export is that definition run as compiled code, so a system's bytes are named by their
+      # digest: one who holds an exported system can check it is the one this commit writes. A
+      # change to the compiler, a gadget or a circuit that changes a system changes a digest
+      # here, to be reviewed as that.
+      - name: Check the exported systems' digests
+        run: cd "$RUNNER_TEMP" && sha256sum -c "$GITHUB_WORKSPACE/tools/exports.sha256"
 
       # Fails if any declaration depends on an axiom outside the allowlist,
       # which catches `sorry`, `native_decide` and declared axioms.
@@ -53,7 +188,133 @@ jobs:
             --root Epoch --modules-from Epoch
 
       # Re-checks every module's compiled output with a fresh kernel, catching
-      # declarations that skipped kernel checking during the build. It takes
-      # seconds today; move it to a weekly scheduled job once it slows PRs.
+      # declarations that skipped kernel checking during the build, one process a module (see
+      # the script). It takes about a minute today; move it to a weekly scheduled job once it
+      # slows PRs.
       - name: Re-check with leanchecker
-        run: lake env leanchecker
+        run: tools/leanchecker.sh
+
+      # Fails unless the theorems `Statements.lean` states are exactly those `comparator.json`
+      # lists; every definition a statement reads is in a file to be audited, or is a named
+      # circuit or system, whose definition a statement does not depend on; no audited file
+      # imports one that is not; and the statements, as elaborated, are those
+      # `Statements.pinned` records. It loads the statements as data, so
+      # that nothing they import can change how it is read.
+      - name: Check what the statements read
+        run: |
+          lake build Statements
+          lake env lean Surface.lean | tee surface.txt
+
+      # The check above, seen to fail: each of a few statements it must refuse is added to
+      # `Statements.lean` in turn, and it must refuse it for the reason expected.
+      - name: Check that bad statements are refused
+        run: tools/check-surface-rejects.sh
+
+      # Lists the files this PR changes that define what is proved: `comparator.json`,
+      # `Statements.pinned` and the audited files the step above printed. Comparator cannot see
+      # a change to these, so review each as a change to what is proved. It reports, and never
+      # fails.
+      - name: List the statement files this PR changes
+        if: github.event_name == 'pull_request'
+        run: |
+          files="comparator.json Statements.pinned Surface.lean lakefile.toml lean-toolchain tools/check-surface-rejects.sh .github/workflows/lean.yml $(sed -n 's/^audit: \(.*\.lean\) (.*/\1/p' surface.txt)"
+          changed=$(git diff --name-only HEAD^1 HEAD -- $files || true)
+          if [ -n "$changed" ]; then
+            {
+              echo "### Statement files this PR changes"
+              echo "Comparator cannot see these changes; review each as a change to what is proved."
+              echo "$changed" | sed 's/^/- /'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # The statements' check, on a fresh checkout that nothing has built: no cache is restored and
+  # nothing is built before the comparator, so the proofs are built only in its sandbox, which
+  # mounts the working tree read-only. So code a proof runs while it builds cannot change the
+  # statements, the pinned file or the comparator's configuration. Their digests are taken
+  # before any Lean runs, kept as a step output, which no later step can change, and compared
+  # at the end. `lake build Statements` then builds, outside the sandbox, only what the
+  # statements import, which `Surface.lean` lists for review.
+  statements:
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Record the digests of the statement files
+        id: pin
+        run: |
+          digest=$(cat Statements.lean Statements.pinned comparator.json Surface.lean lakefile.toml lean-toolchain | sha256sum | cut -d' ' -f1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      # leanprover/lean-action v1.7.1: only installs the toolchain.
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
+        with:
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-github-cache: false
+
+      # comparator sandboxes the build with bubblewrap, which needs unprivileged user namespaces;
+      # Ubuntu's AppArmor restricts them by default.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # Checks that `Epoch.Theorems` proves each theorem `Statements.lean` states, with exactly
+      # that statement and only the standard axioms (`comparator.json`), and that Lean's kernel
+      # accepts it, in a sandbox. So a change to a proof cannot weaken a top-level theorem unless
+      # `Statements.lean` changes with it. `trust` runs it again with independent checkers.
+      - name: Check the top-level statements
+        run: lake comparator
+
+      # See `check`. The proofs could write to `.lake` while they built in the sandbox, for
+      # instance a compiled `Statements` that Lake would keep, so it is removed first: what
+      # the statements import is built again, and no proof, since none is imported.
+      - name: Check what the statements read
+        run: |
+          rm -rf .lake
+          lake build Statements
+          lake env lean Surface.lean
+
+      - name: Check the statement files are those checked out
+        env:
+          PINNED: ${{ steps.pin.outputs.digest }}
+        run: |
+          now=$(cat Statements.lean Statements.pinned comparator.json Surface.lean lakefile.toml lean-toolchain | sha256sum | cut -d' ' -f1)
+          test "$now" = "$PINNED"
+
+  # Re-checks, more independently, what `statements` checked: after a merge to main, or by hand.
+  trust:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      # leanprover/lean-action v1.7.1: only installs the toolchain, as in `statements`.
+      - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
+        with:
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-github-cache: false
+
+      # See `statements`.
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      # `statements`' comparator run, with the independent kernels bundled with Lean as well as
+      # Lean's own.
+      - name: Check the top-level statements with independent kernels
+        run: lake comparator --paranoid
