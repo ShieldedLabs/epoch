@@ -1,0 +1,12 @@
+[package]
+name = "reference-prove"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Not part of the Lean build: CI runs it as a check of the export, and only the times it prints
+# are for development. `setup.sh` fetches the reference prover into `reference/` and applies
+# `any-circuit.patch` to it.
+[dependencies]
+blake3 = "1.8"
+epoch-joinsplit = { path = "reference" }
