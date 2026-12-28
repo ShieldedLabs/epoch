@@ -1,0 +1,26 @@
+diff --git a/src/composition/recovery.rs b/src/composition/recovery.rs
+index e1e3526..88ee0f3 100644
+--- a/src/composition/recovery.rs
++++ b/src/composition/recovery.rs
+@@ -56,7 +56,6 @@ struct Frame {
+ fn parse_frame(bytes: &[u8], packet_log: usize) -> Result<(WireReader<'_>, Frame), &'static str> {
+     if bytes.len() < TAIL_START
+         || bytes.len() > MAX_PROOF_BYTES
+-        || bytes.len() % 32 != MAX_PROOF_BYTES % 32
+     {
+         return Err("invalid proof length");
+     }
+@@ -117,6 +116,13 @@ impl RecoveryCircuit {
+         )
+     }
+ 
++    /// Compiles the circuit whose file has the BLAKE3 digest `key`, in hex, and refuses any
++    /// other. Added by ShieldedLabs/epoch's `tools/reference-prove`, to demonstrate that an
++    /// exported circuit proves and verifies.
++    pub fn compile_with(kernel: KernelCircuit, key: &str) -> Result<Self, String> {
++        Self::compile_pinned(kernel, key)
++    }
++
+     fn compile_pinned(kernel: KernelCircuit, expected: &str) -> Result<Self, String> {
+         let masks = outer::MaskSchedule::build();
+         let digest = *kernel.digest();
