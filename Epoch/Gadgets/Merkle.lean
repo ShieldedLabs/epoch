@@ -1,0 +1,60 @@
+import Epoch.Gadgets.KeyedHash
+import Epoch.Gadgets.Swap
+import Epoch.Arithmetization.Encoding
+
+/-!
+# Merkle nodes and paths in circuits
+
+A node of the note commitment tree is a swap of the child and the sibling by the position bit,
+in the frame that holds the path, then one call of the compression chip, since BLAKE3
+`keyed_hash` of two children, 64 bytes, is one block: the reference prover's layout. A path is
+that for each layer, each layer's sibling and bit private inputs.
+-/
+
+namespace Gadgets.Blake3
+
+open Arithmetization
+
+/-- The inputs of a Merkle node: the key, the child, the sibling and the position bit. -/
+abbrev NodeInputs := Vector (Value 32) 8 × Vector (Value 32) 8 × Vector (Value 32) 8 × Value 1
+
+/-- One Merkle node: the keyed hash of the child and the sibling, with the child first if the
+bit is 0 and second if it is 1. The swap's rows are in this frame, and the hash, of one block,
+is a call of the compression chip. -/
+def node (inputs : NodeInputs) : CircuitM (Vector (Value 32) 8) := do
+  let (key, child, sibling, bit) := inputs
+  let (left, right) ← swap bit child sibling
+  keyedHash key (left.toList ++ right.toList) 64
+
+/-- The keys of the tree's heights `0` to `n - 1`, as constants. -/
+def nodeKeys (n : Nat) : Vector (Vector (Value 32) 8) n :=
+  Vector.ofFn fun l => domainKeyValues (_root_.Transaction.nodeDomain l)
+
+/-- One layer of a Merkle path above `child`: a Merkle node whose sibling and position bit are
+private inputs. It returns the sibling and the bit, then the node. -/
+def merkleStep (key child : Vector (Value 32) 8) :
+    CircuitM ((Vector (Value 32) 8 × Value 1) × Vector (Value 32) 8) := do
+  let sibling ← privateInputs 8 32
+  let bit ← privateInput 1
+  let out ← node (key, child, sibling, bit)
+  return ((sibling, bit), out)
+
+/-- A Merkle path of depth `n` above `leaf`, whose layer `l` hashes under `keys[l]`: each
+layer's sibling and position bit are private inputs. It returns them, from the leaf up, then
+the root. -/
+def merklePath {n : Nat} (keys : Vector (Vector (Value 32) 8) n) (leaf : Vector (Value 32) 8) :
+    CircuitM (Vector (Vector (Value 32) 8 × Value 1) n × Vector (Value 32) 8) :=
+  chainM (fun l node => merkleStep keys[l] node) leaf
+
+/-- A path of the note commitment tree, of depth `n`, above `leaf`: layer `l` hashes under the
+key of domain `node.l`. -/
+def notePath (n : Nat) (leaf : Vector (Value 32) 8) :
+    CircuitM (Vector (Vector (Value 32) 8 × Value 1) n × Vector (Value 32) 8) :=
+  merklePath (nodeKeys n) leaf
+
+/-- The private inputs of a Merkle path: each layer's sibling words, then its position bit. -/
+def pathInputs {n : Nat} (sib : Vector (Vector (BitVec 32) 8) n) (bit : Vector (BitVec 1) n) :
+    List Bits :=
+  (List.ofFn fun l : Fin n => bitsOf sib[l] ++ [fun i => bit[l].getLsbD i]).flatten
+
+end Gadgets.Blake3
